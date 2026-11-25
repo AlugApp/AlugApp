@@ -163,6 +163,17 @@ src/
 > ALTER PUBLICATION supabase_realtime ADD TABLE solicitacao_aluguel;
 > ```
 
+#### `mensagem_moderacao` — Canal Direto de Moderação (#96)
+| Coluna | Tipo | Descrição |
+|--------|------|-----------|
+| `idmensagem` | bigint PK | ID da mensagem |
+| `idusuario` | bigint | FK → users.id (dono do canal) |
+| `idremetente` | bigint | FK → users.id (quem enviou: o próprio usuário ou um admin) |
+| `conteudo` | text | Texto (1 a 2000 caracteres, pré-censurado) |
+| `criado_em` | timestamptz | Data/hora de envio |
+
+> Aberto pelo painel Admin → "Conversar" (`ModeracaoChat.tsx`). Não cria solicitação de aluguel. O usuário vê e responde só no próprio canal; admins veem e escrevem em todos.
+
 #### `avaliacao` — Avaliações de usuários
 | Coluna | Tipo | Descrição |
 |--------|------|-----------|

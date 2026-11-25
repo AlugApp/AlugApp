@@ -2,7 +2,8 @@ import React, { useEffect, useState, useCallback, useRef, useMemo } from 'react'
 import { supabase } from '../lib/supabaseClient';
 import { useAuth } from '../contexts/AuthContext';
 import { censurarTexto } from '../lib/censura';
-import { ArrowLeft, Send, CheckCircle, MessageSquare, Clock, Camera } from 'lucide-react';
+import { ArrowLeft, Send, CheckCircle, MessageSquare, Clock, Camera, ShieldCheck } from 'lucide-react';
+import ModeracaoChat, { CanalModeracao } from './ModeracaoChat';
 
 interface Solicitacao {
   idsolicitacao: number;
@@ -115,6 +116,10 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements }: 
   const [fotoError, setFotoError]             = useState<string | null>(null);
   const [activeSolForFoto, setActiveSolForFoto] = useState<number | null>(null);
 
+  // Canal Direto de Moderação (issue #96): separado das solicitações de aluguel
+  const [canalModeracao, setCanalModeracao]   = useState<CanalModeracao | null>(null);
+  const [canaisModeracao, setCanaisModeracao] = useState<(CanalModeracao & { ultima: string })[]>([]);
+
   // ── Carregar todas as solicitações ─────────────────────────────────────────
   const load = useCallback(async () => {
     if (!profile?.id) return;
@@ -157,64 +162,39 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements }: 
 
   useEffect(() => { load(); }, [load]);
 
-  // Abre conversa direta iniciada pelo administrador
+  // Canais de moderação visíveis: o próprio (usuário comum) ou todos (admin).
+  const loadModeracao = useCallback(async () => {
+    if (!profile?.id) return;
+    const { data } = await supabase
+      .from('mensagem_moderacao')
+      .select('idusuario, criado_em')
+      .order('criado_em', { ascending: false })
+      .limit(500);
+    if (!data || data.length === 0) { setCanaisModeracao([]); return; }
+
+    const ultimaPorCanal = new Map<number, string>();
+    data.forEach((m: any) => { if (!ultimaPorCanal.has(m.idusuario)) ultimaPorCanal.set(m.idusuario, m.criado_em); });
+    const ids = Array.from(ultimaPorCanal.keys());
+    const { data: perfis } = await supabase.from('perfil_publico').select('id, fullName, avatar_url').in('id', ids);
+
+    setCanaisModeracao(ids.map(id => {
+      const p = perfis?.find((u: any) => u.id === id);
+      return { idusuario: id, nome: p?.fullName ?? 'Usuário', avatar_url: p?.avatar_url ?? null, ultima: ultimaPorCanal.get(id)! };
+    }));
+  }, [profile?.id]);
+
+  useEffect(() => { loadModeracao(); }, [loadModeracao]);
+
+  // Abre o Canal Direto de Moderação iniciado pelo administrador (painel Admin → "Conversar").
+  // Não cria solicitação de aluguel: as mensagens ficam em mensagem_moderacao (issue #96).
   useEffect(() => {
     const targetUserIdStr = sessionStorage.getItem('open_chat_user_id');
-    if (!targetUserIdStr || !profile?.id || loading) return;
-    const targetUserId = Number(targetUserIdStr);
+    if (!targetUserIdStr || !profile?.id) return;
+    const nome = sessionStorage.getItem('open_chat_user_name') || 'Usuário';
     sessionStorage.removeItem('open_chat_user_id');
     sessionStorage.removeItem('open_chat_user_name');
-
-    const existingGroup =
-      groupByOther(solicitacoes, 'locador').find((g) => g.otherId === targetUserId) ||
-      groupByOther(solicitacoes, 'locatario').find((g) => g.otherId === targetUserId);
-
-    if (existingGroup) {
-      openConversa(existingGroup);
-    } else {
-      (async () => {
-        const { data: anyItem } = await supabase.from('item').select('iditem, nome').limit(1).maybeSingle();
-        if (!anyItem) return;
-        const today = new Date().toISOString().split('T')[0];
-        const { data: newSol } = await supabase
-          .from('solicitacao_aluguel')
-          .insert({
-            iditem: anyItem.iditem,
-            idlocador: profile.id,
-            idlocatario: targetUserId,
-            data_inicio_prevista: today,
-            data_fim_prevista: today,
-            valor_total_previsto: 0,
-            status: 'em_andamento',
-          })
-          .select()
-          .single();
-
-        if (newSol) {
-          await load();
-          const { data: targetUser } = await supabase
-            .from('perfil_publico')
-            .select('id, fullName, avatar_url')
-            .eq('id', targetUserId)
-            .single();
-
-          setSelectedConversa({
-            otherId: targetUserId,
-            otherUser: targetUser ?? null,
-            myRole: 'locador',
-            solicitacoes: [
-              {
-                ...newSol,
-                item: { nome: 'Canal Direto de Moderação' },
-                locador_user: profile as any,
-                locatario_user: targetUser,
-              },
-            ],
-          });
-        }
-      })();
-    }
-  }, [loading, profile?.id, solicitacoes]);
+    setCanalModeracao({ idusuario: Number(targetUserIdStr), nome });
+  }, [profile?.id]);
 
   // Sincroniza solicitacoes da conversa aberta quando o estado global muda
   useEffect(() => {
@@ -382,12 +362,24 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements }: 
   };
 
   /* ══════════════════════════════════════════════════════════════════════════
+     Canal Direto de Moderação
+  ══════════════════════════════════════════════════════════════════════════ */
+  if (canalModeracao) {
+    return (
+      <ModeracaoChat
+        canal={canalModeracao}
+        onVoltar={() => { setCanalModeracao(null); loadModeracao(); }}
+      />
+    );
+  }
+
+  /* ══════════════════════════════════════════════════════════════════════════
      Tela de detalhe da conversa
   ══════════════════════════════════════════════════════════════════════════ */
   if (selectedConversa) {
     const { otherUser, myRole, solicitacoes: convSols } = selectedConversa;
     const chatAtivo = convSols.some(s => CHAT_ATIVO_STATUS.has(s.status));
-    const canChat = chatAtivo || isAdmin;
+    const canChat = chatAtivo;
 
     return (
       <div className="fixed top-0 left-0 right-0 bottom-16 bg-gray-50 flex flex-col">
@@ -607,7 +599,7 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements }: 
         <div className="flex-shrink-0 bg-white border-t border-gray-200 px-3 py-2.5 flex gap-2 items-center">
           <input
             type="text"
-            placeholder={canChat ? (isAdmin && !chatAtivo ? 'Moderação: Digite como Administrador...' : 'Digite uma mensagem...') : 'Sem aluguel ativo'}
+            placeholder={canChat ? 'Digite uma mensagem...' : 'Sem aluguel ativo'}
             disabled={!canChat || sendingMsg}
             value={msgInput}
             onChange={e => setMsgInput(e.target.value)}
@@ -710,6 +702,39 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements }: 
           )}
         </button>
       </div>
+
+      {/* Canais de moderação (issue #96) */}
+      {canaisModeracao.length > 0 && (
+        <div className="border-b border-gray-200 bg-amber-50/40">
+          <p className="px-4 pt-3 pb-1 text-[10px] font-bold uppercase tracking-wide text-amber-700">
+            {isAdmin ? 'Canais de moderação' : 'Moderação'}
+          </p>
+          <div className="divide-y divide-amber-100">
+            {canaisModeracao.map(c => {
+              const meuCanal = c.idusuario === profile?.id;
+              return (
+                <button
+                  key={c.idusuario}
+                  onClick={() => setCanalModeracao(meuCanal ? { ...c, nome: 'Moderação AlugApp' } : c)}
+                  className="w-full px-4 py-3 flex items-center gap-3 hover:bg-amber-50 transition text-left"
+                >
+                  <div className="w-10 h-10 rounded-full bg-amber-100 flex items-center justify-center flex-shrink-0">
+                    <ShieldCheck className="w-5 h-5 text-amber-600" />
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <h3 className="text-sm font-bold text-gray-900 truncate">
+                      {meuCanal ? 'Moderação AlugApp' : c.nome}
+                    </h3>
+                    <p className="text-xs text-gray-500">
+                      Última mensagem em {new Date(c.ultima).toLocaleDateString('pt-BR')}
+                    </p>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {loading ? (
         <div className="p-4 space-y-3">
