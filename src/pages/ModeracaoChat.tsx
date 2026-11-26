@@ -2,6 +2,12 @@ import React, { useEffect, useRef, useState } from 'react';
 import { supabase } from '../lib/supabaseClient';
 import { useAuth } from '../contexts/AuthContext';
 import { censurarTexto } from '../lib/censura';
+import {
+  agruparMensagensPorDia,
+  formatarDataHoraCompleta,
+  formatarDataHoraEnvio,
+  ordenarMensagensCronologicamente,
+} from '../lib/chatMensagens';
 import { ArrowLeft, Send, ShieldCheck } from 'lucide-react';
 
 /**
@@ -32,9 +38,6 @@ interface ModeracaoChatProps {
   onVoltar: () => void;
 }
 
-const fmtHora = (d: string) =>
-  new Date(d).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
-
 export default function ModeracaoChat({ canal, onVoltar }: ModeracaoChatProps) {
   const { profile, isAdmin } = useAuth();
   const [mensagens, setMensagens] = useState<MensagemModeracao[]>([]);
@@ -57,13 +60,14 @@ export default function ModeracaoChat({ canal, onVoltar }: ModeracaoChatProps) {
     setErro(null);
     supabase
       .from('mensagem_moderacao')
-      .select('*')
+      .select('idmensagem, idusuario, idremetente, conteudo, criado_em')
       .eq('idusuario', canal.idusuario)
       .order('criado_em', { ascending: true })
+      .order('idmensagem', { ascending: true })
       .then(({ data, error }) => {
         if (!ativo) return;
         if (error) setErro('Não foi possível carregar as mensagens.');
-        setMensagens((data as MensagemModeracao[]) || []);
+        setMensagens(ordenarMensagensCronologicamente((data as MensagemModeracao[]) || []));
         setCarregando(false);
       });
 
@@ -74,7 +78,7 @@ export default function ModeracaoChat({ canal, onVoltar }: ModeracaoChatProps) {
         { event: 'INSERT', schema: 'public', table: 'mensagem_moderacao', filter: `idusuario=eq.${canal.idusuario}` },
         (payload) => {
           const nova = payload.new as MensagemModeracao;
-          setMensagens((prev) => (prev.some((m) => m.idmensagem === nova.idmensagem) ? prev : [...prev, nova]));
+          setMensagens((prev) => ordenarMensagensCronologicamente([...prev, nova]));
         }
       )
       .subscribe();
@@ -99,7 +103,7 @@ export default function ModeracaoChat({ canal, onVoltar }: ModeracaoChatProps) {
     const { data, error } = await supabase
       .from('mensagem_moderacao')
       .insert({ idusuario: canal.idusuario, idremetente: profile.id, conteudo: censurarTexto(conteudo).slice(0, 2000) })
-      .select()
+      .select('idmensagem, idusuario, idremetente, conteudo, criado_em')
       .single();
 
     if (error) {
@@ -107,7 +111,7 @@ export default function ModeracaoChat({ canal, onVoltar }: ModeracaoChatProps) {
       setTexto(conteudo);
     } else if (data) {
       const nova = data as MensagemModeracao;
-      setMensagens((prev) => (prev.some((m) => m.idmensagem === nova.idmensagem) ? prev : [...prev, nova]));
+      setMensagens((prev) => ordenarMensagensCronologicamente([...prev, nova]));
     }
     setEnviando(false);
   };
@@ -129,7 +133,7 @@ export default function ModeracaoChat({ canal, onVoltar }: ModeracaoChatProps) {
         </div>
       </header>
 
-      <div className="flex-1 overflow-y-auto px-4 py-3 space-y-2">
+      <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3">
         {carregando && <p className="text-center text-xs text-gray-400 py-4">Carregando...</p>}
         {!carregando && mensagens.length === 0 && (
           <p className="text-center text-xs text-gray-400 py-4">
@@ -138,29 +142,43 @@ export default function ModeracaoChat({ canal, onVoltar }: ModeracaoChatProps) {
               : 'Nenhuma mensagem da moderação. Se precisar de ajuda, escreva aqui.'}
           </p>
         )}
-        {mensagens.map((msg) => {
-          const minha = msg.idremetente === profile?.id;
-          const daModeracao = msg.idremetente !== msg.idusuario;
-          return (
-            <div key={msg.idmensagem} className={`flex ${minha ? 'justify-end' : 'justify-start'}`}>
-              <div
-                className={`max-w-[75%] px-3.5 py-2 rounded-2xl shadow-sm ${
-                  minha
-                    ? 'bg-blue-600 text-white rounded-br-sm'
-                    : 'bg-white text-gray-800 border border-gray-200 rounded-bl-sm'
-                }`}
-              >
-                {!minha && daModeracao && (
-                  <p className="text-[10px] font-semibold text-amber-600 mb-0.5">Moderação</p>
-                )}
-                <p className="text-sm leading-snug break-words">{msg.conteudo}</p>
-                <p className={`text-[10px] mt-0.5 text-right ${minha ? 'text-blue-200' : 'text-gray-400'}`}>
-                  {fmtHora(msg.criado_em)}
-                </p>
-              </div>
+        {agruparMensagensPorDia(mensagens).map((grupo) => (
+          <div key={grupo.diaKey} className="space-y-2">
+            <div className="flex justify-center py-1">
+              <span className="text-[11px] font-semibold text-gray-500 bg-gray-200/70 px-3 py-0.5 rounded-full">
+                {grupo.diaLabel}
+              </span>
             </div>
-          );
-        })}
+            {grupo.mensagens.map((msg) => {
+              const minha = msg.idremetente === profile?.id;
+              const daModeracao = msg.idremetente !== msg.idusuario;
+              const enviadoLabel = formatarDataHoraEnvio(msg.criado_em);
+              const enviadoTooltip = formatarDataHoraCompleta(msg.criado_em);
+              return (
+                <div key={msg.idmensagem} className={`flex flex-col ${minha ? 'items-end' : 'items-start'}`}>
+                  <div
+                    className={`max-w-[75%] px-3.5 py-2 rounded-2xl shadow-sm ${
+                      minha
+                        ? 'bg-blue-600 text-white rounded-br-sm'
+                        : 'bg-white text-gray-800 border border-gray-200 rounded-bl-sm'
+                    }`}
+                  >
+                    {!minha && daModeracao && (
+                      <p className="text-[10px] font-semibold text-amber-600 mb-0.5">Moderação</p>
+                    )}
+                    <p className="text-sm leading-snug break-words">{msg.conteudo}</p>
+                    <p
+                      title={enviadoTooltip}
+                      className={`text-[10px] mt-1 text-right ${minha ? 'text-blue-200' : 'text-gray-400'}`}
+                    >
+                      Enviada {enviadoLabel}
+                    </p>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        ))}
         <div ref={fimRef} />
       </div>
 

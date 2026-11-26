@@ -2,20 +2,50 @@ import React, { useEffect, useState, useCallback, useRef, useMemo } from 'react'
 import { supabase } from '../lib/supabaseClient';
 import { useAuth } from '../contexts/AuthContext';
 import { censurarTexto } from '../lib/censura';
-import { ArrowLeft, Send, CheckCircle, MessageSquare, Clock, Camera, ShieldCheck } from 'lucide-react';
+import {
+  precisaAcaoUsuario,
+  STATUS_ALUGUEL_CONFIG,
+  STATUS_CHAT_ATIVO,
+  STATUS_TERMINAIS,
+} from '../lib/aluguel';
+import { iniciarPagamentoMercadoPago, solicitarEstornoMercadoPago } from '../lib/pagamentos';
+import {
+  agruparMensagensPorDia,
+  formatarDataHoraCompleta,
+  formatarDataHoraEnvio,
+  ordenarMensagensCronologicamente,
+} from '../lib/chatMensagens';
+import {
+  ArrowLeft,
+  Send,
+  CheckCircle,
+  MessageSquare,
+  Clock,
+  Camera,
+  CreditCard,
+  Star,
+  AlertTriangle,
+  ExternalLink,
+  XCircle,
+  ShieldCheck,
+} from 'lucide-react';
 import ModeracaoChat, { CanalModeracao } from './ModeracaoChat';
 
 interface Solicitacao {
   idsolicitacao: number;
-  iditem: number;
+  iditem: number | null;
   idlocador: number;
   idlocatario: number;
   data_inicio_prevista: string;
   data_fim_prevista: string;
   valor_total_previsto: number;
   status: string;
+  observacoes?: string | null;
+  eh_moderacao?: boolean;
+  pagamento_expira_em?: string | null;
   foto_antes_url?: string | null;
   foto_recebimento_url?: string | null;
+  foto_devolucao_url?: string | null;
   item?: { nome: string; foto_url?: string };
   locador_user?: { fullName: string; avatar_url?: string };
   locatario_user?: { fullName: string; avatar_url?: string };
@@ -54,21 +84,6 @@ const fmtBRL = (v: number) =>
   new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(v);
 const fmtDate = (d: string) =>
   new Date(d + 'T12:00:00').toLocaleDateString('pt-BR');
-const fmtTime = (d: string) =>
-  new Date(d).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
-
-const STATUS_LABEL: Record<string, { label: string; color: string; bg: string }> = {
-  pendente:           { label: 'Pendente',     color: 'text-yellow-700', bg: 'bg-yellow-50'  },
-  aprovado:           { label: 'Aprovado',     color: 'text-blue-700',   bg: 'bg-blue-50'    },
-  aguardando_entrega: { label: 'Ag. Entrega',  color: 'text-orange-600', bg: 'bg-orange-50'  },
-  em_andamento:       { label: 'Em Andamento', color: 'text-indigo-600', bg: 'bg-indigo-50'  },
-  rejeitado:          { label: 'Rejeitado',    color: 'text-red-600',    bg: 'bg-red-50'     },
-  cancelado:          { label: 'Cancelado',    color: 'text-gray-500',   bg: 'bg-gray-100'   },
-  concluido:          { label: 'Concluído',    color: 'text-green-700',  bg: 'bg-green-50'   },
-};
-
-const CHAT_ATIVO_STATUS = new Set(['pendente', 'aprovado', 'aguardando_entrega', 'em_andamento']);
-const TERMINAL_STATUS   = new Set(['concluido', 'cancelado', 'rejeitado']);
 
 function groupByOther(
   sols: Solicitacao[],
@@ -85,9 +100,7 @@ function groupByOther(
       const sorted = [...group].sort((a, b) => b.idsolicitacao - a.idsolicitacao);
       const newest = sorted[0];
       const otherUser = (myRole === 'locador' ? newest.locatario_user : newest.locador_user) ?? null;
-      const needsAction = myRole === 'locador'
-        ? group.some(s => s.status === 'pendente' || s.status === 'aprovado')
-        : group.some(s => s.status === 'aguardando_entrega');
+      const needsAction = group.some((s) => precisaAcaoUsuario(s.status, myRole));
       return { otherId, otherUser, solicitacoes: sorted, needsAction, myRole };
     })
     .sort((a, b) => b.solicitacoes[0].idsolicitacao - a.solicitacoes[0].idsolicitacao);
@@ -96,34 +109,46 @@ function groupByOther(
 export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements }: ChatProps) {
   const { profile, isAdmin } = useAuth();
 
-  const [solicitacoes, setSolicitacoes]   = useState<Solicitacao[]>([]);
-  const [loading, setLoading]             = useState(true);
-  const [queryError, setQueryError]       = useState<string | null>(null);
-  const [activeTab, setActiveTab]         = useState<'pedidos' | 'requisicoes'>('pedidos');
+  const [solicitacoes, setSolicitacoes] = useState<Solicitacao[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [queryError, setQueryError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [actionSuccess, setActionSuccess] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<'pedidos' | 'requisicoes'>('pedidos');
   const [selectedConversa, setSelectedConversa] = useState<ConversaAberta | null>(null);
-  const [responding, setResponding]       = useState<number | null>(null);
+  const [responding, setResponding] = useState<number | null>(null);
+  const [payingSolId, setPayingSolId] = useState<number | null>(null);
+  const [checkoutLinks, setCheckoutLinks] = useState<Record<number, string>>({});
 
-  const [mensagens, setMensagens]         = useState<Mensagem[]>([]);
-  const [msgInput, setMsgInput]           = useState('');
-  const [sendingMsg, setSendingMsg]       = useState(false);
-  const messagesEndRef                    = useRef<HTMLDivElement>(null);
+  const [mensagens, setMensagens] = useState<Mensagem[]>([]);
+  const [msgInput, setMsgInput] = useState('');
+  const [sendingMsg, setSendingMsg] = useState(false);
+  const messagesEndRef = useRef<HTMLDivElement>(null);
 
-  const [showFotoModal, setShowFotoModal]     = useState(false);
-  const [fotoModalMode, setFotoModalMode]     = useState<'antes' | 'recebimento' | null>(null);
-  const [fotoFile, setFotoFile]               = useState<File | null>(null);
-  const [fotoPreview, setFotoPreview]         = useState<string | null>(null);
-  const [uploadingFoto, setUploadingFoto]     = useState(false);
-  const [fotoError, setFotoError]             = useState<string | null>(null);
+  const [showFotoModal, setShowFotoModal] = useState(false);
+  const [fotoModalMode, setFotoModalMode] = useState<'antes' | 'recebimento' | 'devolucao' | null>(null);
+  const [fotoFile, setFotoFile] = useState<File | null>(null);
+  const [fotoPreview, setFotoPreview] = useState<string | null>(null);
+  const [uploadingFoto, setUploadingFoto] = useState(false);
+  const [fotoError, setFotoError] = useState<string | null>(null);
   const [activeSolForFoto, setActiveSolForFoto] = useState<number | null>(null);
 
   // Canal Direto de Moderação (issue #96): separado das solicitações de aluguel
-  const [canalModeracao, setCanalModeracao]   = useState<CanalModeracao | null>(null);
+  const [canalModeracao, setCanalModeracao] = useState<CanalModeracao | null>(null);
   const [canaisModeracao, setCanaisModeracao] = useState<(CanalModeracao & { ultima: string })[]>([]);
 
+  // Avaliação pós-aluguel (M11)
+  const [avaliadasSet, setAvaliadasSet] = useState<Set<number>>(new Set());
+  const [reviewSol, setReviewSol] = useState<Solicitacao | null>(null);
+  const [reviewNota, setReviewNota] = useState<number>(5);
+  const [reviewComentario, setReviewComentario] = useState('');
+  const [reviewSending, setReviewSending] = useState(false);
+  const [reviewError, setReviewError] = useState<string | null>(null);
+
   // ── Carregar todas as solicitações ─────────────────────────────────────────
-  const load = useCallback(async () => {
+  const load = useCallback(async (silent = false) => {
     if (!profile?.id) return;
-    setLoading(true);
+    if (!silent) setLoading(true);
 
     const { data: solData, error } = await supabase
       .from('solicitacao_aluguel')
@@ -131,36 +156,80 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements }: 
       .or(`idlocador.eq.${profile.id},idlocatario.eq.${profile.id}`)
       .order('idsolicitacao', { ascending: false });
 
-    if (error) { setQueryError(error.message); setLoading(false); return; }
-    if (!solData || solData.length === 0) { setSolicitacoes([]); setLoading(false); return; }
+    if (error) {
+      setQueryError(error.message);
+      setLoading(false);
+      return;
+    }
+    if (!solData || solData.length === 0) {
+      setSolicitacoes([]);
+      setLoading(false);
+      return;
+    }
 
-    const itemIds = Array.from(new Set(solData.map((s: any) => s.iditem)));
-    const userIds = Array.from(new Set([
-      ...solData.map((s: any) => s.idlocador),
-      ...solData.map((s: any) => s.idlocatario),
-    ]));
+    const itemIds = Array.from(
+      new Set(solData.map((s: any) => s.iditem).filter((id: any) => id !== null && id !== undefined))
+    );
+    const userIds = Array.from(
+      new Set([
+        ...solData.map((s: any) => s.idlocador),
+        ...solData.map((s: any) => s.idlocatario),
+      ])
+    );
 
-    const [itemsRes, usersRes, fotosRes] = await Promise.all([
-      supabase.from('item').select('iditem, nome').in('iditem', itemIds),
+    const [itemsRes, usersRes, fotosRes, avalsRes] = await Promise.all([
+      itemIds.length > 0 ? supabase.from('item').select('iditem, nome').in('iditem', itemIds) : Promise.resolve({ data: [] }),
       supabase.from('perfil_publico').select('id, fullName, avatar_url').in('id', userIds),
-      supabase.from('fotoitem').select('iditem, url_foto').in('iditem', itemIds),
+      itemIds.length > 0 ? supabase.from('fotoitem').select('iditem, url_foto').in('iditem', itemIds) : Promise.resolve({ data: [] }),
+      supabase.from('avaliacao').select('idsolicitacao').eq('idavaliador', profile.id),
     ]);
 
-    const merged: Solicitacao[] = solData.map((s: any) => ({
+    const solReais = solData.filter((s: any) => !s.eh_moderacao && s.status !== 'moderacao');
+    const merged: Solicitacao[] = solReais.map((s: any) => ({
       ...s,
       item: {
         nome: itemsRes.data?.find((i: any) => i.iditem === s.iditem)?.nome ?? '—',
         foto_url: fotosRes.data?.find((f: any) => f.iditem === s.iditem)?.url_foto,
       },
-      locador_user:   usersRes.data?.find((u: any) => u.id === s.idlocador)   ?? null,
+      locador_user: usersRes.data?.find((u: any) => u.id === s.idlocador) ?? null,
       locatario_user: usersRes.data?.find((u: any) => u.id === s.idlocatario) ?? null,
     }));
 
+    const avaliadas = new Set<number>();
+    (avalsRes.data || []).forEach((a: any) => {
+      if (a.idsolicitacao) avaliadas.add(Number(a.idsolicitacao));
+    });
+    setAvaliadasSet(avaliadas);
     setSolicitacoes(merged);
     setLoading(false);
   }, [profile?.id]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  // Realtime para mudanças de status/novas solicitações (M8)
+  useEffect(() => {
+    if (!profile?.id) return;
+    const solChannel = supabase
+      .channel(`chat-sols-realtime-${profile.id}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'solicitacao_aluguel' },
+        (payload) => {
+          const rec = (payload.new || payload.old) as any;
+          if (!rec) return;
+          if (rec.idlocador === profile.id || rec.idlocatario === profile.id) {
+            load(true);
+          }
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(solChannel);
+    };
+  }, [profile?.id, load]);
 
   // Canais de moderação visíveis: o próprio (usuário comum) ou todos (admin).
   const loadModeracao = useCallback(async () => {
@@ -200,138 +269,325 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements }: 
   useEffect(() => {
     if (!selectedConversa || !profile?.id) return;
     const { myRole, otherId } = selectedConversa;
-    const filtered = solicitacoes.filter(s =>
+    const filtered = solicitacoes.filter((s) =>
       myRole === 'locador'
         ? s.idlocador === profile.id && s.idlocatario === otherId
         : s.idlocatario === profile.id && s.idlocador === otherId
     );
     const sorted = [...filtered].sort((a, b) => a.idsolicitacao - b.idsolicitacao);
-    setSelectedConversa(prev => prev ? { ...prev, solicitacoes: sorted } : null);
+    setSelectedConversa((prev) => (prev ? { ...prev, solicitacoes: sorted } : null));
   }, [solicitacoes]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Mensagens + Realtime ao abrir conversa ─────────────────────────────────
   useEffect(() => {
-    if (!selectedConversa) { setMensagens([]); return; }
-    const solIds = selectedConversa.solicitacoes.map(s => s.idsolicitacao);
+    if (!selectedConversa) {
+      setMensagens([]);
+      return;
+    }
+    const solIds = selectedConversa.solicitacoes.map((s) => s.idsolicitacao);
     if (solIds.length === 0) return;
 
-    supabase.from('mensagem')
-      .select('*')
+    supabase
+      .from('mensagem')
+      .select('idmensagem, idsolicitacao, idremetente, conteudo, criado_em')
       .in('idsolicitacao', solIds)
       .order('criado_em', { ascending: true })
-      .then(({ data }) => setMensagens((data as Mensagem[]) || []));
+      .order('idmensagem', { ascending: true })
+      .then(({ data }) =>
+        setMensagens(ordenarMensagensCronologicamente((data as Mensagem[]) || []))
+      );
 
-    const channels = solIds.map(solId =>
-      supabase.channel(`chat-sol-${solId}`)
-        .on('postgres_changes',
+    const channels = solIds.map((solId) =>
+      supabase
+        .channel(`chat-sol-${solId}`)
+        .on(
+          'postgres_changes',
           { event: 'INSERT', schema: 'public', table: 'mensagem', filter: `idsolicitacao=eq.${solId}` },
           (payload) => {
-            setMensagens(prev => {
-              const nova = payload.new as Mensagem;
-              if (prev.some(m => m.idmensagem === nova.idmensagem)) return prev;
-              return [...prev, nova];
-            });
+            const nova = payload.new as Mensagem;
+            setMensagens((prev) => ordenarMensagensCronologicamente([...prev, nova]));
           }
-        ).subscribe()
+        )
+        .subscribe()
     );
 
-    return () => { channels.forEach(ch => supabase.removeChannel(ch)); };
-  }, [selectedConversa?.otherId, selectedConversa?.myRole]);
+    return () => {
+      channels.forEach((ch) => supabase.removeChannel(ch));
+    };
+  }, [selectedConversa?.otherId, selectedConversa?.myRole, selectedConversa?.solicitacoes.length]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [mensagens]);
 
   // ── Agrupamentos por aba ────────────────────────────────────────────────────
-  const pedidos = useMemo(() =>
-    groupByOther(solicitacoes.filter(s => s.idlocador === profile?.id), 'locador'),
+  const pedidos = useMemo(
+    () => groupByOther(solicitacoes.filter((s) => s.idlocador === profile?.id), 'locador'),
     [solicitacoes, profile?.id]
   );
 
-  const requisicoes = useMemo(() =>
-    groupByOther(solicitacoes.filter(s => s.idlocatario === profile?.id), 'locatario'),
+  const requisicoes = useMemo(
+    () => groupByOther(solicitacoes.filter((s) => s.idlocatario === profile?.id), 'locatario'),
     [solicitacoes, profile?.id]
   );
 
   const openConversa = (group: ConversaGroup) => {
     const sorted = [...group.solicitacoes].sort((a, b) => a.idsolicitacao - b.idsolicitacao);
-    setSelectedConversa({ otherId: group.otherId, otherUser: group.otherUser, myRole: group.myRole, solicitacoes: sorted });
+    setSelectedConversa({
+      otherId: group.otherId,
+      otherUser: group.otherUser,
+      myRole: group.myRole,
+      solicitacoes: sorted,
+    });
+    setActionError(null);
+    setActionSuccess(null);
     setMsgInput('');
   };
 
   // ── Ações de status ─────────────────────────────────────────────────────────
   const applyStatus = (id: number, novoStatus: string, extra?: Partial<Solicitacao>) => {
-    setSolicitacoes(prev =>
-      prev.map(s => s.idsolicitacao === id ? { ...s, status: novoStatus, ...extra } : s)
+    setSolicitacoes((prev) =>
+      prev.map((s) => (s.idsolicitacao === id ? { ...s, status: novoStatus, ...extra } : s))
     );
   };
 
-  const handleResponder = async (id: number, novoStatus: 'aprovado' | 'rejeitado') => {
+  const handleResponder = async (id: number, novoStatus: 'aguardando_pagamento' | 'rejeitado') => {
     if (responding !== null) return;
     setResponding(id);
-    const { error } = await supabase.from('solicitacao_aluguel')
-      .update({ status: novoStatus }).eq('idsolicitacao', id).eq('status', 'pendente');
-    if (!error) applyStatus(id, novoStatus);
+    setActionError(null);
+
+    const { error } = await supabase
+      .from('solicitacao_aluguel')
+      .update({ status: novoStatus })
+      .eq('idsolicitacao', id)
+      .eq('status', 'pendente');
+
+    if (error) {
+      setActionError(`Não foi possível atualizar a solicitação: ${error.message}`);
+    } else {
+      await load(true);
+    }
     setResponding(null);
   };
 
-  const handleCancelar = async (id: number) => {
+  const handlePagarMercadoPago = async (idsolicitacao: number) => {
+    if (payingSolId !== null) return;
+    setPayingSolId(idsolicitacao);
+    setActionError(null);
+
+    const { data, error } = await iniciarPagamentoMercadoPago(idsolicitacao);
+    if (error || !data?.checkout_url) {
+      setActionError(error || 'Não foi possível gerar o link de pagamento.');
+      setPayingSolId(null);
+      return;
+    }
+
+    setCheckoutLinks((prev) => ({ ...prev, [idsolicitacao]: data.checkout_url }));
+    window.open(data.checkout_url, '_blank', 'noopener,noreferrer');
+    setPayingSolId(null);
+  };
+
+  const handleCancelar = async (sol: Solicitacao) => {
     if (responding !== null) return;
-    setResponding(id);
-    const { error } = await supabase.from('solicitacao_aluguel')
-      .update({ status: 'cancelado' }).eq('idsolicitacao', id).eq('status', 'pendente');
-    if (!error) applyStatus(id, 'cancelado');
+
+    const jaPago = sol.status === 'aprovado' || sol.status === 'aguardando_entrega';
+    const confirmMsg = jaPago
+      ? 'Este aluguel já pode estar pago. Deseja cancelar e solicitar o estorno oficial no Mercado Pago?'
+      : 'Tem certeza que deseja cancelar esta solicitação de aluguel?';
+
+    if (!window.confirm(confirmMsg)) return;
+
+    setResponding(sol.idsolicitacao);
+    setActionError(null);
+    setActionSuccess(null);
+
+    if (jaPago) {
+      const { error: refundErr } = await solicitarEstornoMercadoPago(sol.idsolicitacao);
+      if (!refundErr) {
+        await load(true);
+        setActionSuccess(
+          'Estorno oficial processado no Mercado Pago! O pedido foi cancelado e o comprovante já está disponível em Perfil → Pagamentos.'
+        );
+        setResponding(null);
+        return;
+      }
+      // Se não houver pagamento registrado (ex.: sandbox sem webhook ainda), tenta cancelamento direto
+      if (!refundErr.toLowerCase().includes('nenhum pagamento')) {
+        setActionError(`Erro ao solicitar estorno: ${refundErr}`);
+        setResponding(null);
+        return;
+      }
+    }
+
+    const { error } = await supabase
+      .from('solicitacao_aluguel')
+      .update({ status: 'cancelado' })
+      .eq('idsolicitacao', sol.idsolicitacao)
+      .eq('status', sol.status);
+
+    if (error) {
+      setActionError(`Erro ao cancelar solicitação: ${error.message}`);
+    } else {
+      applyStatus(sol.idsolicitacao, 'cancelado');
+    }
     setResponding(null);
   };
 
-  const handleDevolver = async (id: number) => {
+  const handleInformarDevolucaoSemFoto = async (id: number) => {
     if (responding !== null) return;
     setResponding(id);
-    const { error } = await supabase.from('solicitacao_aluguel')
-      .update({ status: 'concluido' }).eq('idsolicitacao', id);
-    if (!error) applyStatus(id, 'concluido');
+    setActionError(null);
+
+    const { error } = await supabase
+      .from('solicitacao_aluguel')
+      .update({ status: 'aguardando_devolucao' })
+      .eq('idsolicitacao', id)
+      .eq('status', 'em_andamento');
+
+    if (error) {
+      setActionError(`Erro ao informar devolução: ${error.message}`);
+    } else {
+      applyStatus(id, 'aguardando_devolucao');
+      closeFotoModal();
+    }
     setResponding(null);
   };
 
-  // ── Modal de foto ───────────────────────────────────────────────────────────
-  const openFotoModal = (mode: 'antes' | 'recebimento', solId: number) => {
-    setFotoModalMode(mode); setActiveSolForFoto(solId);
-    setFotoFile(null); setFotoPreview(null); setFotoError(null); setShowFotoModal(true);
+  const handleConfirmarDevolucao = async (id: number) => {
+    if (responding !== null) return;
+    if (!window.confirm('Confirma que o item foi devolvido e vistoriado nas condições combinadas?')) {
+      return;
+    }
+    setResponding(id);
+    setActionError(null);
+
+    const { error } = await supabase
+      .from('solicitacao_aluguel')
+      .update({ status: 'concluido' })
+      .eq('idsolicitacao', id)
+      .eq('status', 'aguardando_devolucao');
+
+    if (error) {
+      setActionError(`Erro ao concluir devolução: ${error.message}`);
+    } else {
+      applyStatus(id, 'concluido');
+    }
+    setResponding(null);
   };
+
+  // ── Modal de foto (entrega, recebimento, devolução) ─────────────────────────
+  const openFotoModal = (mode: 'antes' | 'recebimento' | 'devolucao', solId: number) => {
+    setFotoModalMode(mode);
+    setActiveSolForFoto(solId);
+    setFotoFile(null);
+    setFotoPreview(null);
+    setFotoError(null);
+    setShowFotoModal(true);
+  };
+
   const closeFotoModal = () => {
-    setShowFotoModal(false); setFotoFile(null);
-    setFotoPreview(null); setFotoError(null); setActiveSolForFoto(null);
+    setShowFotoModal(false);
+    setFotoFile(null);
+    setFotoPreview(null);
+    setFotoError(null);
+    setActiveSolForFoto(null);
   };
+
   const handleFotoSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    setFotoFile(file); setFotoPreview(URL.createObjectURL(file)); e.target.value = '';
+    setFotoFile(file);
+    setFotoPreview(URL.createObjectURL(file));
+    e.target.value = '';
   };
+
   const handleFotoSubmit = async () => {
     if (!fotoFile || !fotoModalMode || activeSolForFoto === null) return;
-    setUploadingFoto(true); setFotoError(null);
+    setUploadingFoto(true);
+    setFotoError(null);
 
-    const suffix = fotoModalMode === 'antes' ? 'antes' : 'recebimento';
+    const suffix = fotoModalMode;
     const fileName = `rental/${activeSolForFoto}-${suffix}-${Date.now()}`;
     const { error: uploadError } = await supabase.storage.from('items').upload(fileName, fotoFile);
-    if (uploadError) { setFotoError('Erro ao enviar a foto. Tente novamente.'); setUploadingFoto(false); return; }
+    if (uploadError) {
+      setFotoError('Erro ao enviar a foto. Tente novamente.');
+      setUploadingFoto(false);
+      return;
+    }
 
-    const { data: { publicUrl } } = supabase.storage.from('items').getPublicUrl(fileName);
+    const {
+      data: { publicUrl },
+    } = supabase.storage.from('items').getPublicUrl(fileName);
 
     if (fotoModalMode === 'antes') {
-      const { error } = await supabase.from('solicitacao_aluguel')
+      const { error } = await supabase
+        .from('solicitacao_aluguel')
         .update({ foto_antes_url: publicUrl, status: 'aguardando_entrega' })
-        .eq('idsolicitacao', activeSolForFoto);
-      if (!error) { applyStatus(activeSolForFoto, 'aguardando_entrega', { foto_antes_url: publicUrl }); closeFotoModal(); }
-      else setFotoError('Erro ao registrar foto.');
-    } else {
-      const { error } = await supabase.from('solicitacao_aluguel')
+        .eq('idsolicitacao', activeSolForFoto)
+        .eq('status', 'aprovado');
+      if (!error) {
+        applyStatus(activeSolForFoto, 'aguardando_entrega', { foto_antes_url: publicUrl });
+        closeFotoModal();
+      } else {
+        setFotoError(`Erro ao registrar foto: ${error.message}`);
+      }
+    } else if (fotoModalMode === 'recebimento') {
+      const { error } = await supabase
+        .from('solicitacao_aluguel')
         .update({ foto_recebimento_url: publicUrl, status: 'em_andamento' })
-        .eq('idsolicitacao', activeSolForFoto);
-      if (!error) { applyStatus(activeSolForFoto, 'em_andamento', { foto_recebimento_url: publicUrl }); closeFotoModal(); }
-      else setFotoError('Erro ao confirmar recebimento.');
+        .eq('idsolicitacao', activeSolForFoto)
+        .eq('status', 'aguardando_entrega');
+      if (!error) {
+        applyStatus(activeSolForFoto, 'em_andamento', { foto_recebimento_url: publicUrl });
+        closeFotoModal();
+      } else {
+        setFotoError(`Erro ao confirmar recebimento: ${error.message}`);
+      }
+    } else {
+      const { error } = await supabase
+        .from('solicitacao_aluguel')
+        .update({ foto_devolucao_url: publicUrl, status: 'aguardando_devolucao' })
+        .eq('idsolicitacao', activeSolForFoto)
+        .eq('status', 'em_andamento');
+      if (!error) {
+        applyStatus(activeSolForFoto, 'aguardando_devolucao', { foto_devolucao_url: publicUrl });
+        closeFotoModal();
+      } else {
+        setFotoError(`Erro ao registrar devolução: ${error.message}`);
+      }
     }
     setUploadingFoto(false);
+  };
+
+  // ── Avaliação pós-aluguel (M11) ─────────────────────────────────────────────
+  const handleEnviarAvaliacao = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!reviewSol || !profile?.id || reviewSending) return;
+    setReviewSending(true);
+    setReviewError(null);
+
+    const avaliadoId = reviewSol.idlocador === profile.id ? reviewSol.idlocatario : reviewSol.idlocador;
+    const comentarioLimpo = reviewComentario.trim() ? censurarTexto(reviewComentario.trim()) : null;
+
+    const { error } = await supabase.from('avaliacao').insert({
+      idsolicitacao: reviewSol.idsolicitacao,
+      idavaliador: profile.id,
+      idavaliado: avaliadoId,
+      nota: reviewNota,
+      comentario: comentarioLimpo,
+    });
+
+    if (error) {
+      setReviewError(`Não foi possível enviar a avaliação: ${error.message}`);
+      setReviewSending(false);
+      return;
+    }
+
+    setAvaliadasSet((prev) => new Set(prev).add(reviewSol.idsolicitacao));
+    setReviewSol(null);
+    setReviewComentario('');
+    setReviewNota(5);
+    setReviewSending(false);
   };
 
   // ── Enviar mensagem ─────────────────────────────────────────────────────────
@@ -339,24 +595,28 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements }: 
     const texto = msgInput.trim();
     if (!texto || !selectedConversa || !profile?.id || sendingMsg) return;
 
-    // Envia para a solicitação ativa mais recente
-    const solsDesc = [...selectedConversa.solicitacoes].sort((a, b) => b.idsolicitacao - a.idsolicitacao);
-    const targetSol = solsDesc.find(s => CHAT_ATIVO_STATUS.has(s.status)) ?? solsDesc[0];
+    const solsDesc = [...selectedConversa.solicitacoes].sort(
+      (a, b) => b.idsolicitacao - a.idsolicitacao
+    );
+    const targetSol = solsDesc.find((s) => STATUS_CHAT_ATIVO.has(s.status)) ?? solsDesc[0];
 
     const textoCensurado = censurarTexto(texto);
     setSendingMsg(true);
+    setActionError(null);
+    setActionSuccess(null);
     setMsgInput('');
 
-    const { data: novaMsg } = await supabase
+    const { data: novaMsg, error } = await supabase
       .from('mensagem')
       .insert({ idsolicitacao: targetSol.idsolicitacao, idremetente: profile.id, conteudo: textoCensurado })
-      .select().single();
+      .select('idmensagem, idsolicitacao, idremetente, conteudo, criado_em')
+      .single();
 
-    if (novaMsg) {
-      setMensagens(prev => {
-        if (prev.some(m => m.idmensagem === novaMsg.idmensagem)) return prev;
-        return [...prev, novaMsg as Mensagem];
-      });
+    if (error) {
+      setMsgInput(texto);
+      setActionError(`Erro ao enviar mensagem: ${error.message}`);
+    } else if (novaMsg) {
+      setMensagens((prev) => ordenarMensagensCronologicamente([...prev, novaMsg as Mensagem]));
     }
     setSendingMsg(false);
   };
@@ -378,77 +638,138 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements }: 
   ══════════════════════════════════════════════════════════════════════════ */
   if (selectedConversa) {
     const { otherUser, myRole, solicitacoes: convSols } = selectedConversa;
-    const chatAtivo = convSols.some(s => CHAT_ATIVO_STATUS.has(s.status));
+    const chatAtivo = convSols.some((s) => STATUS_CHAT_ATIVO.has(s.status));
     const canChat = chatAtivo;
 
     return (
       <div className="fixed top-0 left-0 right-0 bottom-16 bg-gray-50 flex flex-col">
-
         {/* Header */}
         <header className="flex-shrink-0 bg-white border-b border-gray-200 px-4 py-3 flex items-center gap-3">
-          <button onClick={() => setSelectedConversa(null)} className="p-2 hover:bg-gray-100 rounded-full">
+          <button
+            onClick={() => setSelectedConversa(null)}
+            className="p-2 hover:bg-gray-100 rounded-full"
+          >
             <ArrowLeft className="w-5 h-5 text-gray-700" />
           </button>
           <div className="w-10 h-10 rounded-full bg-blue-100 flex items-center justify-center overflow-hidden flex-shrink-0">
-            {otherUser?.avatar_url
-              ? <img src={otherUser.avatar_url} alt="Avatar" className="w-full h-full object-cover" />
-              : <span className="text-blue-600 font-bold text-base">{otherUser?.fullName?.charAt(0) || '?'}</span>
-            }
+            {otherUser?.avatar_url ? (
+              <img src={otherUser.avatar_url} alt="Avatar" className="w-full h-full object-cover" />
+            ) : (
+              <span className="text-blue-600 font-bold text-base">
+                {otherUser?.fullName?.charAt(0) || '?'}
+              </span>
+            )}
           </div>
           <div className="flex-1">
             <h2 className="text-sm font-bold text-gray-900">{otherUser?.fullName || 'Usuário'}</h2>
             <p className="text-xs text-gray-500">
-              {myRole === 'locador' ? 'Locatário' : 'Locador'} · {convSols.length} {convSols.length === 1 ? 'aluguel' : 'aluguéis'}
+              {myRole === 'locador' ? 'Locatário' : 'Locador'} · {convSols.length}{' '}
+              {convSols.length === 1 ? 'aluguel' : 'aluguéis'}
             </p>
           </div>
         </header>
 
+        {actionError && (
+          <div className="mx-4 mt-3 p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-medium flex items-center justify-between gap-2">
+            <span className="flex items-center gap-1.5">
+              <AlertTriangle className="w-4 h-4 flex-shrink-0" />
+              {actionError}
+            </span>
+            <button onClick={() => setActionError(null)} className="font-bold text-red-500">
+              ✕
+            </button>
+          </div>
+        )}
+
+        {actionSuccess && (
+          <div className="mx-4 mt-3 p-3 rounded-xl bg-green-50 border border-green-200 text-green-700 text-xs font-medium flex items-center justify-between gap-2">
+            <span className="flex items-center gap-1.5">
+              <CheckCircle className="w-4 h-4 flex-shrink-0" />
+              {actionSuccess}
+            </span>
+            <button onClick={() => setActionSuccess(null)} className="font-bold text-green-600">
+              ✕
+            </button>
+          </div>
+        )}
+
         {/* Área de scroll */}
         <div className="flex-1 overflow-y-auto">
-
           {/* Cards de cada solicitação (mais antigos no topo) */}
           <div className="p-4 space-y-3">
-            {convSols.map(sol => {
-              const isLocador   = myRole === 'locador';
+            {convSols.map((sol) => {
+              const isLocador = myRole === 'locador';
               const isResponding = responding === sol.idsolicitacao;
-              const st = STATUS_LABEL[sol.status] ?? { label: sol.status, color: 'text-gray-500', bg: 'bg-gray-100' };
-              const isTerminal = TERMINAL_STATUS.has(sol.status);
+              const isPaying = payingSolId === sol.idsolicitacao;
+              const st = STATUS_ALUGUEL_CONFIG[sol.status] ?? {
+                label: sol.status,
+                color: 'text-gray-500',
+                bg: 'bg-gray-100',
+              };
+              const isTerminal = STATUS_TERMINAIS.has(sol.status);
+              const checkoutUrl = checkoutLinks[sol.idsolicitacao];
 
               return (
-                <div key={sol.idsolicitacao} className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
-
+                <div
+                  key={sol.idsolicitacao}
+                  className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden"
+                >
                   {/* Cabeçalho do card */}
                   <div className="flex items-center gap-3 px-4 pt-4 pb-3">
                     <div className="w-12 h-12 rounded-xl bg-gray-100 flex-shrink-0 overflow-hidden">
                       {sol.item?.foto_url && (
-                        <img src={sol.item.foto_url} alt="Item" className="w-full h-full object-cover" />
+                        <img
+                          src={sol.item.foto_url}
+                          alt="Item"
+                          className="w-full h-full object-cover"
+                        />
                       )}
                     </div>
                     <div className="flex-1 min-w-0">
                       <p className="text-sm font-bold text-gray-900 truncate">{sol.item?.nome}</p>
-                      <p className="text-xs text-gray-500 mt-0.5">
-                        {fmtDate(sol.data_inicio_prevista)} → {fmtDate(sol.data_fim_prevista)}
-                      </p>
-                      <p className="text-sm font-bold text-blue-700 mt-0.5">{fmtBRL(sol.valor_total_previsto)}</p>
+                      {!sol.eh_moderacao && (
+                        <>
+                          <p className="text-xs text-gray-500 mt-0.5">
+                            {fmtDate(sol.data_inicio_prevista)} → {fmtDate(sol.data_fim_prevista)}
+                          </p>
+                          <p className="text-sm font-bold text-blue-700 mt-0.5">
+                            {fmtBRL(sol.valor_total_previsto)}
+                          </p>
+                        </>
+                      )}
                     </div>
-                    <span className={`text-[10px] font-bold px-2.5 py-1 rounded-full flex-shrink-0 ${st.color} ${st.bg}`}>
+                    <span
+                      className={`text-[10px] font-bold px-2.5 py-1 rounded-full flex-shrink-0 ${st.color} ${st.bg}`}
+                    >
                       {st.label}
                     </span>
                   </div>
 
-                  {/* Ações (somente para status não terminais) */}
-                  {!isTerminal && (
-                    <div className="px-4 pb-4 space-y-2">
+                  {sol.observacoes && (
+                    <div className="mx-4 mb-3 p-2.5 bg-gray-50 rounded-xl border border-gray-100 text-xs text-gray-600">
+                      <span className="font-semibold text-gray-700">Observações: </span>
+                      {sol.observacoes}
+                    </div>
+                  )}
 
+                  {/* Ações (somente para status não terminais e não-moderação) */}
+                  {!isTerminal && !sol.eh_moderacao && (
+                    <div className="px-4 pb-4 space-y-2">
                       {/* PENDENTE */}
                       {sol.status === 'pendente' && isLocador && (
                         <div className="flex gap-2">
-                          <button onClick={() => handleResponder(sol.idsolicitacao, 'rejeitado')} disabled={isResponding}
-                            className="flex-1 py-2 text-sm font-semibold text-red-600 bg-red-50 hover:bg-red-100 rounded-xl transition disabled:opacity-50">
+                          <button
+                            onClick={() => handleResponder(sol.idsolicitacao, 'rejeitado')}
+                            disabled={isResponding}
+                            className="flex-1 py-2 text-sm font-semibold text-red-600 bg-red-50 hover:bg-red-100 rounded-xl transition disabled:opacity-50"
+                          >
                             {isResponding ? '...' : 'Rejeitar'}
                           </button>
-                          <button onClick={() => handleResponder(sol.idsolicitacao, 'aprovado')} disabled={isResponding}
-                            className="flex-1 py-2 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-xl transition disabled:opacity-50">
+                          <button
+                            onClick={() => handleResponder(sol.idsolicitacao, 'aguardando_pagamento')}
+                            disabled={isResponding}
+                            className="flex-1 py-2 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-xl transition disabled:opacity-50"
+                          >
                             {isResponding ? '...' : 'Aceitar'}
                           </button>
                         </div>
@@ -458,30 +779,108 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements }: 
                           <p className="text-xs text-yellow-600 font-medium text-center bg-yellow-50 py-1.5 rounded-lg flex items-center justify-center gap-1">
                             <Clock className="w-3.5 h-3.5" /> Aguardando resposta do locador...
                           </p>
-                          <button onClick={() => handleCancelar(sol.idsolicitacao)} disabled={isResponding}
-                            className="w-full py-1.5 text-xs font-semibold text-gray-500 bg-gray-100 hover:bg-gray-200 rounded-xl transition disabled:opacity-50">
+                          <button
+                            onClick={() => handleCancelar(sol)}
+                            disabled={isResponding}
+                            className="w-full py-1.5 text-xs font-semibold text-gray-500 bg-gray-100 hover:bg-gray-200 rounded-xl transition disabled:opacity-50"
+                          >
                             {isResponding ? 'Cancelando...' : 'Cancelar Solicitação'}
                           </button>
                         </div>
                       )}
 
-                      {/* APROVADO */}
+                      {/* AGUARDANDO PAGAMENTO */}
+                      {sol.status === 'aguardando_pagamento' && isLocador && (
+                        <div className="space-y-2">
+                          <p className="text-xs text-amber-700 font-medium bg-amber-50 py-2 px-3 rounded-lg flex items-center gap-1.5">
+                            <Clock className="w-3.5 h-3.5 flex-shrink-0" />
+                            Aceito! Aguardando o locatário efetuar o pagamento via Mercado Pago
+                            {sol.pagamento_expira_em
+                              ? ` (até ${new Date(sol.pagamento_expira_em).toLocaleString('pt-BR')})`
+                              : '.'}
+                          </p>
+                          <button
+                            onClick={() => handleCancelar(sol)}
+                            disabled={isResponding}
+                            className="w-full py-1.5 text-xs font-semibold text-gray-500 bg-gray-100 hover:bg-gray-200 rounded-xl transition disabled:opacity-50"
+                          >
+                            {isResponding ? 'Cancelando...' : 'Cancelar Solicitação'}
+                          </button>
+                        </div>
+                      )}
+                      {sol.status === 'aguardando_pagamento' && !isLocador && (
+                        <div className="space-y-2">
+                          <p className="text-xs text-amber-700 font-medium bg-amber-50 py-2 px-3 rounded-lg">
+                            Pedido aceito! Pague pelo Mercado Pago para liberar a entrega
+                            {sol.pagamento_expira_em
+                              ? ` (prazo: ${new Date(sol.pagamento_expira_em).toLocaleString('pt-BR')})`
+                              : '.'}
+                          </p>
+                          <button
+                            onClick={() => handlePagarMercadoPago(sol.idsolicitacao)}
+                            disabled={isPaying || isResponding}
+                            className="w-full py-2.5 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-xl transition flex items-center justify-center gap-2 disabled:opacity-50"
+                          >
+                            <CreditCard className="w-4 h-4" />
+                            {isPaying ? 'Gerando checkout...' : 'Pagar com Mercado Pago'}
+                          </button>
+                          {checkoutUrl && (
+                            <a
+                              href={checkoutUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="w-full py-2 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-xl transition flex items-center justify-center gap-1.5"
+                            >
+                              <ExternalLink className="w-3.5 h-3.5" />
+                              Abrir link do checkout novamente
+                            </a>
+                          )}
+                          <button
+                            onClick={() => handleCancelar(sol)}
+                            disabled={isResponding}
+                            className="w-full py-1.5 text-xs font-semibold text-gray-500 bg-gray-100 hover:bg-gray-200 rounded-xl transition disabled:opacity-50"
+                          >
+                            {isResponding ? 'Cancelando...' : 'Cancelar Pedido'}
+                          </button>
+                        </div>
+                      )}
+
+                      {/* APROVADO (Pago) */}
                       {sol.status === 'aprovado' && isLocador && (
                         <div className="space-y-2">
                           <p className="text-xs text-blue-700 font-medium bg-blue-50 py-2 px-3 rounded-lg flex items-center gap-1.5">
                             <CheckCircle className="w-3.5 h-3.5 flex-shrink-0" />
-                            Aprovado! Registre o estado atual do item antes da entrega.
+                            Pagamento confirmado! Registre o estado atual do item antes da entrega.
                           </p>
-                          <button onClick={() => openFotoModal('antes', sol.idsolicitacao)}
-                            className="w-full py-2.5 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-xl transition flex items-center justify-center gap-2">
+                          <button
+                            onClick={() => openFotoModal('antes', sol.idsolicitacao)}
+                            className="w-full py-2.5 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-xl transition flex items-center justify-center gap-2"
+                          >
                             <Camera className="w-4 h-4" /> Fotografar Estado do Item
+                          </button>
+                          <button
+                            onClick={() => handleCancelar(sol)}
+                            disabled={isResponding}
+                            className="w-full py-1.5 text-xs font-semibold text-red-600 bg-red-50 hover:bg-red-100 rounded-xl transition disabled:opacity-50 flex items-center justify-center gap-1"
+                          >
+                            <XCircle className="w-3.5 h-3.5" />
+                            {isResponding ? 'Processando...' : 'Cancelar e Estornar'}
                           </button>
                         </div>
                       )}
                       {sol.status === 'aprovado' && !isLocador && (
-                        <p className="text-xs text-green-700 font-medium flex items-center justify-center gap-1.5 bg-green-50 py-2 px-3 rounded-lg">
-                          <CheckCircle className="w-4 h-4" /> Aprovado! Aguardando o locador registrar o estado do item.
-                        </p>
+                        <div className="space-y-2">
+                          <p className="text-xs text-green-700 font-medium flex items-center justify-center gap-1.5 bg-green-50 py-2 px-3 rounded-lg">
+                            <CheckCircle className="w-4 h-4" /> Aprovado e pago! Aguardando o locador registrar o estado do item.
+                          </p>
+                          <button
+                            onClick={() => handleCancelar(sol)}
+                            disabled={isResponding}
+                            className="w-full py-1.5 text-xs font-semibold text-red-600 bg-red-50 hover:bg-red-100 rounded-xl transition disabled:opacity-50"
+                          >
+                            {isResponding ? 'Processando...' : 'Cancelar e Solicitar Estorno'}
+                          </button>
+                        </div>
                       )}
 
                       {/* AGUARDANDO ENTREGA */}
@@ -490,12 +889,23 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements }: 
                           {sol.foto_antes_url && (
                             <div>
                               <p className="text-xs text-gray-500 mb-1.5 font-medium">Estado registrado:</p>
-                              <img src={sol.foto_antes_url} alt="Estado antes" className="w-full h-36 object-cover rounded-xl" />
+                              <img
+                                src={sol.foto_antes_url}
+                                alt="Estado antes"
+                                className="w-full h-36 object-cover rounded-xl"
+                              />
                             </div>
                           )}
                           <p className="text-xs text-yellow-700 font-medium bg-yellow-50 py-2 px-3 rounded-lg flex items-center gap-1.5">
                             <Clock className="w-3.5 h-3.5 flex-shrink-0" /> Aguardando o locatário confirmar o recebimento.
                           </p>
+                          <button
+                            onClick={() => handleCancelar(sol)}
+                            disabled={isResponding}
+                            className="w-full py-1.5 text-xs font-semibold text-red-600 bg-red-50 hover:bg-red-100 rounded-xl transition disabled:opacity-50"
+                          >
+                            {isResponding ? 'Processando...' : 'Cancelar e Estornar'}
+                          </button>
                         </div>
                       )}
                       {sol.status === 'aguardando_entrega' && !isLocador && (
@@ -503,15 +913,28 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements }: 
                           {sol.foto_antes_url && (
                             <div>
                               <p className="text-xs text-gray-500 mb-1.5 font-medium">Estado antes da entrega:</p>
-                              <img src={sol.foto_antes_url} alt="Estado antes" className="w-full h-36 object-cover rounded-xl" />
+                              <img
+                                src={sol.foto_antes_url}
+                                alt="Estado antes"
+                                className="w-full h-36 object-cover rounded-xl"
+                              />
                             </div>
                           )}
                           <p className="text-xs text-blue-700 font-medium bg-blue-50 py-2 px-3 rounded-lg">
                             O locador preparou o item. Confirme o recebimento com uma foto.
                           </p>
-                          <button onClick={() => openFotoModal('recebimento', sol.idsolicitacao)}
-                            className="w-full py-2.5 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-xl transition flex items-center justify-center gap-2">
+                          <button
+                            onClick={() => openFotoModal('recebimento', sol.idsolicitacao)}
+                            className="w-full py-2.5 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-xl transition flex items-center justify-center gap-2"
+                          >
                             <Camera className="w-4 h-4" /> Confirmar Recebimento
+                          </button>
+                          <button
+                            onClick={() => handleCancelar(sol)}
+                            disabled={isResponding}
+                            className="w-full py-1.5 text-xs font-semibold text-red-600 bg-red-50 hover:bg-red-100 rounded-xl transition disabled:opacity-50"
+                          >
+                            {isResponding ? 'Processando...' : 'Cancelar e Solicitar Estorno'}
                           </button>
                         </div>
                       )}
@@ -522,13 +945,21 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements }: 
                           {sol.foto_antes_url && (
                             <div>
                               <p className="text-xs text-gray-500 mb-1.5 font-medium">Estado antes da entrega:</p>
-                              <img src={sol.foto_antes_url} alt="Estado antes" className="w-full h-28 object-cover rounded-xl" />
+                              <img
+                                src={sol.foto_antes_url}
+                                alt="Estado antes"
+                                className="w-full h-28 object-cover rounded-xl"
+                              />
                             </div>
                           )}
                           {sol.foto_recebimento_url && (
                             <div>
                               <p className="text-xs text-gray-500 mb-1.5 font-medium">Confirmação do locatário:</p>
-                              <img src={sol.foto_recebimento_url} alt="Confirmação" className="w-full h-28 object-cover rounded-xl" />
+                              <img
+                                src={sol.foto_recebimento_url}
+                                alt="Confirmação"
+                                className="w-full h-28 object-cover rounded-xl"
+                              />
                             </div>
                           )}
                           <p className="text-xs text-indigo-700 font-medium bg-indigo-50 py-2 px-3 rounded-lg">
@@ -541,17 +972,92 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements }: 
                           {sol.foto_antes_url && (
                             <div>
                               <p className="text-xs text-gray-500 mb-1.5 font-medium">Estado antes da entrega:</p>
-                              <img src={sol.foto_antes_url} alt="Estado antes" className="w-full h-28 object-cover rounded-xl" />
+                              <img
+                                src={sol.foto_antes_url}
+                                alt="Estado antes"
+                                className="w-full h-28 object-cover rounded-xl"
+                              />
                             </div>
                           )}
                           <p className="text-xs text-indigo-700 font-medium bg-indigo-50 py-2 px-3 rounded-lg">
                             Item em uso. Devolução prevista para {fmtDate(sol.data_fim_prevista)}.
                           </p>
-                          <button onClick={() => handleDevolver(sol.idsolicitacao)} disabled={isResponding}
-                            className="w-full py-2.5 text-sm font-semibold text-white bg-green-600 hover:bg-green-700 rounded-xl transition disabled:opacity-50 flex items-center justify-center gap-2">
-                            {isResponding ? 'Processando...' : '↩ Devolver Item'}
+                          <button
+                            onClick={() => openFotoModal('devolucao', sol.idsolicitacao)}
+                            disabled={isResponding}
+                            className="w-full py-2.5 text-sm font-semibold text-white bg-green-600 hover:bg-green-700 rounded-xl transition disabled:opacity-50 flex items-center justify-center gap-2"
+                          >
+                            ↩ Informar Devolução
                           </button>
                         </div>
+                      )}
+
+                      {/* AGUARDANDO DEVOLUÇÃO (M5) */}
+                      {sol.status === 'aguardando_devolucao' && isLocador && (
+                        <div className="space-y-2">
+                          {sol.foto_devolucao_url && (
+                            <div>
+                              <p className="text-xs text-gray-500 mb-1.5 font-medium">Foto da devolução enviada:</p>
+                              <img
+                                src={sol.foto_devolucao_url}
+                                alt="Devolução"
+                                className="w-full h-28 object-cover rounded-xl"
+                              />
+                            </div>
+                          )}
+                          <p className="text-xs text-purple-700 font-medium bg-purple-50 py-2 px-3 rounded-lg">
+                            O locatário informou a devolução. Confira o estado do item e confirme para concluir.
+                          </p>
+                          <button
+                            onClick={() => handleConfirmarDevolucao(sol.idsolicitacao)}
+                            disabled={isResponding}
+                            className="w-full py-2.5 text-sm font-semibold text-white bg-green-600 hover:bg-green-700 rounded-xl transition disabled:opacity-50 flex items-center justify-center gap-2"
+                          >
+                            <CheckCircle className="w-4 h-4" />
+                            {isResponding ? 'Concluindo...' : 'Confirmar Devolução e Concluir'}
+                          </button>
+                        </div>
+                      )}
+                      {sol.status === 'aguardando_devolucao' && !isLocador && (
+                        <div className="space-y-2">
+                          {sol.foto_devolucao_url && (
+                            <div>
+                              <p className="text-xs text-gray-500 mb-1.5 font-medium">Foto enviada na devolução:</p>
+                              <img
+                                src={sol.foto_devolucao_url}
+                                alt="Devolução"
+                                className="w-full h-28 object-cover rounded-xl"
+                              />
+                            </div>
+                          )}
+                          <p className="text-xs text-purple-700 font-medium bg-purple-50 py-2 px-3 rounded-lg flex items-center justify-center gap-1.5">
+                            <Clock className="w-3.5 h-3.5" /> Devolução informada! Aguardando vistoria e confirmação do locador.
+                          </p>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Avaliação pós-aluguel (M11) */}
+                  {sol.status === 'concluido' && !sol.eh_moderacao && (
+                    <div className="px-4 pb-4">
+                      {avaliadasSet.has(sol.idsolicitacao) ? (
+                        <p className="text-xs text-green-700 font-medium bg-green-50 py-2 px-3 rounded-lg flex items-center justify-center gap-1.5">
+                          <CheckCircle className="w-3.5 h-3.5" /> Avaliação enviada!
+                        </p>
+                      ) : (
+                        <button
+                          onClick={() => {
+                            setReviewSol(sol);
+                            setReviewNota(5);
+                            setReviewComentario('');
+                            setReviewError(null);
+                          }}
+                          className="w-full py-2 text-xs font-semibold text-amber-700 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-xl transition flex items-center justify-center gap-1.5"
+                        >
+                          <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-500" />
+                          Avaliar {isLocador ? 'Locatário' : 'Locador'}
+                        </button>
                       )}
                     </div>
                   )}
@@ -563,34 +1069,81 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements }: 
           {/* Separador de mensagens */}
           <div className="flex items-center px-4 py-1 gap-2">
             <div className="flex-1 h-px bg-gray-200" />
-            <span className="text-[10px] text-gray-400 font-medium tracking-wide uppercase">mensagens</span>
+            <span className="text-[10px] text-gray-400 font-medium tracking-wide uppercase">
+              mensagens
+            </span>
             <div className="flex-1 h-px bg-gray-200" />
           </div>
 
-          {/* Balões de mensagens */}
-          <div className="px-4 py-3 space-y-2">
+          {/* Balões de mensagens hierarquizados por dia e horário de envio */}
+          <div className="px-4 py-3 space-y-3">
             {mensagens.length === 0 && (
               <p className="text-center text-xs text-gray-400 py-4">
                 {canChat ? 'Nenhuma mensagem ainda. Diga olá!' : 'Sem mensagens nesta conversa.'}
               </p>
             )}
-            {mensagens.map(msg => {
-              const isOwn = msg.idremetente === profile?.id;
-              return (
-                <div key={msg.idmensagem} className={`flex ${isOwn ? 'justify-end' : 'justify-start'}`}>
-                  <div className={`max-w-[75%] px-3.5 py-2 rounded-2xl shadow-sm ${
-                    isOwn
-                      ? 'bg-blue-600 text-white rounded-br-sm'
-                      : 'bg-white text-gray-800 border border-gray-200 rounded-bl-sm'
-                  }`}>
-                    <p className="text-sm leading-snug break-words">{msg.conteudo}</p>
-                    <p className={`text-[10px] mt-0.5 text-right ${isOwn ? 'text-blue-200' : 'text-gray-400'}`}>
-                      {fmtTime(msg.criado_em)}
-                    </p>
-                  </div>
-                </div>
+            {(() => {
+              const gruposDia = agruparMensagensPorDia(mensagens);
+              const solItemMap = new Map(
+                convSols.map((s) => [s.idsolicitacao, s.item?.nome || `Solicitação #${s.idsolicitacao}`])
               );
-            })}
+              const mostrarVinculoItem = convSols.length > 1;
+              let ultimoRemetente: number | null = null;
+              let ultimaSolicitacao: number | null = null;
+
+              return gruposDia.map((grupo) => (
+                <div key={grupo.diaKey} className="space-y-2">
+                  <div className="flex justify-center py-1">
+                    <span className="text-[11px] font-semibold text-gray-500 bg-gray-200/70 px-3 py-0.5 rounded-full">
+                      {grupo.diaLabel}
+                    </span>
+                  </div>
+
+                  {grupo.mensagens.map((msg) => {
+                    const isOwn = msg.idremetente === profile?.id;
+                    const mudouRemetente = ultimoRemetente !== msg.idremetente;
+                    const mudouSolicitacao = mostrarVinculoItem && ultimaSolicitacao !== msg.idsolicitacao;
+                    ultimoRemetente = msg.idremetente;
+                    ultimaSolicitacao = msg.idsolicitacao;
+
+                    const remetenteNome = isOwn ? 'Você' : otherUser?.fullName || 'Usuário';
+                    const itemVinculado = solItemMap.get(msg.idsolicitacao);
+                    const enviadoLabel = formatarDataHoraEnvio(msg.criado_em);
+                    const enviadoTooltip = formatarDataHoraCompleta(msg.criado_em);
+
+                    return (
+                      <div key={msg.idmensagem} className={`flex flex-col ${isOwn ? 'items-end' : 'items-start'}`}>
+                        {(mudouRemetente || mudouSolicitacao) && (
+                          <div className="flex items-center gap-1.5 mb-1 px-1 text-[11px] text-gray-500">
+                            <span className="font-semibold">{remetenteNome}</span>
+                            {mostrarVinculoItem && itemVinculado && (
+                              <span className="text-[10px] bg-gray-200/80 text-gray-600 px-2 py-0.5 rounded-full truncate max-w-[180px]">
+                                {itemVinculado}
+                              </span>
+                            )}
+                          </div>
+                        )}
+                        <div
+                          className={`max-w-[78%] px-3.5 py-2 rounded-2xl shadow-sm ${
+                            isOwn
+                              ? 'bg-blue-600 text-white rounded-br-sm'
+                              : 'bg-white text-gray-800 border border-gray-200 rounded-bl-sm'
+                          }`}
+                        >
+                          <p className="text-sm leading-snug break-words">{msg.conteudo}</p>
+                          <p
+                            title={enviadoTooltip}
+                            className={`text-[10px] mt-1 text-right ${isOwn ? 'text-blue-200' : 'text-gray-400'}`}
+                          >
+                            Enviada {enviadoLabel}
+                          </p>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ));
+            })()}
             <div ref={messagesEndRef} />
           </div>
         </div>
@@ -602,8 +1155,13 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements }: 
             placeholder={canChat ? 'Digite uma mensagem...' : 'Sem aluguel ativo'}
             disabled={!canChat || sendingMsg}
             value={msgInput}
-            onChange={e => setMsgInput(e.target.value)}
-            onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSend(); } }}
+            onChange={(e) => setMsgInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                handleSend();
+              }
+            }}
             className="flex-1 bg-gray-100 rounded-full px-4 py-2 text-sm focus:outline-none disabled:opacity-40 focus:ring-2 focus:ring-blue-400"
           />
           <button
@@ -620,40 +1178,137 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements }: 
           <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
             <div className="bg-white w-full max-w-md rounded-3xl p-6 shadow-2xl">
               <h3 className="font-bold text-lg text-gray-900 mb-1">
-                {fotoModalMode === 'antes' ? 'Estado do Item' : 'Confirmar Recebimento'}
+                {fotoModalMode === 'antes'
+                  ? 'Estado do Item'
+                  : fotoModalMode === 'recebimento'
+                  ? 'Confirmar Recebimento'
+                  : 'Registrar Devolução'}
               </h3>
               <p className="text-sm text-gray-500 mb-4">
                 {fotoModalMode === 'antes'
                   ? 'Fotografe o item para registrar seu estado antes da entrega.'
-                  : 'Fotografe o item recebido para confirmar a entrega.'}
+                  : fotoModalMode === 'recebimento'
+                  ? 'Fotografe o item recebido para confirmar a entrega.'
+                  : 'Envie uma foto do item devolvido (recomendado como comprovante) ou informe a devolução diretamente.'}
               </p>
               {fotoPreview ? (
                 <div className="relative mb-4">
                   <img src={fotoPreview} alt="Preview" className="w-full h-52 object-cover rounded-xl" />
-                  <button onClick={() => { setFotoFile(null); setFotoPreview(null); }}
-                    className="absolute top-2 right-2 bg-red-500 text-white rounded-full w-7 h-7 flex items-center justify-center text-sm font-bold shadow">
+                  <button
+                    onClick={() => {
+                      setFotoFile(null);
+                      setFotoPreview(null);
+                    }}
+                    className="absolute top-2 right-2 bg-red-500 text-white rounded-full w-7 h-7 flex items-center justify-center text-sm font-bold shadow"
+                  >
                     ✕
                   </button>
                 </div>
               ) : (
                 <label className="flex w-full h-44 border-2 border-dashed border-gray-200 rounded-xl flex-col items-center justify-center cursor-pointer hover:border-blue-400 mb-4 transition">
-                  <input type="file" accept="image/*" capture="environment" className="hidden" onChange={handleFotoSelect} />
+                  <input
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    className="hidden"
+                    onChange={handleFotoSelect}
+                  />
                   <Camera className="w-10 h-10 text-gray-300 mb-2" />
                   <span className="text-sm text-gray-400">Toque para tirar ou escolher foto</span>
                 </label>
               )}
               {fotoError && <p className="text-xs text-red-600 mb-3 text-center">{fotoError}</p>}
-              <div className="flex gap-3">
-                <button onClick={closeFotoModal} disabled={uploadingFoto}
-                  className="flex-1 py-3 border border-gray-200 rounded-xl text-gray-700 font-medium">
-                  Cancelar
-                </button>
-                <button onClick={handleFotoSubmit} disabled={!fotoFile || uploadingFoto}
-                  className="flex-1 py-3 bg-blue-600 text-white rounded-xl font-semibold disabled:opacity-50 transition">
-                  {uploadingFoto ? 'Enviando...' : 'Confirmar'}
-                </button>
+              <div className="flex flex-col gap-2">
+                <div className="flex gap-3">
+                  <button
+                    onClick={closeFotoModal}
+                    disabled={uploadingFoto}
+                    className="flex-1 py-3 border border-gray-200 rounded-xl text-gray-700 font-medium"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    onClick={handleFotoSubmit}
+                    disabled={!fotoFile || uploadingFoto}
+                    className="flex-1 py-3 bg-blue-600 text-white rounded-xl font-semibold disabled:opacity-50 transition"
+                  >
+                    {uploadingFoto ? 'Enviando...' : 'Confirmar com Foto'}
+                  </button>
+                </div>
+                {fotoModalMode === 'devolucao' && activeSolForFoto !== null && !fotoFile && (
+                  <button
+                    type="button"
+                    onClick={() => handleInformarDevolucaoSemFoto(activeSolForFoto)}
+                    disabled={responding !== null || uploadingFoto}
+                    className="w-full py-2.5 text-xs font-semibold text-gray-600 bg-gray-100 hover:bg-gray-200 rounded-xl transition"
+                  >
+                    Informar Devolução sem Foto
+                  </button>
+                )}
               </div>
             </div>
+          </div>
+        )}
+
+        {/* Modal de Avaliação pós-aluguel (M11) */}
+        {reviewSol && (
+          <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+            <form onSubmit={handleEnviarAvaliacao} className="bg-white w-full max-w-md rounded-3xl p-6 shadow-2xl space-y-4">
+              <h3 className="font-bold text-lg text-gray-900">Avaliar Experiência</h3>
+              <p className="text-xs text-gray-500">
+                Item: <strong>{reviewSol.item?.nome}</strong>
+              </p>
+
+              <div className="flex items-center justify-center gap-2 py-2">
+                {[1, 2, 3, 4, 5].map((n) => (
+                  <button
+                    key={n}
+                    type="button"
+                    onClick={() => setReviewNota(n)}
+                    className="p-1 transition transform hover:scale-110"
+                  >
+                    <Star
+                      className={`w-8 h-8 ${
+                        n <= reviewNota ? 'text-yellow-400 fill-yellow-400' : 'text-gray-300'
+                      }`}
+                    />
+                  </button>
+                ))}
+              </div>
+
+              <div>
+                <label className="text-xs font-semibold text-gray-600 block mb-1">
+                  Comentário (opcional)
+                </label>
+                <textarea
+                  value={reviewComentario}
+                  onChange={(e) => setReviewComentario(e.target.value)}
+                  placeholder="Conte como foi o atendimento e o estado do item..."
+                  maxLength={300}
+                  className="w-full border border-gray-200 rounded-xl p-3 text-sm min-h-24 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+
+              {reviewError && <p className="text-xs text-red-600 text-center">{reviewError}</p>}
+
+              <div className="flex gap-3">
+                <button
+                  type="button"
+                  onClick={() => setReviewSol(null)}
+                  disabled={reviewSending}
+                  className="flex-1 py-2.5 border border-gray-200 rounded-xl text-gray-700 font-medium text-sm"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={reviewSending}
+                  className="flex-1 py-2.5 bg-blue-600 text-white rounded-xl font-semibold text-sm hover:bg-blue-700 transition disabled:opacity-50"
+                >
+                  {reviewSending ? 'Enviando...' : 'Enviar Avaliação'}
+                </button>
+              </div>
+            </form>
           </div>
         )}
       </div>
@@ -663,9 +1318,9 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements }: 
   /* ══════════════════════════════════════════════════════════════════════════
      Lista de conversas
   ══════════════════════════════════════════════════════════════════════════ */
-  const currentList    = activeTab === 'pedidos' ? pedidos : requisicoes;
-  const pedidosBadge   = pedidos.filter(c => c.needsAction).length;
-  const reqBadge       = requisicoes.filter(c => c.needsAction).length;
+  const currentList = activeTab === 'pedidos' ? pedidos : requisicoes;
+  const pedidosBadge = pedidos.filter((c) => c.needsAction).length;
+  const reqBadge = requisicoes.filter((c) => c.needsAction).length;
 
   return (
     <div className="min-h-screen bg-white pb-20">
@@ -738,7 +1393,7 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements }: 
 
       {loading ? (
         <div className="p-4 space-y-3">
-          {[1, 2, 3].map(i => (
+          {[1, 2, 3].map((i) => (
             <div key={i} className="flex items-center gap-3 animate-pulse">
               <div className="w-12 h-12 rounded-full bg-gray-200" />
               <div className="flex-1 space-y-2">
@@ -767,9 +1422,13 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements }: 
         </div>
       ) : (
         <div className="divide-y divide-gray-100">
-          {currentList.map(conv => {
-            const newest     = conv.solicitacoes[0];
-            const st         = STATUS_LABEL[newest.status] ?? { label: newest.status, color: 'text-gray-500', bg: 'bg-gray-100' };
+          {currentList.map((conv) => {
+            const newest = conv.solicitacoes[0];
+            const st = STATUS_ALUGUEL_CONFIG[newest.status] ?? {
+              label: newest.status,
+              color: 'text-gray-500',
+              bg: 'bg-gray-100',
+            };
             const extraCount = conv.solicitacoes.length - 1;
 
             return (
@@ -780,10 +1439,17 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements }: 
               >
                 <div className="relative flex-shrink-0">
                   <div className="w-12 h-12 rounded-full bg-blue-100 flex items-center justify-center overflow-hidden">
-                    {conv.otherUser?.avatar_url
-                      ? <img src={conv.otherUser.avatar_url} alt="Avatar" className="w-full h-full object-cover" />
-                      : <span className="text-blue-600 font-bold text-lg">{conv.otherUser?.fullName?.charAt(0) || '?'}</span>
-                    }
+                    {conv.otherUser?.avatar_url ? (
+                      <img
+                        src={conv.otherUser.avatar_url}
+                        alt="Avatar"
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <span className="text-blue-600 font-bold text-lg">
+                        {conv.otherUser?.fullName?.charAt(0) || '?'}
+                      </span>
+                    )}
                   </div>
                   {conv.needsAction && (
                     <span className="absolute -top-1 -right-1 w-4 h-4 bg-red-500 border-2 border-white rounded-full" />
@@ -791,13 +1457,19 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements }: 
                 </div>
                 <div className="flex-1 min-w-0">
                   <div className="flex justify-between items-baseline mb-0.5">
-                    <h3 className="text-sm font-bold text-gray-900 truncate">{conv.otherUser?.fullName || 'Usuário'}</h3>
-                    <span className="text-[10px] text-gray-400 flex-shrink-0 ml-2">{fmtDate(newest.data_inicio_prevista)}</span>
+                    <h3 className="text-sm font-bold text-gray-900 truncate">
+                      {conv.otherUser?.fullName || 'Usuário'}
+                    </h3>
+                    <span className="text-[10px] text-gray-400 flex-shrink-0 ml-2">
+                      {fmtDate(newest.data_inicio_prevista)}
+                    </span>
                   </div>
                   <p className="text-xs text-gray-600 truncate">
                     {newest.item?.nome}
                     {extraCount > 0 && (
-                      <span className="text-gray-400 ml-1">+{extraCount} {extraCount === 1 ? 'aluguel' : 'aluguéis'}</span>
+                      <span className="text-gray-400 ml-1">
+                        +{extraCount} {extraCount === 1 ? 'aluguel' : 'aluguéis'}
+                      </span>
                     )}
                   </p>
                   <p className={`text-[10px] mt-1 font-semibold ${st.color}`}>● {st.label}</p>

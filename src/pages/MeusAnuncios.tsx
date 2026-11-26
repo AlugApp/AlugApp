@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { supabase } from "../lib/supabaseClient";
 import { useAuth } from "../contexts/AuthContext";
+import { STATUS_ALUGUEL_ATIVOS_E_PENDENTES } from "../lib/aluguel";
 import {
   Package,
   PlusCircle,
@@ -74,13 +75,21 @@ export default function MeusAnuncios({ onGoBack, onGoToPerfil, onGoToAnnounce, o
   const handleDelete = async (id: number) => {
     if (!user) return;
 
-    // Verifica se o item já possui histórico de solicitações de aluguel,
-    // pois nesse caso a exclusão precisa apagar também esse histórico
-    // (e as mensagens de chat ligadas a ele) para não violar a integridade referencial.
+    // Verifica se o item possui solicitação ativa ou pendente antes de excluir.
     const { data: solicitacoes } = await supabase
       .from("solicitacao_aluguel")
-      .select("idsolicitacao")
+      .select("idsolicitacao, status")
       .eq("iditem", id);
+
+    const possuiAtiva = (solicitacoes || []).some((s: any) =>
+      (STATUS_ALUGUEL_ATIVOS_E_PENDENTES as readonly string[]).includes(s.status)
+    );
+    if (possuiAtiva) {
+      alert(
+        "Este anúncio possui uma solicitação pendente ou um aluguel ativo em andamento e não pode ser excluído até ser concluído ou cancelado."
+      );
+      return;
+    }
 
     const temHistorico = !!solicitacoes && solicitacoes.length > 0;
 

@@ -2,10 +2,10 @@ import { censurarTexto, contemPalavraProibida } from '../censura';
 
 // RF029 / RNF012 — moderação automática de mensagens do chat
 describe('Censura de conteúdo do chat (RF029, RNF012)', () => {
-  test('[AUT-012] censura palavras proibidas sem diferenciar maiúsculas, preservando o tamanho', () => {
-    expect(censurarTexto('que merda isso')).toBe('que ***** isso');
-    expect(censurarTexto('Seu IDIOTA!')).toBe('Seu ******!');
-    expect(censurarTexto('babaca, otário.')).toBe('******, ******.');
+  test('[AUT-012] censura palavras proibidas com asterisco único "*" sem revelar tamanho', () => {
+    expect(censurarTexto('que merda isso')).toBe('que * isso');
+    expect(censurarTexto('Seu IDIOTA!')).toBe('Seu *!');
+    expect(censurarTexto('babaca, otário.')).toBe('*, *.');
   });
 
   test('[AUT-013] não censura palavras legítimas que contêm um termo proibido (falso positivo)', () => {

@@ -1,7 +1,8 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { supabase } from './lib/supabaseClient';
 import { initDeepLinks } from './lib/deepLink';
+import { NotificacaoApp, obterVisualNotificacao } from './lib/notificacoes';
 import Home from './pages/Home';
 import Login from './pages/Login';
 import Cadastro from './pages/Cadastro';
@@ -27,7 +28,7 @@ interface Toast {
   id: string;
   message: string;
   subtitle?: string;
-  type: 'info' | 'success';
+  type: 'info' | 'success' | 'warning';
 }
 type AuthMode = 'login' | 'register' | 'forgot-password' | 'update-password';
 
@@ -109,6 +110,7 @@ const AppContent: React.FC = () => {
 
   // ── Toast notifications ───────────────────────────────────────────────────
   const [toasts, setToasts] = useState<Toast[]>([]);
+  const recentNotifRef = useRef<Map<string, number>>(new Map());
 
   const showToast = useCallback((message: string, type: Toast['type'] = 'info', subtitle?: string) => {
     const id = Date.now().toString() + Math.random();
@@ -119,7 +121,40 @@ const AppContent: React.FC = () => {
   useEffect(() => {
     if (!profile?.id || !session) return;
 
-    // Subscription para mudanças em solicitacao_aluguel (sem filtro — verificação client-side)
+    const markToastSent = (key: string) => {
+      recentNotifRef.current.set(key, Date.now());
+    };
+
+    const wasToastRecentlySent = (key: string) => {
+      const ts = recentNotifRef.current.get(key);
+      return Boolean(ts && Date.now() - ts < 5000);
+    };
+
+    const notifChannel = supabase.channel(`app-notificacoes-app-${profile.id}`)
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'notificacoes_app' },
+        (payload) => {
+          const n = payload.new as NotificacaoApp;
+          if (!n || n.idusuario !== profile.id) return;
+          const visual = obterVisualNotificacao(n.tipo);
+          if (n.idsolicitacao) {
+            const mappedStatus =
+              n.tipo === 'estorno_confirmado' || n.tipo === 'pagamento_expirado' || n.tipo === 'aluguel_cancelado'
+                ? 'cancelado'
+                : n.tipo === 'pagamento_aprovado'
+                  ? 'aprovado'
+                  : n.tipo === 'solicitacao_aceita'
+                    ? 'aguardando_pagamento'
+                    : n.tipo;
+            markToastSent(`sol:${n.idsolicitacao}:${mappedStatus}`);
+          }
+          showToast(n.titulo, visual.toastType, n.mensagem);
+        }
+      )
+      .subscribe();
+
+    // Subscription para mudanças em solicitacao_aluguel (fallback em tempo real)
     const solChannel = supabase.channel(`app-sol-notifs-${profile.id}`)
       .on('postgres_changes',
         { event: '*', schema: 'public', table: 'solicitacao_aluguel' },
@@ -129,7 +164,8 @@ const AppContent: React.FC = () => {
         { event: 'INSERT', schema: 'public', table: 'solicitacao_aluguel' },
         async (payload) => {
           const sol = payload.new as any;
-          if (sol.idlocador !== profile.id) return; // só interessa ao locador do item
+          if (sol.idlocador !== profile.id) return;
+          if (wasToastRecentlySent(`sol:${sol.idsolicitacao}:solicitacao_nova`)) return;
           const [itemRes, userRes] = await Promise.all([
             supabase.from('item').select('nome').eq('iditem', sol.iditem).single(),
             supabase.from('perfil_publico').select('fullName').eq('id', sol.idlocatario).single(),
@@ -146,6 +182,7 @@ const AppContent: React.FC = () => {
           const oldSol = payload.old as any;
           // old.status pode ser undefined se REPLICA IDENTITY não for FULL — usa fallback
           if (oldSol?.status && newSol.status === oldSol.status) return;
+          if (wasToastRecentlySent(`sol:${newSol.idsolicitacao}:${newSol.status}`)) return;
 
           const isLocador   = newSol.idlocador   === profile.id;
           const isLocatario = newSol.idlocatario === profile.id;
@@ -154,28 +191,58 @@ const AppContent: React.FC = () => {
           const itemRes = await supabase.from('item').select('nome').eq('iditem', newSol.iditem).single();
           const item = itemRes.data?.nome || 'Item';
 
+          let foiEstornado = false;
+          if (newSol.status === 'cancelado') {
+            const { data: trans } = await supabase
+              .from('transacao_aluguel')
+              .select('status_pagamento')
+              .eq('idsolicitacao', newSol.idsolicitacao)
+              .maybeSingle();
+            foiEstornado = trans?.status_pagamento === 'reembolsado';
+          }
+
+          if (wasToastRecentlySent(`sol:${newSol.idsolicitacao}:${newSol.status}`)) return;
+
           // Notificações para o LOCATÁRIO (locador mudou o status)
           if (isLocatario) {
-            if (newSol.status === 'aprovado')
-              showToast(`Seu aluguel de "${item}" foi aprovado!`, 'success', 'Aguarde o locador registrar o estado do item.');
+            if (newSol.status === 'aguardando_pagamento')
+              showToast(`Pedido de "${item}" aceito!`, 'success', 'Acesse o Chat para realizar o pagamento via Mercado Pago.');
+            else if (newSol.status === 'aprovado')
+              showToast(`Pagamento de "${item}" confirmado!`, 'success', 'Aguarde o locador registrar o estado do item.');
             else if (newSol.status === 'aguardando_entrega')
               showToast(`"${item}" está pronto para entrega!`, 'success', 'Acesse o Chat e confirme o recebimento com uma foto.');
             else if (newSol.status === 'rejeitado')
               showToast(`Pedido de "${item}" recusado`, 'info', 'O locador não pôde aceitar desta vez.');
+            else if (newSol.status === 'cancelado')
+              showToast(
+                foiEstornado ? `Estorno de "${item}" confirmado!` : `Aluguel de "${item}" cancelado`,
+                foiEstornado ? 'success' : 'info',
+                foiEstornado
+                  ? 'Reembolso confirmado no Mercado Pago. Confira em Perfil → Pagamentos.'
+                  : 'A solicitação foi encerrada.'
+              );
             else if (newSol.status === 'concluido')
-              showToast(`Aluguel de "${item}" concluído!`, 'success', 'Obrigado por usar o AlugApp!');
+              showToast(`Aluguel de "${item}" concluído!`, 'success', 'Obrigado por usar o AlugApp! Você já pode avaliar no Chat.');
           }
 
-          // Notificações para o LOCADOR (locatário mudou o status)
+          // Notificações para o LOCADOR (locatário mudou o status ou pagamento confirmou)
           if (isLocador) {
             const userRes = await supabase.from('perfil_publico').select('fullName').eq('id', newSol.idlocatario).single();
             const nome = userRes.data?.fullName || 'Locatário';
-            if (newSol.status === 'em_andamento')
+            if (newSol.status === 'aprovado')
+              showToast(`${nome} pagou o aluguel de "${item}"!`, 'success', 'Acesse o Chat e registre a foto antes da entrega.');
+            else if (newSol.status === 'em_andamento')
               showToast(`${nome} confirmou o recebimento de "${item}"`, 'success', 'O item está em uso. Aguarde a devolução.');
+            else if (newSol.status === 'aguardando_devolucao')
+              showToast(`${nome} informou a devolução de "${item}"`, 'info', 'Confira o item e confirme a devolução no Chat.');
             else if (newSol.status === 'concluido')
-              showToast(`${nome} devolveu "${item}"`, 'success', 'Aluguel concluído com sucesso!');
+              showToast(`Aluguel de "${item}" concluído!`, 'success', 'Você já pode avaliar o locatário no Chat.');
             else if (newSol.status === 'cancelado')
-              showToast(`${nome} cancelou o pedido de "${item}"`, 'info', 'A solicitação foi encerrada.');
+              showToast(
+                foiEstornado ? `Aluguel de "${item}" cancelado com estorno` : `${nome} cancelou o pedido de "${item}"`,
+                foiEstornado ? 'warning' : 'info',
+                foiEstornado ? 'O pagamento foi reembolsado e o item liberado.' : 'A solicitação foi encerrada.'
+              );
           }
         }
       )
@@ -209,6 +276,7 @@ const AppContent: React.FC = () => {
       });
 
     return () => {
+      supabase.removeChannel(notifChannel);
       supabase.removeChannel(solChannel);
       supabase.removeChannel(msgChannel);
     };
@@ -345,7 +413,13 @@ const AppContent: React.FC = () => {
 
   const renderContent = () => {
     if (mode === 'details' && selectedItemId !== null) {
-      return <ItemDetalhes id={selectedItemId} onGoBack={() => navigate(prevMode)} />;
+      return (
+        <ItemDetalhes
+          id={selectedItemId}
+          onGoBack={() => navigate(prevMode)}
+          onGoToChat={() => navigate('chat')}
+        />
+      );
     }
     if (mode === 'announce') {
       return <AnunciarItem onGoBack={() => navigate('home')} />;
@@ -445,10 +519,22 @@ const AppContent: React.FC = () => {
           <div
             key={t.id}
             className={`bg-white border shadow-lg rounded-2xl px-4 py-3 max-w-sm flex items-start gap-3 pointer-events-auto ${
-              t.type === 'success' ? 'border-green-200' : 'border-blue-200'
+              t.type === 'success'
+                ? 'border-green-200'
+                : t.type === 'warning'
+                  ? 'border-amber-200'
+                  : 'border-blue-200'
             }`}
           >
-            <span className={`mt-1 w-2 h-2 rounded-full flex-shrink-0 ${t.type === 'success' ? 'bg-green-500' : 'bg-blue-500'}`} />
+            <span
+              className={`mt-1 w-2 h-2 rounded-full flex-shrink-0 ${
+                t.type === 'success'
+                  ? 'bg-green-500'
+                  : t.type === 'warning'
+                    ? 'bg-amber-500'
+                    : 'bg-blue-500'
+              }`}
+            />
             <div className="flex-1 min-w-0">
               <p className="text-sm font-semibold text-gray-800 leading-snug">{t.message}</p>
               {t.subtitle && (

@@ -1,4 +1,5 @@
 import { supabase } from './supabaseClient';
+import { extrairErroEdgeFunction } from './pagamentos';
 import { User } from '@supabase/supabase-js';
 import { UserProfile } from '../contexts/AuthContext';
 
@@ -12,24 +13,21 @@ const DEFAULT_ADMIN_EMAILS: string[] = [
   'pedro.martins@firstdecision.com.br',
 ];
 
-const PROMOTED_ADMINS_KEY = 'alugapp_promoted_admins';
-const REVOKED_ADMINS_KEY = 'alugapp_revoked_admins';
+function isRpcIndisponivel(error: { code?: string; message?: string } | null | undefined): boolean {
+  if (!error) return false;
+  return (
+    error.code === 'PGRST202' ||
+    error.code === '42883' ||
+    /could not find the function/i.test(error.message ?? '')
+  );
+}
 
 /**
- * Recupera os e-mails de administradores cuja permissão foi revogada (via script ou ação)
+ * Recupera os e-mails de administradores cuja permissão foi revogada via configuração de repositório
  */
 export function getRevokedAdmins(): string[] {
-  let localRevoked: string[] = [];
-  try {
-    const raw = localStorage.getItem(REVOKED_ADMINS_KEY);
-    localRevoked = raw ? JSON.parse(raw) : [];
-  } catch {
-    localRevoked = [];
-  }
-
   const fileRevoked: string[] = Array.isArray(revokedAdminsData) ? (revokedAdminsData as string[]) : [];
-  const merged = [...fileRevoked, ...localRevoked].map((e) => e.trim().toLowerCase());
-  return Array.from(new Set(merged));
+  return Array.from(new Set(fileRevoked.map((e) => e.trim().toLowerCase())));
 }
 
 /**
@@ -41,110 +39,144 @@ export function isRevokedAdmin(email?: string | null): boolean {
 }
 
 /**
- * Recupera os e-mails de administradores promovidos dinamicamente
+ * Mantida por compatibilidade; promoções dinâmicas agora residem exclusivamente no banco (tabela admins)
  */
 export function getPromotedAdmins(): string[] {
-  try {
-    const raw = localStorage.getItem(PROMOTED_ADMINS_KEY);
-    const list: string[] = raw ? JSON.parse(raw) : [];
-    const revoked = getRevokedAdmins();
-    const filtered = list.filter((e) => !revoked.includes(e.toLowerCase()));
-    if (filtered.length !== list.length) {
-      localStorage.setItem(PROMOTED_ADMINS_KEY, JSON.stringify(filtered));
-    }
-    return filtered;
-  } catch {
-    return [];
-  }
+  return [];
 }
 
 /**
- * Obtém a lista completa de e-mails com privilégios de administrador (filtrando revogados)
+ * Obtém a lista de e-mails com privilégios de administrador (filtrando revogados)
  */
 export function getAdminEmails(): string[] {
   const envEmails = process.env.REACT_APP_ADMIN_EMAILS
     ? process.env.REACT_APP_ADMIN_EMAILS.split(',').map((e) => e.trim().toLowerCase())
     : [];
 
-  const promoted = getPromotedAdmins().map((e) => e.toLowerCase());
   const revoked = getRevokedAdmins();
-
-  const all = [...DEFAULT_ADMIN_EMAILS, ...envEmails, ...promoted];
+  const all = [...DEFAULT_ADMIN_EMAILS, ...envEmails];
   return Array.from(new Set(all.map((e) => e.toLowerCase()))).filter((e) => !revoked.includes(e));
 }
 
 /**
- * Promove um usuário a Administrador do sistema
+ * Busca no servidor a lista real de e-mails administradores registrados na tabela public.admins.
+ */
+export async function listarAdminsServidor(): Promise<string[]> {
+  try {
+    const { data, error } = await supabase.rpc('admin_listar_admins');
+    if (error) {
+      if (isRpcIndisponivel(error)) {
+        return getAdminEmails();
+      }
+      return getAdminEmails();
+    }
+
+    const emails = Array.isArray(data)
+      ? data
+          .map((row: { email?: string }) => String(row?.email ?? '').trim().toLowerCase())
+          .filter((e) => Boolean(e) && !isRevokedAdmin(e))
+      : [];
+
+    return emails.length > 0 ? Array.from(new Set(emails)) : getAdminEmails();
+  } catch {
+    return getAdminEmails();
+  }
+}
+
+async function alterarAdminServidor(params: {
+  email: string;
+  fullName?: string;
+  senhaAdmin: string;
+  acao: 'promover' | 'revogar';
+}): Promise<{ success: boolean; message: string }> {
+  const email = params.email.trim().toLowerCase();
+  const senhaAdmin = params.senhaAdmin.trim();
+
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return { success: false, message: 'E-mail de usuário inválido.' };
+  }
+
+  if (!senhaAdmin) {
+    return {
+      success: false,
+      message: 'Informe a senha de segurança de administrador para autorizar esta operação.',
+    };
+  }
+
+  try {
+    const { data, error } = await supabase.functions.invoke('admin-promover-usuario', {
+      body: {
+        email,
+        acao: params.acao,
+        senhaAdmin,
+      },
+    });
+
+    if (error) {
+      const msg = await extrairErroEdgeFunction(
+        error,
+        params.acao === 'promover'
+          ? 'Falha ao promover administrador no servidor.'
+          : 'Falha ao revogar administrador no servidor.'
+      );
+      return { success: false, message: msg };
+    }
+
+    if (data?.error) {
+      return { success: false, message: String(data.error) };
+    }
+
+    return {
+      success: true,
+      message:
+        data?.message ||
+        (params.acao === 'promover'
+          ? `Usuário ${params.fullName || email} promovido a Administrador com sucesso.`
+          : `Privilégios de administrador de ${params.fullName || email} revogados com sucesso.`),
+    };
+  } catch (err) {
+    return {
+      success: false,
+      message:
+        err instanceof Error
+          ? err.message
+          : 'Erro ao comunicar com o servidor administrativo.',
+    };
+  }
+}
+
+/**
+ * Promove um usuário a Administrador via Edge Function (valida JWT + admin + senha mestra no servidor)
  */
 export async function promoteToAdmin(target: {
   id?: number;
   auth_id?: string;
   email: string;
   fullName?: string;
+  senhaAdmin: string;
 }): Promise<{ success: boolean; message: string }> {
-  const email = target.email.trim().toLowerCase();
-  const promoted = getPromotedAdmins();
-
-  if (!promoted.includes(email)) {
-    promoted.push(email);
-  }
-  localStorage.setItem(PROMOTED_ADMINS_KEY, JSON.stringify(promoted));
-
-  // Remove da lista de revogados caso estivesse lá, restaurando a promoção
-  try {
-    const localRevoked = getRevokedAdmins().filter((e) => e !== email);
-    localStorage.setItem(REVOKED_ADMINS_KEY, JSON.stringify(localRevoked));
-  } catch {
-    // Ignora erro de storage
-  }
-
-  // Registra no banco (tabela admins): é o que libera o acesso pela RLS
-  try {
-    await supabase.rpc('admin_definir_admin', { p_email: email, p_admin: true });
-  } catch {
-    // Mantém a promoção local mesmo se o banco recusar
-  }
-
-  return {
-    success: true,
-    message: `Usuário ${target.fullName || email} promovido a Administrador com sucesso.`,
-  };
+  return alterarAdminServidor({
+    email: target.email,
+    fullName: target.fullName,
+    senhaAdmin: target.senhaAdmin,
+    acao: 'promover',
+  });
 }
 
 /**
- * Revoga privilégios de administrador de um usuário promovido
+ * Revoga privilégios de administrador de um usuário via Edge Function no servidor
  */
 export async function demoteAdmin(target: {
   email: string;
   fullName?: string;
+  senhaAdmin: string;
 }): Promise<{ success: boolean; message: string }> {
-  const email = target.email.trim().toLowerCase();
-  let promoted = getPromotedAdmins();
-
-  promoted = promoted.filter((e) => e.toLowerCase() !== email);
-  localStorage.setItem(PROMOTED_ADMINS_KEY, JSON.stringify(promoted));
-
-  // Adiciona aos revogados
-  try {
-    const localRevoked = getRevokedAdmins();
-    if (!localRevoked.includes(email)) {
-      localRevoked.push(email);
-      localStorage.setItem(REVOKED_ADMINS_KEY, JSON.stringify(localRevoked));
-    }
-  } catch {
-    // Ignora erro de storage
-  }
-
-  try {
-    await supabase.rpc('admin_definir_admin', { p_email: email, p_admin: false });
-  } catch {
-    // Mantém a revogação local mesmo se o banco recusar
-  }
-
-  return {
-    success: true,
-    message: `Privilégios de administrador de ${target.fullName || email} revogados.`,
-  };
+  return alterarAdminServidor({
+    email: target.email,
+    fullName: target.fullName,
+    senhaAdmin: target.senhaAdmin,
+    acao: 'revogar',
+  });
 }
 
 /**
@@ -178,34 +210,27 @@ export function isAdmin(
   return false;
 }
 
-// ─── Moderação de Usuários (Banimento) ──────────────────────────────────────────
-
-const BANNED_STORAGE_KEY = 'alugapp_banned_identifiers';
+// ─── Moderação de Usuários (Banimento no servidor) ─────────────────────────────
 
 /**
- * Recupera a lista de identificadores banidos (e-mails ou IDs)
+ * Mantida por compatibilidade; banimentos agora residem exclusivamente no banco (users.is_banned)
  */
 export function getBannedIdentifiers(): string[] {
-  try {
-    const raw = localStorage.getItem(BANNED_STORAGE_KEY);
-    return raw ? JSON.parse(raw) : [];
-  } catch {
-    return [];
-  }
+  return [];
 }
 
 /**
- * Verifica se o usuário atual está banido
+ * Verifica se o perfil retornado pelo servidor está banido (nunca confia em localStorage)
  */
-export function isUserBanned(emailOrId?: string | number | null): boolean {
-  if (!emailOrId) return false;
-  const val = String(emailOrId).trim().toLowerCase();
-  const bannedList = getBannedIdentifiers();
-  return bannedList.includes(val);
+export function isUserBanned(target?: unknown): boolean {
+  if (typeof target === 'object' && target !== null) {
+    return Boolean((target as { is_banned?: boolean }).is_banned);
+  }
+  return false;
 }
 
 /**
- * Bane um usuário.
+ * Bane um usuário exclusivamente no banco via RPC SECURITY DEFINER (users.is_banned = true).
  * REGRA ESTRITA DE PROTEÇÃO: É estritamente proibido banir contas de administradores.
  */
 export async function banUser(target: {
@@ -216,7 +241,6 @@ export async function banUser(target: {
 }): Promise<{ success: boolean; message: string }> {
   const email = target.email.trim().toLowerCase();
 
-  // Trava de segurança: Proibido banir admin
   if (isAdmin({ email }, { email })) {
     return {
       success: false,
@@ -224,31 +248,36 @@ export async function banUser(target: {
     };
   }
 
-  const bannedList = getBannedIdentifiers();
-  if (!bannedList.includes(email)) {
-    bannedList.push(email);
-  }
-  if (target.id && !bannedList.includes(String(target.id))) {
-    bannedList.push(String(target.id));
-  }
-  if (target.auth_id && !bannedList.includes(target.auth_id)) {
-    bannedList.push(target.auth_id);
+  if (!target.id || !Number.isInteger(target.id)) {
+    return {
+      success: false,
+      message: 'ID do usuário inválido para banimento.',
+    };
   }
 
-  localStorage.setItem(BANNED_STORAGE_KEY, JSON.stringify(bannedList));
-
-  // Opcional: tenta salvar no banco se a coluna existir (fail-safe)
   try {
-    await supabase.from('users').update({ is_banned: true } as any).eq('email', email);
-  } catch {
-    // Ignora caso a coluna não exista no schema atual
+    const { error } = await supabase.rpc('admin_definir_banimento', {
+      p_iduser: target.id,
+      p_banido: true,
+    });
+    if (error) {
+      return {
+        success: false,
+        message: error.message || 'Não foi possível banir o usuário no servidor.',
+      };
+    }
+  } catch (err) {
+    return {
+      success: false,
+      message: err instanceof Error ? err.message : 'Erro ao banir o usuário no servidor.',
+    };
   }
 
   return { success: true, message: `Usuário ${target.fullName || email} banido com sucesso.` };
 }
 
 /**
- * Remove o banimento de um usuário
+ * Remove o banimento de um usuário exclusivamente no banco via RPC SECURITY DEFINER (users.is_banned = false)
  */
 export async function unbanUser(target: {
   id?: number;
@@ -256,22 +285,30 @@ export async function unbanUser(target: {
   email: string;
 }): Promise<{ success: boolean; message: string }> {
   const email = target.email.trim().toLowerCase();
-  let bannedList = getBannedIdentifiers();
 
-  bannedList = bannedList.filter(
-    (item) =>
-      item !== email &&
-      (!target.id || item !== String(target.id)) &&
-      (!target.auth_id || item !== target.auth_id)
-  );
+  if (!target.id || !Number.isInteger(target.id)) {
+    return {
+      success: false,
+      message: 'ID do usuário inválido para revogar banimento.',
+    };
+  }
 
-  localStorage.setItem(BANNED_STORAGE_KEY, JSON.stringify(bannedList));
-
-  // Tenta sincronizar com o banco se aplicável
   try {
-    await supabase.from('users').update({ is_banned: false } as any).eq('email', email);
-  } catch {
-    // Ignora se coluna não existir
+    const { error } = await supabase.rpc('admin_definir_banimento', {
+      p_iduser: target.id,
+      p_banido: false,
+    });
+    if (error) {
+      return {
+        success: false,
+        message: error.message || 'Não foi possível revogar o banimento no servidor.',
+      };
+    }
+  } catch (err) {
+    return {
+      success: false,
+      message: err instanceof Error ? err.message : 'Erro ao revogar o banimento no servidor.',
+    };
   }
 
   return { success: true, message: `Banimento de ${email} revogado com sucesso.` };
@@ -280,58 +317,26 @@ export async function unbanUser(target: {
 // ─── Moderação de Anúncios ───────────────────────────────────────────────────
 
 /**
- * Exclusão forçada de anúncio com remoção cascateada de integridade referencial.
- * Utiliza RPC com SECURITY DEFINER para bypass de RLS no PostgreSQL.
+ * Exclusão forçada de anúncio com remoção cascateada de integridade referencial no servidor.
  */
 export async function forceDeleteItem(iditem: number): Promise<{ success: boolean; message: string }> {
   try {
-    // 1. Tenta executar via RPC administrativa no Supabase (ignora RLS e cascateia no banco)
     const { data: rpcSuccess, error: rpcErr } = await supabase.rpc('admin_delete_item', {
       p_iditem: iditem,
     });
 
-    if (!rpcErr && rpcSuccess) {
-      return { success: true, message: 'Anúncio removido com sucesso pela moderação.' };
+    if (rpcErr) {
+      return {
+        success: false,
+        message: rpcErr.message || 'Não foi possível excluir o anúncio no servidor.',
+      };
     }
 
-    // 2. Fallback caso a RPC não esteja disponível: cascata manual
-    const { data: solicitacoes } = await supabase
-      .from('solicitacao_aluguel')
-      .select('idsolicitacao')
-      .eq('iditem', iditem);
-
-    if (solicitacoes && solicitacoes.length > 0) {
-      const solIds = solicitacoes.map((s) => s.idsolicitacao);
-
-      await supabase.from('mensagem_chat').delete().in('idsolicitacao', solIds);
-      await supabase.from('mensagem').delete().in('idsolicitacao', solIds);
-      await supabase.from('transacao_aluguel').delete().eq('iditem', iditem);
-      await supabase.from('solicitacao_aluguel').delete().eq('iditem', iditem);
-    }
-
-    await supabase.from('fotoitem').delete().eq('iditem', iditem);
-
-    const { error: itemErr } = await supabase
-      .from('item')
-      .delete()
-      .eq('iditem', iditem);
-
-    if (itemErr) {
-      // Se RLS bloquear a exclusão física, desativa o anúncio para ocultar da plataforma
-      await supabase.from('item').update({ disponivel: false } as any).eq('iditem', iditem);
-      return { success: true, message: 'Anúncio desativado e removido do catálogo.' };
-    }
-
-    const { data: check } = await supabase
-      .from('item')
-      .select('iditem')
-      .eq('iditem', iditem)
-      .maybeSingle();
-
-    if (check) {
-      // Força indisponibilidade caso persistência ainda acuse existência
-      await supabase.from('item').update({ disponivel: false } as any).eq('iditem', iditem);
-      return { success: true, message: 'Anúncio desativado e removido do catálogo.' };
+    if (!rpcSuccess) {
+      return {
+        success: false,
+        message: 'A exclusão do anúncio não foi confirmada pelo servidor.',
+      };
     }
 
     return { success: true, message: 'Anúncio removido com sucesso pela moderação.' };
@@ -343,7 +348,7 @@ export async function forceDeleteItem(iditem: number): Promise<{ success: boolea
 // ─── Exclusão Definitiva de Contas de Usuários ──────────────────────────────
 
 /**
- * Exclusão definitiva de conta de usuário com remoção de vínculos em cascata.
+ * Exclusão definitiva de conta de usuário com remoção de vínculos em cascata no servidor.
  * Proteção estrita: Não permite excluir contas de administradores.
  */
 export async function deleteUserAccount(target: {
@@ -354,25 +359,34 @@ export async function deleteUserAccount(target: {
   try {
     const email = target.email.trim().toLowerCase();
     if (isAdmin({ email }, { email })) {
-      return { success: false, message: 'Ação não permitida: Não é possível excluir a conta de um administrador.' };
+      return {
+        success: false,
+        message: 'Ação não permitida: Não é possível excluir a conta de um administrador.',
+      };
     }
 
-    // Tenta via RPC administrativa
     const { data: rpcSuccess, error: rpcErr } = await supabase.rpc('admin_delete_user', {
       p_iduser: target.id,
     });
 
-    if (!rpcErr && rpcSuccess) {
-      return { success: true, message: `Conta de ${target.fullName || email} excluída definitivamente.` };
+    if (rpcErr) {
+      return {
+        success: false,
+        message: rpcErr.message || 'Não foi possível excluir a conta no servidor.',
+      };
     }
 
-    // Fallback: exclusão direta da tabela users
-    const { error: deleteErr } = await supabase.from('users').delete().eq('id', target.id);
-    if (deleteErr) {
-      return { success: false, message: `Erro ao excluir usuário: ${deleteErr.message}` };
+    if (!rpcSuccess) {
+      return {
+        success: false,
+        message: 'A exclusão da conta não foi confirmada pelo servidor.',
+      };
     }
 
-    return { success: true, message: `Conta de ${target.fullName || email} excluída com sucesso.` };
+    return {
+      success: true,
+      message: `Conta de ${target.fullName || email} excluída definitivamente.`,
+    };
   } catch (err: any) {
     return { success: false, message: err?.message || 'Erro inesperado ao excluir conta.' };
   }
@@ -381,7 +395,7 @@ export async function deleteUserAccount(target: {
 // ─── Moderação de Avaliações ─────────────────────────────────────────────────
 
 /**
- * Remove uma avaliação cadastrada na plataforma
+ * Remove uma avaliação cadastrada na plataforma via RPC administrativa
  */
 export async function deleteAvaliacao(idavaliacao: number): Promise<{ success: boolean; message: string }> {
   try {
@@ -389,14 +403,18 @@ export async function deleteAvaliacao(idavaliacao: number): Promise<{ success: b
       p_idavaliacao: idavaliacao,
     });
 
-    if (!rpcErr && rpcSuccess) {
-      return { success: true, message: 'Avaliação removida com sucesso.' };
+    if (rpcErr) {
+      return {
+        success: false,
+        message: rpcErr.message || 'Erro ao remover avaliação no servidor.',
+      };
     }
 
-    // Fallback direto
-    const { error } = await supabase.from('avaliacao').delete().eq('idavaliacao', idavaliacao);
-    if (error) {
-      return { success: false, message: `Erro ao remover avaliação: ${error.message}` };
+    if (!rpcSuccess) {
+      return {
+        success: false,
+        message: 'A exclusão da avaliação não foi confirmada pelo servidor.',
+      };
     }
 
     return { success: true, message: 'Avaliação removida com sucesso.' };
@@ -408,7 +426,7 @@ export async function deleteAvaliacao(idavaliacao: number): Promise<{ success: b
 // ─── Gestão de Preços e Descontos ─────────────────────────────────────────────
 
 /**
- * Atualização forçada de preços e aplicação/remoção de descontos
+ * Atualização forçada de preços e aplicação/remoção de descontos via RPC com log de auditoria no servidor
  */
 export async function updateItemPricing(
   iditem: number,
@@ -420,6 +438,23 @@ export async function updateItemPricing(
   }
 ): Promise<{ success: boolean; message: string }> {
   try {
+    const { error: rpcErr } = await supabase.rpc('admin_atualizar_precos_item', {
+      p_iditem: iditem,
+      p_diario: params.diario,
+      p_semana: params.semana,
+      p_mensal: params.mensal,
+      p_desconto_percentual: params.desconto_percentual ?? null,
+    });
+
+    if (!rpcErr) {
+      return { success: true, message: 'Preços e desconto atualizados com sucesso.' };
+    }
+
+    if (!isRpcIndisponivel(rpcErr)) {
+      return { success: false, message: `Erro ao atualizar valores: ${rpcErr.message}` };
+    }
+
+    // Fallback controlado caso a migration 20261126 ainda não tenha sido aplicada no banco
     const updatePayload: Record<string, any> = {
       valor_aluguel_diario: params.diario,
       valor_aluguel_semana: params.semana,
@@ -430,7 +465,9 @@ export async function updateItemPricing(
     const { error } = await supabase
       .from('item')
       .update(updatePayload)
-      .eq('iditem', iditem);
+      .eq('iditem', iditem)
+      .select('iditem')
+      .single();
 
     if (error) {
       return { success: false, message: `Erro ao atualizar valores: ${error.message}` };
@@ -442,7 +479,31 @@ export async function updateItemPricing(
   }
 }
 
-// ─── Sistema de Log de Ações da Ferramenta (Auditoria) ────────────────────────
+/**
+ * Marca um alerta operacional do Mercado Pago como resolvido no servidor
+ */
+export async function resolverAlertaMp(id: number): Promise<{ success: boolean; message: string }> {
+  try {
+    const { error: rpcErr } = await supabase.rpc('admin_resolver_alerta_mp', { p_id: id });
+    if (!rpcErr) {
+      return { success: true, message: 'Alerta marcado como resolvido.' };
+    }
+
+    if (!isRpcIndisponivel(rpcErr)) {
+      return { success: false, message: rpcErr.message || 'Erro ao resolver alerta.' };
+    }
+
+    const { error } = await supabase.from('mp_alertas').update({ resolvido: true }).eq('id', id);
+    if (error) {
+      return { success: false, message: error.message || 'Erro ao resolver alerta.' };
+    }
+    return { success: true, message: 'Alerta marcado como resolvido.' };
+  } catch (err: any) {
+    return { success: false, message: err?.message || 'Erro ao resolver alerta.' };
+  }
+}
+
+// ─── Sistema de Log de Ações da Ferramenta (Auditoria Server-Side Imutável) ──
 
 export interface AdminAuditLog {
   id: string;
@@ -456,58 +517,56 @@ export interface AdminAuditLog {
     | 'promote_admin'
     | 'demote_admin'
     | 'update_price'
-    | 'delete_review';
+    | 'delete_review'
+    | 'resolve_mp_alert';
   target: string;
   details?: string;
 }
 
-const AUDIT_LOGS_KEY = 'alugapp_admin_audit_logs';
-
 /**
- * Recupera os logs de auditoria de ações administrativas
+ * Carrega os logs imutáveis de auditoria diretamente da tabela server-side public.admin_audit_logs
  */
-export function getAdminAuditLogs(): AdminAuditLog[] {
+export async function listarLogsAuditoriaAdmin(): Promise<AdminAuditLog[]> {
   try {
-    const raw = localStorage.getItem(AUDIT_LOGS_KEY);
-    return raw ? JSON.parse(raw) : [];
+    const { data, error } = await supabase
+      .from('admin_audit_logs')
+      .select('id, criado_em, admin_email, acao, alvo, detalhes')
+      .order('criado_em', { ascending: false })
+      .limit(300);
+
+    if (error || !Array.isArray(data)) {
+      return [];
+    }
+
+    return data.map((row: any) => ({
+      id: String(row.id),
+      timestamp: String(row.criado_em ?? ''),
+      admin_email: String(row.admin_email ?? ''),
+      action: row.acao as AdminAuditLog['action'],
+      target: String(row.alvo ?? ''),
+      details: row.detalhes ? String(row.detalhes) : undefined,
+    }));
   } catch {
     return [];
   }
 }
 
-/**
- * Adiciona um registro ao log de auditoria
- */
-export function addAdminAuditLog(entry: {
+/** @deprecated Mantida apenas por compatibilidade; logs agora residem exclusivamente no banco. */
+export function getAdminAuditLogs(): AdminAuditLog[] {
+  return [];
+}
+
+/** @deprecated Mantida apenas por compatibilidade; escrita de auditoria ocorre apenas no servidor. */
+export function addAdminAuditLog(_entry: {
   admin_email: string;
   action: AdminAuditLog['action'];
   target: string;
   details?: string;
 }): void {
-  try {
-    const current = getAdminAuditLogs();
-    const newLog: AdminAuditLog = {
-      id: `${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
-      timestamp: new Date().toISOString(),
-      admin_email: entry.admin_email,
-      action: entry.action,
-      target: entry.target,
-      details: entry.details,
-    };
-    const updated = [newLog, ...current].slice(0, 300); // mantém últimos 300 logs
-    localStorage.setItem(AUDIT_LOGS_KEY, JSON.stringify(updated));
-  } catch {
-    // Ignora erro de storage
-  }
+  // No-op: auditoria gravada exclusivamente via SECURITY DEFINER / service_role no servidor.
 }
 
-/**
- * Limpa os logs de auditoria
- */
+/** @deprecated Mantida apenas por compatibilidade; logs de auditoria são imutáveis no servidor. */
 export function clearAdminAuditLogs(): void {
-  try {
-    localStorage.removeItem(AUDIT_LOGS_KEY);
-  } catch {
-    // Ignora
-  }
+  // No-op
 }

@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import { Home as HomeIcon, PlusCircle, BarChart2, MessageSquare, User } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { supabase } from '../lib/supabaseClient';
+import { precisaAcaoUsuario } from '../lib/aluguel';
 
 type AppMode =
   | 'home' | 'announce' | 'details' | 'perfil'
@@ -16,15 +17,39 @@ export default function BottomNav({ mode, navigate }: BottomNavProps) {
   const { profile } = useAuth();
   const [pendingCount, setPendingCount] = useState(0);
 
-  useEffect(() => {
+  const loadPendingCount = useCallback(() => {
     if (!profile?.id) return;
     supabase
       .from('solicitacao_aluguel')
-      .select('idsolicitacao', { count: 'exact', head: true })
-      .eq('idlocador', profile.id)
-      .eq('status', 'pendente')
-      .then(({ count }) => setPendingCount(count ?? 0));
-  }, [profile?.id, mode]);
+      .select('idlocador, idlocatario, status')
+      .or(`idlocador.eq.${profile.id},idlocatario.eq.${profile.id}`)
+      .in('status', ['pendente', 'aguardando_pagamento', 'aprovado', 'aguardando_entrega', 'aguardando_devolucao'])
+      .then(({ data }) => {
+        const count = (data || []).filter((s: any) => {
+          if (s.idlocador === profile.id && precisaAcaoUsuario(s.status, 'locador')) return true;
+          if (s.idlocatario === profile.id && precisaAcaoUsuario(s.status, 'locatario')) return true;
+          return false;
+        }).length;
+        setPendingCount(count);
+      });
+  }, [profile?.id]);
+
+  useEffect(() => {
+    loadPendingCount();
+  }, [loadPendingCount, mode]);
+
+  useEffect(() => {
+    if (!profile?.id) return;
+    const channel = supabase
+      .channel(`bottomnav-sol-${profile.id}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'solicitacao_aluguel' }, () => {
+        loadPendingCount();
+      })
+      .subscribe();
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [profile?.id, loadPendingCount]);
 
   const items = [
     { key: 'home',             label: 'Início',        icon: HomeIcon      },

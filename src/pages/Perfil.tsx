@@ -2,6 +2,8 @@ import React, { useEffect, useState } from "react";
 import { supabase } from "../lib/supabaseClient";
 import { useAuth } from "../contexts/AuthContext";
 import { decrypt } from "../lib/crypto";
+import { STATUS_ALUGUEL_CONFIG } from "../lib/aluguel";
+import { formatarFormaPagamentoMP, formatarStatusPagamentoMP } from "../lib/pagamentos";
 import {
   Star, Edit2, Package, HelpCircle, LogOut,
   ShieldCheck, Bell, Shield, CreditCard,
@@ -64,6 +66,111 @@ export default function Perfil({ onGoBack, onLogout, onGoToEditar, onGoToMyAnnou
     }
   }, [tab]);
 
+  // ─── Histórico de Aluguéis (M11) & Pagamentos (M12) ────────────────────────
+  const [showHistorico, setShowHistorico] = useState(false);
+  const [historicoLoading, setHistoricoLoading] = useState(false);
+  const [historicoLista, setHistoricoLista] = useState<any[]>([]);
+  const [historicoFiltro, setHistoricoFiltro] = useState<"todos" | "locador" | "locatario">("todos");
+  const [pagamentosLista, setPagamentosLista] = useState<any[]>([]);
+  const [pagamentosLoading, setPagamentosLoading] = useState(false);
+
+  const loadHistorico = async () => {
+    if (!profile?.id) return;
+    setShowHistorico(true);
+    setHistoricoLoading(true);
+    const { data } = await supabase
+      .from("solicitacao_aluguel")
+      .select("idsolicitacao, iditem, idlocador, idlocatario, data_inicio_prevista, data_fim_prevista, valor_total_previsto, status, eh_moderacao, item(nome)")
+      .or(`idlocador.eq.${profile.id},idlocatario.eq.${profile.id}`)
+      .order("idsolicitacao", { ascending: false });
+    setHistoricoLista(((data as any[]) || []).filter((s) => !s.eh_moderacao && s.status !== "moderacao"));
+    setHistoricoLoading(false);
+  };
+
+  useEffect(() => {
+    if (tab !== "pagamentos" || !profile?.id) return;
+    let ativo = true;
+    setPagamentosLoading(true);
+
+    (async () => {
+      let { data: pagRows, error } = await supabase
+        .from("pagamento")
+        .select(
+          "idsolicitacao, mp_payment_id, status_mp, valor_centavos, metodo_pagamento, tipo_pagamento, cartao_ultimos4, pago_em, atualizado_em"
+        )
+        .order("atualizado_em", { ascending: false })
+        .limit(20);
+
+      // Compatibilidade caso a coluna cartao_ultimos4 ainda não tenha sido aplicada no SQL Editor
+      if (error) {
+        const retry = await supabase
+          .from("pagamento")
+          .select(
+            "idsolicitacao, mp_payment_id, status_mp, valor_centavos, metodo_pagamento, tipo_pagamento, pago_em, atualizado_em"
+          )
+          .order("atualizado_em", { ascending: false })
+          .limit(20);
+        pagRows = (retry.data as any[]) || [];
+      }
+
+      const lista = (pagRows as any[]) || [];
+      const solIds = Array.from(
+        new Set(lista.map((p) => p.idsolicitacao).filter((v) => v !== null && v !== undefined))
+      );
+
+      let solMap = new Map<number, { item_nome?: string; idlocador?: number }>();
+      let locadorMap = new Map<number, string>();
+
+      if (solIds.length > 0) {
+        const { data: sols } = await supabase
+          .from("solicitacao_aluguel")
+          .select("idsolicitacao, idlocador, item(nome)")
+          .in("idsolicitacao", solIds);
+
+        const locadorIds = Array.from(
+          new Set(((sols as any[]) || []).map((s) => s.idlocador).filter(Boolean))
+        );
+
+        if (locadorIds.length > 0) {
+          const { data: locadores } = await supabase
+            .from("perfil_publico")
+            .select("id, fullName")
+            .in("id", locadorIds);
+          ((locadores as any[]) || []).forEach((u) => {
+            if (u?.id) locadorMap.set(u.id, u.fullName || "Locador");
+          });
+        }
+
+        ((sols as any[]) || []).forEach((s) => {
+          const itemObj = Array.isArray(s.item) ? s.item[0] : s.item;
+          solMap.set(s.idsolicitacao, {
+            item_nome: itemObj?.nome,
+            idlocador: s.idlocador,
+          });
+        });
+      }
+
+      const enriquecida = lista.map((p) => {
+        const info = solMap.get(p.idsolicitacao);
+        return {
+          ...p,
+          item_nome: info?.item_nome || `Solicitação #${p.idsolicitacao}`,
+          locador_nome: info?.idlocador ? locadorMap.get(info.idlocador) ?? null : null,
+          data_exibicao: p.pago_em || p.atualizado_em,
+        };
+      });
+
+      if (ativo) {
+        setPagamentosLista(enriquecida);
+        setPagamentosLoading(false);
+      }
+    })();
+
+    return () => {
+      ativo = false;
+    };
+  }, [tab, profile?.id]);
+
   // ─── Stats dinâmicos ──────────────────────────────────────────────────────
   const [itemCount, setItemCount] = useState<number | null>(null);
   const [aluguelCount, setAluguelCount] = useState<number | null>(null);
@@ -86,7 +193,7 @@ export default function Perfil({ onGoBack, onLogout, onGoToEditar, onGoToMyAnnou
       .eq("idlocatario", profile.id)
       .then(({ count }) => setAluguelCount(count ?? 0));
 
-    // Avaliação média: idavaliado é bigint do users, nota de 1-10
+    // Avaliação média: idavaliado é bigint do users, nota de 1-5
     supabase
       .from("avaliacao")
       .select("nota")
@@ -433,15 +540,86 @@ export default function Perfil({ onGoBack, onLogout, onGoToEditar, onGoToMyAnnou
 
               {/* PAGAMENTOS */}
               {tab === "pagamentos" && (
-                <div className="space-y-3">
-                  <p className="text-sm text-gray-500 text-center py-4">Nenhum cartão cadastrado.</p>
-                  <button
-                    onClick={() => alert("Cadastro de cartão em breve.")}
-                    className="w-full bg-blue-600 text-white rounded-xl py-3 flex items-center justify-center gap-2 font-semibold hover:bg-blue-700 transition text-sm"
-                  >
-                    <CreditCard className="w-5 h-5" />
-                    Adicionar Cartão
-                  </button>
+                <div className="space-y-4">
+                  <div className="bg-blue-50 border border-blue-200 rounded-xl p-4 flex items-start gap-3">
+                    <CreditCard className="w-5 h-5 text-blue-600 flex-shrink-0 mt-0.5" />
+                    <div>
+                      <p className="text-sm font-semibold text-blue-900">Pagamentos via Mercado Pago</p>
+                      <p className="text-xs text-blue-700 mt-0.5">
+                        Os pagamentos de aluguel (Pix, cartão de crédito e saldo) são processados com segurança no checkout oficial do Mercado Pago diretamente pelo Chat quando sua solicitação é aceita.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div>
+                    <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2">
+                      Histórico de Tentativas e Pagamentos
+                    </h4>
+                    {pagamentosLoading ? (
+                      <p className="text-xs text-gray-400 py-3">Carregando pagamentos...</p>
+                    ) : pagamentosLista.length === 0 ? (
+                      <p className="text-xs text-gray-400 py-3 text-center bg-gray-50 rounded-xl">
+                        Nenhum pagamento registrado até o momento.
+                      </p>
+                    ) : (
+                      <div className="space-y-2">
+                        {pagamentosLista.map((p, idx) => {
+                          const statusInfo = formatarStatusPagamentoMP(p.status_mp);
+                          const formaPagamento = formatarFormaPagamentoMP(
+                            p.metodo_pagamento,
+                            p.tipo_pagamento,
+                            p.cartao_ultimos4
+                          );
+                          const dataFmt = p.data_exibicao
+                            ? new Date(p.data_exibicao).toLocaleString("pt-BR", {
+                                day: "2-digit",
+                                month: "2-digit",
+                                year: "numeric",
+                                hour: "2-digit",
+                                minute: "2-digit",
+                              })
+                            : null;
+
+                          return (
+                            <div
+                              key={p.mp_payment_id || `${p.idsolicitacao}-${idx}`}
+                              className="border rounded-xl p-3 flex items-start justify-between gap-3 text-xs"
+                            >
+                              <div className="min-w-0 space-y-0.5">
+                                <p className="font-bold text-gray-900 text-sm truncate">
+                                  {p.item_nome}
+                                </p>
+                                {p.locador_nome && (
+                                  <p className="text-gray-600 font-medium truncate">
+                                    Locador: {p.locador_nome}
+                                  </p>
+                                )}
+                                <p className="text-gray-500">
+                                  {formaPagamento}
+                                  {dataFmt ? ` · ${dataFmt}` : ""}
+                                </p>
+                                {p.mp_payment_id && (
+                                  <p className="text-[11px] text-gray-400 truncate">
+                                    MP #{p.mp_payment_id}
+                                  </p>
+                                )}
+                              </div>
+                              <div className="text-right flex-shrink-0">
+                                <p className="font-bold text-gray-900 mb-1">
+                                  R$ {(Number(p.valor_centavos || 0) / 100).toFixed(2).replace(".", ",")}
+                                </p>
+                                <span
+                                  className={`px-2 py-0.5 rounded-full font-semibold ${statusInfo.className}`}
+                                >
+                                  {statusInfo.label}
+                                </span>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
 
@@ -526,7 +704,10 @@ export default function Perfil({ onGoBack, onLogout, onGoToEditar, onGoToMyAnnou
                   </span>
                 </button>
               )}
-              <button className="w-full flex items-center gap-3 px-5 py-4 text-sm text-gray-700 hover:bg-gray-50 transition">
+              <button
+                onClick={loadHistorico}
+                className="w-full flex items-center gap-3 px-5 py-4 text-sm text-gray-700 hover:bg-gray-50 transition"
+              >
                 <Package className="w-5 h-5 text-gray-500" />
                 Histórico de Aluguéis
               </button>
@@ -546,6 +727,74 @@ export default function Perfil({ onGoBack, onLogout, onGoToEditar, onGoToMyAnnou
 
         </div>
       </div>
+
+      {/* ─── MODAL HISTÓRICO DE ALUGUÉIS (M11) ───────────────────────────────── */}
+      {showHistorico && (
+        <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50">
+          <div className="bg-white rounded-2xl w-full max-w-lg max-h-[85vh] flex flex-col shadow-xl overflow-hidden">
+            <div className="flex items-center justify-between px-6 py-4 border-b">
+              <h2 className="text-lg font-bold text-gray-900">Histórico de Aluguéis</h2>
+              <button onClick={() => setShowHistorico(false)} className="text-gray-400 hover:text-gray-600">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="px-6 pt-3 pb-2 flex gap-2 border-b bg-gray-50">
+              {(["todos", "locador", "locatario"] as const).map((f) => (
+                <button
+                  key={f}
+                  onClick={() => setHistoricoFiltro(f)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
+                    historicoFiltro === f ? "bg-blue-600 text-white" : "bg-white text-gray-600 border"
+                  }`}
+                >
+                  {f === "todos" ? "Todos" : f === "locador" ? "Como Locador" : "Como Locatário"}
+                </button>
+              ))}
+            </div>
+            <div className="flex-1 overflow-y-auto p-6 space-y-3">
+              {historicoLoading ? (
+                <p className="text-sm text-gray-400 text-center py-8">Carregando histórico...</p>
+              ) : (
+                (() => {
+                  const lista = historicoLista.filter((s) =>
+                    historicoFiltro === "todos"
+                      ? true
+                      : historicoFiltro === "locador"
+                      ? s.idlocador === profile?.id
+                      : s.idlocatario === profile?.id
+                  );
+                  if (lista.length === 0) {
+                    return <p className="text-sm text-gray-400 text-center py-8">Nenhum aluguel encontrado.</p>;
+                  }
+                  return lista.map((s) => {
+                    const st = STATUS_ALUGUEL_CONFIG[s.status] ?? { label: s.status, badgeCls: "bg-gray-100 text-gray-600" };
+                    const papel = s.idlocador === profile?.id ? "Locador" : "Locatário";
+                    return (
+                      <div key={s.idsolicitacao} className="border border-gray-200 rounded-xl p-3 flex items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <p className="text-sm font-bold text-gray-900 truncate">
+                            {s.item?.nome ?? `Item #${s.iditem}`}
+                          </p>
+                          <p className="text-xs text-gray-500">
+                            {papel} · {new Date(s.data_inicio_prevista + "T12:00:00").toLocaleDateString("pt-BR")} →{" "}
+                            {new Date(s.data_fim_prevista + "T12:00:00").toLocaleDateString("pt-BR")}
+                          </p>
+                          <p className="text-xs font-bold text-blue-700 mt-0.5">
+                            R$ {Number(s.valor_total_previsto).toFixed(2)}
+                          </p>
+                        </div>
+                        <span className={`text-[11px] font-semibold px-2.5 py-1 rounded-full flex-shrink-0 ${st.badgeCls}`}>
+                          {st.label}
+                        </span>
+                      </div>
+                    );
+                  });
+                })()
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ─── MODAL DELETAR CONTA ─────────────────────────────────────────────── */}
       {showDeleteModal && (

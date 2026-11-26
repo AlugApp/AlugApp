@@ -1,13 +1,13 @@
 # AlugApp — Documentação Técnica
 
-> Ultima atualização: 11/06/2026  
-> Plataforma: React 19 + Supabase + TailwindCSS
+> Última atualização: 26/11/2026  
+> Plataforma: React 19 + TypeScript + TailwindCSS + Supabase (PostgreSQL + Auth + Storage + Realtime + Edge Functions) + Mercado Pago (API de Orders)
 
 ---
 
 ## 1. Visão Geral
 
-O **AlugApp** é uma plataforma web de **aluguel de itens entre pessoas** (peer-to-peer). Qualquer usuário pode ser ao mesmo tempo **locador** (quem disponibiliza o item) e **locatário** (quem aluga). O sistema é inteiramente baseado em **React (TypeScript)** no front-end e **Supabase** como back-end (banco de dados PostgreSQL, autenticação, armazenamento de arquivos).
+O **AlugApp** é uma plataforma web de **aluguel de itens entre pessoas** (peer-to-peer). Qualquer usuário pode ser ao mesmo tempo **locador** (quem disponibiliza o item) e **locatário** (quem aluga). O sistema combina **React (TypeScript)** no front-end com uma arquitetura **Zero Trust** no back-end via **Supabase** (PostgreSQL com RLS/Triggers/RPCs, Auth, Storage, Realtime e Edge Functions em Deno) e **Mercado Pago** (Checkout Pro via API de Orders `/v1/orders`).
 
 ### Tecnologias principais
 
@@ -15,12 +15,15 @@ O **AlugApp** é uma plataforma web de **aluguel de itens entre pessoas** (peer-
 |--------|-----------|
 | Framework UI | React 19 + TypeScript |
 | Estilização | TailwindCSS 3 |
-| Back-end / BaaS | Supabase (PostgreSQL + Auth + Storage + Realtime) |
+| Back-end / BaaS | Supabase (PostgreSQL + Auth + Storage + Realtime + Edge Functions Deno) |
+| Pagamentos | Mercado Pago Checkout Pro — API de Orders (`/v1/orders`) + Webhooks 2 Zonas + Estornos |
+| Conformidade / Segurança | Zero Trust no navegador, PCI-DSS (apenas 4 últimos dígitos), HMAC SHA-256 + anti-replay |
+| Testes Automatizados | Jest + Testing Library (unitários e contratos server-side) |
 | Ícones | Lucide React + React Icons |
-| Criptografia | CryptoJS (AES + SHA-256) |
+| Criptografia | CryptoJS (AES + SHA-256 para CPF) |
 | Roteamento | Navegação por estado (`AppMode`) — sem React Router |
-| Deploy | Vercel |
-| API externa | ViaCEP (auto-preenchimento de endereço) |
+| Deploy | Vercel (Front-end) + Supabase Cloud (Banco e Edge Functions) |
+| API externa | ViaCEP (auto-preenchimento de endereço) + Nominatim (geocodificação) |
 | Validação de e-mail | Disify API |
 
 ---
@@ -29,35 +32,64 @@ O **AlugApp** é uma plataforma web de **aluguel de itens entre pessoas** (peer-
 
 ```
 src/
-├── App.tsx                  # Roteador principal por estado + MFA
-├── index.tsx                # Entry point React
-├── types.ts                 # Tipos globais (mínimo)
+├── App.tsx                       # Roteador principal por estado + MFA + Toasts globais Realtime
+├── index.tsx                     # Entry point React
+├── types.ts                      # Tipos globais (mínimo)
 ├── components/
-│   └── BottomNav.tsx        # Barra de navegação inferior fixa (com badge de pendentes)
+│   ├── BottomNav.tsx             # Barra de navegação inferior fixa (badge pendentes locador/locatário)
+│   └── NotificacoesBell.tsx      # Sino com histórico persistente e Realtime (notificacoes_app)
+├── config/
+│   └── revoked_admins.json       # Lista estática de administradores revogados via script CLI
 ├── contexts/
-│   └── AuthContext.tsx      # Sessão, perfil, signOut globais
+│   └── AuthContext.tsx           # Sessão, perfil, isAdmin (RPC no banco), is_banned, signOut
 ├── lib/
-│   ├── supabaseClient.ts    # Instância única do cliente Supabase
-│   ├── crypto.ts            # encrypt / decrypt / hashCPF
-│   ├── geocoding.ts         # Geocodificação de endereços (Nominatim)
-│   ├── censura.ts           # Lista de palavras censuradas + funções de filtro
-│   └── admin.ts             # Funções de moderação, RBAC e gestão administrativa
+│   ├── supabaseClient.ts         # Instância única do cliente Supabase
+│   ├── admin.ts                  # Funções de moderação, RBAC, Edge Function e auditoria server-side
+│   ├── aluguel.ts                # Validação estrita de datas (M1), cálculo M2 e estados M5/M6/M12
+│   ├── censura.ts                # Lista de palavras censuradas e substituição por '*' único (M3)
+│   ├── chatMensagens.ts          # Ordenação cronológica determinística e formatação de datas/horas
+│   ├── crypto.ts                 # encrypt / decrypt / hashCPF
+│   ├── deepLink.ts               # Tratamento de deep links OAuth/recuperação (Android/Capacitor)
+│   ├── geocoding.ts              # Geocodificação de endereços (Nominatim)
+│   ├── notificacoes.ts           # Mapeamento visual e helpers das notificações persistentes
+│   ├── pagamentos.ts             # Helpers Mercado Pago (Orders, PCI-DSS ultimos4, invocação Edge)
+│   ├── validacoes.ts             # Validações de CPF, CEP, telefone e senha
+│   └── __tests__/                # Suíte de testes Jest por módulo (admin, aluguel, censura, etc.)
 └── pages/
-    ├── Login.tsx            # Login e-mail + OAuth Google (redirecionamento padronizado)
-    ├── Cadastro.tsx         # Cadastro completo com validações
-    ├── CompletarPerfil.tsx  # Complemento de perfil pós-OAuth
-    ├── RecuperarSenha.tsx   # Envio de e-mail de reset
-    ├── RedefinirSenha.tsx   # Formulário de nova senha (link do e-mail)
-    ├── Home.tsx             # Listagem pública de itens + filtros + notificações
-    ├── DetalhesItem.tsx     # Página do item + solicitação de aluguel
-    ├── CadastrarItem.tsx    # Formulário de criação de anúncio
-    ├── EditarItem.tsx       # Formulário de edição de anúncio
-    ├── MeusAnuncios.tsx     # Listagem dos anúncios do usuário logado
-    ├── Perfil.tsx           # Perfil: dados, segurança, MFA, exclusão e acesso Admin
-    ├── EditarPerfil.tsx     # Edição de dados pessoais e endereço
-    ├── Dashboard.tsx        # Estatísticas (locador / locatário)
-    ├── Chat.tsx             # Chat: solicitações + mensagens em tempo real + canal moderação
-    └── Admin.tsx            # Painel Administrativo (RBAC, moderação, preços e chat direto)
+    ├── Login.tsx                 # Login e-mail + OAuth Google
+    ├── Cadastro.tsx              # Cadastro completo com validações e RPC segura
+    ├── CompletarPerfil.tsx       # Complemento de perfil pós-OAuth
+    ├── RecuperarSenha.tsx        # Envio de e-mail de reset
+    ├── RedefinirSenha.tsx        # Formulário de nova senha (link do e-mail)
+    ├── Home.tsx                  # Listagem pública de itens + filtros + NotificacoesBell
+    ├── DetalhesItem.tsx          # Página do item + solicitação de aluguel com reserva ativa
+    ├── CadastrarItem.tsx         # Formulário de criação de anúncio
+    ├── EditarItem.tsx            # Formulário de edição de anúncio
+    ├── MeusAnuncios.tsx          # Listagem dos anúncios do usuário logado
+    ├── Perfil.tsx                # Perfil: dados, Pagamentos MP, Segurança/MFA, Histórico e Admin
+    ├── EditarPerfil.tsx          # Edição de dados pessoais e endereço
+    ├── Dashboard.tsx             # Estatísticas (locador / locatário)
+    ├── Chat.tsx                  # Chat: solicitações, pagamentos, estornos, vistoria e avaliação
+    ├── ModeracaoChat.tsx         # Canal Direto de Moderação (tabela dedicada mensagem_moderacao)
+    └── Admin.tsx                 # Painel Administrativo Zero Trust (anúncios, usuários, aluguéis, alertas MP, auditoria)
+
+supabase/
+├── functions/
+│   ├── _shared/mp.ts                 # CORS, HMAC SHA-256, timeout, normalização Orders API e RPC bridge
+│   ├── admin-promover-usuario/       # Promoção/revogação de admin validada por Secret no servidor
+│   ├── mp-criar-pagamento/           # Criação server-side da Order (/v1/orders) no Checkout Pro
+│   ├── mp-webhook-ingest/            # Zona 1: validação HMAC SHA-256 + fila mp_webhook_queue
+│   ├── mp-webhook-worker/            # Zona 2: SKIP LOCKED + double-check GET + mp_processar_pagamento_server
+│   ├── mp-reconcile/                 # Reconciliação periódica + expiração de pagamentos vencidos
+│   └── mp-estornar-pagamento/        # Estorno oficial server-side (POST /v1/orders/{id}/refund)
+└── migrations/
+    ├── 20261112_rls_seguranca.sql              # RLS, perfil_publico, admins e proteção básica
+    ├── 20261125_fluxo_aluguel_blindagem.sql    # Regras M1–M11 server-side
+    ├── 20261125_mercadopago_pagamentos.sql     # Tabelas/RPCs M12 (Orders, fila, idempotência, alertas)
+    ├── 20261125_notificacoes_plataforma.sql    # public.notificacoes_app + triggers automáticos
+    ├── 20261125_chat_mensagens_blindagem.sql   # Timestamp servidor + imutabilidade + índice cronológico
+    ├── 20261126_mensagem_moderacao.sql         # Canal Direto de Moderação dedicado (#96)
+    └── 20261126_admin_blindagem.sql            # RPCs de admin, banimento server-side, admin_audit_logs e blindagem moderação
 ```
 
 ---
@@ -77,14 +109,15 @@ src/
 | `phone` | text UNIQUE | Telefone mascarado |
 | `gender` | text | `male` / `female` / `other` |
 | `birthDate` | date | Data de nascimento |
-| `cep` | text | CEP |
-| `rua` | text | Logradouro |
-| `numero` | text | Número |
-| `complemento` | text | Complemento (opcional) |
-| `bairro` | text | Bairro |
-| `cidade` | text | Cidade |
-| `estado` | text | UF (2 letras) |
-| `avatar_url` | text | URL do avatar (Google ou upload) |
+| `cep`, `rua`, `numero`, `complemento`, `bairro`, `cidade`, `estado` | text | Endereço |
+| `avatar_url` | text | URL do avatar |
+| `is_banned` | boolean | Suspensão controlada **exclusivamente no servidor** via `admin_definir_banimento` (protegida contra autoalteração em `fn_users_protege_colunas`) |
+
+#### `admins` e `admin_audit_logs` — Governança e Auditoria Administrativa
+| Tabela | Colunas principais | Regras de acesso |
+|--------|--------------------|------------------|
+| `admins` | `email` (PK lowercase), `criado_em` | Sem acesso direto para `anon`/`authenticated`; leitura via `is_admin()` e `admin_listar_admins()`, escrita via Edge Function `admin-promover-usuario` (`service_role`) |
+| `admin_audit_logs` | `id`, `criado_em`, `admin_email`, `acao`, `alvo`, `detalhes` | Tabela **imutável**; `SELECT` apenas para admins (`is_admin()`), `INSERT` exclusivo por funções `SECURITY DEFINER` e Edge Function (`service_role`) |
 
 #### `categoria` — Categorias de itens
 | Coluna | Tipo | Descrição |
@@ -104,14 +137,14 @@ src/
 | `valor_aluguel_diario` | numeric | Preço por dia |
 | `valor_aluguel_semana` | numeric | Preço semanal (com desconto) |
 | `valor_aluguel_mensal` | numeric | Preço mensal (com desconto) |
+| `desconto_percentual` | numeric | Desconto promocional (0–99%, gerenciado também no Painel Admin) |
 | `adicionais` | text[] | Ex: `["Entrega incluída"]` |
-| `datas_indisponiveis` | text[] | Ex: `["2025-06-10", "REC:0"]` |
-| `disponivel` | boolean | `TRUE` = disponível para aluguel, `FALSE` = aluguel ativo. Gerenciado automaticamente pelo trigger `trg_atualiza_disponivel` |
-| `latitude` | float8 | Latitude geocodificada do endereço do locador |
-| `longitude` | float8 | Longitude geocodificada do endereço do locador |
+| `datas_indisponiveis` | jsonb / text[] | Ex: `["2026-11-30", "REC:0"]` |
+| `disponivel` | boolean | `TRUE` = disponível, `FALSE` = aluguel ativo (gerenciado por trigger `trg_atualiza_disponivel`) |
+| `latitude` / `longitude` | float8 | Coordenadas do locador |
 | `created_at` | timestamptz | Data de criação |
 
-> **Sentinelas de indisponibilidade recorrente:** strings no formato `"REC:<dia_da_semana>"` onde 0=Domingo, 6=Sábado. São misturadas no array `datas_indisponiveis` junto com datas ISO específicas.
+> **Sentinelas de indisponibilidade recorrente:** strings no formato `"REC:<dia_da_semana>"` (0=Domingo a 6=Sábado), validadas tanto no front-end quanto pela sobrecarga `periodo_contem_indisponivel(jsonb/text[], date, date)` no PostgreSQL.
 
 #### `fotoitem` — Fotos dos itens
 | Coluna | Tipo | Descrição |
@@ -125,614 +158,312 @@ src/
 | Coluna | Tipo | Descrição |
 |--------|------|-----------|
 | `idsolicitacao` | int PK | ID da solicitação |
-| `iditem` | int | FK → item |
-| `idlocador` | int | FK → users.id (locador) |
-| `idlocatario` | int | FK → users.id (locatário) |
-| `data_inicio_prevista` | date | Início do período |
-| `data_fim_prevista` | date | Fim do período |
-| `valor_total_previsto` | numeric | dias × diária |
-| `status` | text | Ver tabela de status abaixo |
-| `foto_antes_url` | text | URL da foto do item tirada pelo locador antes da entrega |
-| `foto_recebimento_url` | text | URL da foto tirada pelo locatário ao confirmar o recebimento |
+| `iditem` | int (nullable para moderação) | FK → item (`eh_moderacao = true` permite `NULL`) |
+| `idlocador` / `idlocatario` | bigint | FK → users.id |
+| `data_inicio_prevista` / `data_fim_prevista` | date | Período solicitado (validado contra passado, >365d, bloqueios e sobreposições) |
+| `valor_total_previsto` | numeric | **Recalculado obrigatoriamente no servidor** (`calcular_valor_aluguel`, blocos 30d + 7d + diárias) |
+| `status` | text | Ciclo de vida completo (ver tabela abaixo) |
+| `observacoes` | text | Observações persistidas e censuradas (`*`) |
+| `eh_moderacao` | boolean | `true` identifica canal direto admin ↔ usuário sem item real |
+| `codigo_referencia` | uuid UNIQUE | `external_reference` enviada ao Mercado Pago |
+| `pagamento_expira_em` | timestamptz | Prazo limite de 24h após aceite para conclusão do pagamento |
+| `foto_antes_url` / `foto_recebimento_url` / `foto_devolucao_url` | text | Evidências fotográficas das etapas de entrega e devolução |
 
 **Ciclo de vida do status (`solicitacao_aluguel.status`):**
 
-| Status | Quem age | Ação |
-|--------|----------|------|
-| `pendente` | Locador | Aceitar → `aprovado` / Rejeitar → `rejeitado` |
+| Status | Quem age | Transição / Regra server-side |
+|--------|----------|-------------------------------|
+| `pendente` | Locador | Aceitar → `aguardando_pagamento` (trava concorrência com `pg_advisory_xact_lock`, rejeita pendentes conflitantes, define janela de 24h) / Rejeitar → `rejeitado` |
 | `pendente` | Locatário | Cancelar → `cancelado` |
-| `aprovado` | Locador | Fotografar estado do item → `aguardando_entrega` |
-| `aguardando_entrega` | Locatário | Confirmar recebimento com foto → `em_andamento` |
-| `em_andamento` | Locatário | Devolver item → `concluido` |
+| `aguardando_pagamento` | Servidor MP | Webhook Zona 2 / reconciliação confirma pagamento → `aprovado` (**bloqueado no cliente via trigger!**) |
+| `aguardando_pagamento` | Participante / Cron | Cancelamento pré-pagamento ou expiração → `cancelado` |
+| `aprovado` | Locador / Participante | Locador fotografa estado antes da entrega → `aguardando_entrega`; cancelamento usa `mp-estornar-pagamento` (estorno oficial) |
+| `aguardando_entrega` | Locatário / Participante | Confirma recebimento com foto → `em_andamento`; estorno oficial pré-entrega permitido → `cancelado` |
+| `em_andamento` | Locatário | Informa devolução (com foto opcional) → `aguardando_devolucao` |
+| `aguardando_devolucao` | Locador | Confirma devolução após vistoria → `concluido` |
 | `rejeitado` / `cancelado` / `concluido` | — | Estado terminal |
 
-> Ao mudar para `aprovado`, `aguardando_entrega` ou `em_andamento`, o trigger `trg_atualiza_disponivel` define `item.disponivel = FALSE`. Ao mudar para `concluido`, `cancelado` ou `rejeitado`, define `item.disponivel = TRUE`.
+> O trigger `trg_atualiza_disponivel` define `item.disponivel = FALSE` durante `aprovado`, `aguardando_entrega`, `em_andamento` e `aguardando_devolucao`, e volta para `TRUE` em `concluido`, `cancelado` e `rejeitado`.
 
-#### `mensagem` — Mensagens do chat
+#### `transacao_aluguel` e `pagamento` — Financeiro (M12 — Somente leitura no cliente)
+| Tabela | Principais colunas | Observação Zero Trust |
+|--------|--------------------|-----------------------|
+| `transacao_aluguel` | `idsolicitacao`, `external_reference`, `valor_esperado_centavos`, `valor_pago_centavos`, `valor_reembolsado_centavos`, `mp_payment_id_aprovado`, `status_pagamento` | `INSERT`/`UPDATE`/`DELETE` revogados para `anon`/`authenticated`; escrita exclusiva de `service_role` |
+| `pagamento` | `idtransacao`, `idsolicitacao`, `idlocatario`, `mp_payment_id`, `mp_preference_id`, `idempotency_key`, `status_mp`, `status_detail`, `valor_centavos`, `valor_reembolsado_centavos`, `metodo_pagamento`, `tipo_pagamento`, `cartao_ultimos4` (`^[0-9]{4}$`), `pago_em`, `atualizado_em` | Armazena apenas os **4 últimos dígitos** do cartão (PCI-DSS); histórico visível ao locador e locatário via RLS |
+
+#### `mp_webhook_queue`, `webhook_eventos` e `mp_alertas` — Infraestrutura de Webhooks
+| Tabela | Função | Acesso |
+|--------|--------|--------|
+| `mp_webhook_queue` | Zona 1: fila durável de notificações com `tentativas`, `max_tentativas` e `proxima_tentativa_em` (status: `pendente`, `processando`, `processado`, `dlq`) | Exclusivo `service_role` |
+| `webhook_eventos` | Tabela de idempotência `(provider, event_key)` no formato `payment_id:status:refunded_centavos` | Exclusivo `service_role` |
+| `mp_alertas` | Alertas críticos (ex.: divergência de valor, pagamento duplicado, disputa/chargeback, DLQ) | Visível e resolúvel apenas para administradores |
+
+#### `notificacoes_app` — Notificações Persistentes na Plataforma
 | Coluna | Tipo | Descrição |
 |--------|------|-----------|
-| `idmensagem` | serial PK | ID da mensagem |
-| `idsolicitacao` | int | FK → solicitacao_aluguel |
-| `idremetente` | int | FK → users.id (quem enviou) |
-| `conteudo` | text | Texto da mensagem (pré-censurado) |
-| `criado_em` | timestamptz | Data/hora de envio |
+| `id` | bigserial PK | ID da notificação |
+| `idusuario` | bigint FK → users.id | Destinatário |
+| `idsolicitacao` | integer | Referência à solicitação (opcional) |
+| `tipo` | text | `solicitacao_nova`, `solicitacao_aceita`, `pagamento_aprovado`, `estorno_confirmado`, `estorno_parcial`, `pagamento_em_disputa`, `pagamento_expirado`, `entrega_pronta`, `entrega_confirmada`, `devolucao_informada`, `aluguel_concluido`, `aluguel_cancelado`, etc. |
+| `titulo` / `mensagem` | text | Texto formatado no servidor (inclui valor em BRL quando aplicável) |
+| `mp_payment_id` / `valor_centavos` | text / bigint | Metadados financeiros |
+| `lida` | boolean | Única coluna atualizável pelo próprio usuário (`fn_notificacoes_app_protege_colunas`) |
+| `criado_em` | timestamptz | Carimbo de data/hora do servidor |
 
-> Habilitar Realtime (rodar no SQL Editor do Supabase):
-> ```sql
-> ALTER PUBLICATION supabase_realtime ADD TABLE mensagem;
-> ALTER PUBLICATION supabase_realtime ADD TABLE solicitacao_aluguel;
-> ```
+#### `mensagem` — Mensagens do chat (Imutáveis e Cronológicas)
+| Coluna | Tipo | Descrição |
+|--------|------|-----------|
+| `idmensagem` | serial PK | ID sequencial |
+| `idsolicitacao` | int FK → solicitacao_aluguel | Solicitação vinculada |
+| `idremetente` | int FK → users.id | Validado pelo servidor (`meu_usuario_id()`) |
+| `conteudo` | text | Censurado com `*` único no servidor (1 a 2000 chars) |
+| `criado_em` | timestamptz | **Forçado no servidor (`now()`)** no `INSERT` + índice `(idsolicitacao, criado_em, idmensagem)` |
 
-#### `mensagem_moderacao` — Canal Direto de Moderação (#96)
+> `UPDATE` em `public.mensagem` é revogado de `anon`/`authenticated` e bloqueado pelo trigger `trg_mensagem_bloqueia_update`.
+
+#### `mensagem_moderacao` — Canal Direto de Moderação (#96 + Blindagem Zero Trust)
 | Coluna | Tipo | Descrição |
 |--------|------|-----------|
 | `idmensagem` | bigint PK | ID da mensagem |
 | `idusuario` | bigint | FK → users.id (dono do canal) |
 | `idremetente` | bigint | FK → users.id (quem enviou: o próprio usuário ou um admin) |
-| `conteudo` | text | Texto (1 a 2000 caracteres, pré-censurado) |
-| `criado_em` | timestamptz | Data/hora de envio |
+| `conteudo` | text | Texto (1 a 2000 caracteres, censurado com `*` no cliente e servidor) |
+| `criado_em` | timestamptz | Carimbo oficial do servidor (`now()`) + índice `(idusuario, criado_em, idmensagem)` |
 
-> Aberto pelo painel Admin → "Conversar" (`ModeracaoChat.tsx`). Não cria solicitação de aluguel. O usuário vê e responde só no próprio canal; admins veem e escrevem em todos.
+> Aberto pelo painel Admin → "Conversar" (`ModeracaoChat.tsx`). Não cria solicitação de aluguel. O usuário vê e responde só no próprio canal; admins veem e escrevem em todos. `UPDATE` é bloqueado pelo servidor (`trg_mensagem_moderacao_bloqueia_update`).
 
-#### `avaliacao` — Avaliações de usuários
+#### `avaliacao` — Avaliações pós-aluguel (M11)
 | Coluna | Tipo | Descrição |
 |--------|------|-----------|
 | `idavaliacao` | int PK | ID |
-| `idavaliado` | int | FK → users.id (quem foi avaliado) |
-| `idavaliador` | int | FK → users.id (quem avaliou) |
-| `nota` | numeric | Nota (escala usada no código: 1–10) |
+| `idsolicitacao` | int UNIQUE com `idavaliador` | Vínculo obrigatório com aluguel `concluido` |
+| `idavaliado` / `idavaliador` | bigint | Participantes distintos da solicitação |
+| `nota` | numeric | Escala 1 a 5 (validada na RLS) |
+| `comentario` | text | Comentário opcional (censurado no servidor) |
+| `data_avaliacao` | timestamptz | Data/hora do registro |
 
 ### 3.2 Storage
 
 - **Bucket:** `items` (público)
 - **Fotos de itens:** `{iditem}-{timestamp}-{index}`
 - **Avatares:** `avatars/{auth_id}`
-- **Fotos de estado de aluguel:** `rental/{idsolicitacao}-antes-{timestamp}` / `rental/{idsolicitacao}-recebimento-{timestamp}`
-- **URL gerada:** `https://<supabase_url>/storage/v1/object/public/items/<filename>`
+- **Fotos de vistoria:** `rental/{idsolicitacao}-antes-{timestamp}`, `rental/{idsolicitacao}-recebimento-{timestamp}`, `rental/{idsolicitacao}-devolucao-{timestamp}`
 
 ### 3.3 Funções RPC (PostgreSQL)
 
 | Função | Parâmetros | Uso |
 |--------|-----------|-----|
-| `cleanup_orphaned_auth_user` | `p_email text` | Remove registro órfão de `auth.users` sem perfil em `users` |
-| `delete_user_account` | `input_password text` | Verifica senha, remove todos os dados do usuário e deleta conta do Auth |
-| `cadastro_existe` | `p_email`, `p_phone`, `p_cpf` (opcionais) | Diz se já há cadastro com o dado informado, sem devolver a linha |
-| `criar_perfil_cadastro` | dados do formulário + `p_auth_id` | Cria o perfil logo após o `signUp` (ainda sem sessão) |
-| `is_admin` | — | Diz se o usuário logado é administrador (tabela `admins` ou `app_metadata.role`) |
-| `admin_definir_admin` | `p_email text`, `p_admin boolean` | Promove ou revoga administrador (só admin) |
-| `admin_delete_item` / `admin_delete_user` / `admin_delete_avaliacao` | id do registro | Exclusão administrativa em cascata (só admin) |
+| `cleanup_orphaned_auth_user` | `p_email text` | Remove registro órfão sem confirmação de e-mail em `auth.users` |
+| `delete_user_account` | `input_password text` | Reautentica e exclui conta do próprio usuário |
+| `cadastro_existe` | `p_email`, `p_phone`, `p_cpf` | Checa duplicidade sem expor linhas da tabela `users` |
+| `criar_perfil_cadastro` | dados do cadastro + `p_auth_id` | Cria perfil após `signUp` |
+| `listar_periodos_reservados_item` | `p_iditem integer` | Retorna janelas ocupadas do item sem expor dados de usuários |
+| `is_admin` | — | Verifica se o usuário autenticado está em `public.admins` ou `app_metadata.role = 'admin'` |
+| `admin_listar_admins` | — | Lista os e-mails de administradores cadastrados em `public.admins` (só admin) |
+| `admin_definir_banimento` | `p_iduser bigint`, `p_banido boolean` | Bane/desbane usuário no servidor, proibindo admins e autoalteração + grava auditoria |
+| `admin_atualizar_precos_item` | `p_iditem`, diário, semanal, mensal, desconto | Atualiza preços/desconto de item + grava auditoria |
+| `admin_resolver_alerta_mp` | `p_id bigint` | Marca alerta de pagamento como resolvido + grava auditoria |
+| `admin_delete_item` / `admin_delete_user` / `admin_delete_avaliacao` | ID alvo | Exclusão administrativa em cascata (bloqueia exclusão de admins) + grava auditoria |
+| `admin_definir_admin` | `p_email text`, `p_admin boolean` | Bloqueada para clientes (`REVOKE`); uso exclusivo `service_role` |
+| `mp_processar_pagamento_server` | 12 parâmetros do pedido/pagamento | Processa pagamento/estorno idempotentemente no servidor (`service_role`) |
+| `mp_expirar_pagamentos_pendentes` | — | Cancela solicitações vencidas com `pagamento_expira_em < now()` |
 
-> **Controle de acesso:** as permissões de cada tabela (RLS) estão em `docs/arquitetura.md`, seção "Dados", e na migration `supabase/migrations/20261112_rls_seguranca.sql`. Para exibir nome e foto de outro usuário, use a view `perfil_publico`; a tabela `users` só devolve o próprio perfil (ou todos, para administradores).
-
-### 3.4 Triggers
+### 3.4 Triggers Principais
 
 | Trigger | Tabela | Evento | Ação |
 |---------|--------|--------|------|
-| `trg_atualiza_disponivel` | `solicitacao_aluguel` | `AFTER UPDATE` | Chama `fn_atualiza_disponivel_item()` com `SECURITY DEFINER` — define `item.disponivel` conforme o novo status da solicitação |
+| `trg_users_protege_colunas` | `users` | `BEFORE UPDATE` | Impede edição pelo cliente de `id`, `auth_id`, `email`, `created_at` e `is_banned` |
+| `trg_solicitacao_blindagem_insert` | `solicitacao_aluguel` | `BEFORE INSERT` | Valida datas (fuso Brasília), indisponibilidade e conflitos; recalcula `valor_total_previsto` |
+| `trg_solicitacao_protege_colunas` | `solicitacao_aluguel` | `BEFORE UPDATE` | Valida máquina de estados por papel, bloqueia aprovação por cliente e garante advisory lock |
+| `trg_atualiza_disponivel` | `solicitacao_aluguel` | `AFTER UPDATE` | Atualiza `item.disponivel` conforme status da solicitação |
+| `trg_item_bloqueia_delete_ativo` / `trg_solicitacao_bloqueia_delete_ativo` | `item` / `solicitacao_aluguel` | `BEFORE DELETE` | Impede locador/locatário apagar item ou solicitação com aluguel ativo (M10) |
+| `trg_mensagem_blindagem_insert` / `trg_mensagem_bloqueia_update` | `mensagem` | `BEFORE INSERT` / `BEFORE UPDATE` | Força `criado_em := now()`, valida remetente/tamanho, censura (`*`) e torna mensagens imutáveis |
+| `trg_notificar_solicitacao_insert` / `_update` / `trg_notificar_transacao_mp` | `solicitacao_aluguel` / `transacao_aluguel` | `AFTER INSERT / UPDATE` | Grava notificações persistentes em `public.notificacoes_app` |
 
-**Lógica do trigger:**
-- Status → `aprovado`, `aguardando_entrega` ou `em_andamento`: define `disponivel = FALSE`
-- Status → `concluido`, `cancelado` ou `rejeitado`: define `disponivel = TRUE`
+### 3.5 Edge Functions (Supabase / Deno)
+
+| Função | `verify_jwt` | Responsabilidade |
+|--------|:------------:|------------------|
+| `mp-criar-pagamento` | `true` | Lê solicitação e valor oficial do banco, cria Order no Checkout Pro (`/v1/orders`) e registra tentativa `pending` |
+| `mp-webhook-ingest` | `false` | **Zona 1:** valida assinatura HMAC `x-signature` (lowercasing `ORD...`), anti-replay 5 min, `live_mode` e enfileira em `mp_webhook_queue` |
+| `mp-webhook-worker` | `false` (interno) | **Zona 2:** autentica via `x-internal-secret`/`service_role`, consulta `GET /v1/orders/{id}` e `GET /v1/payments/{ref}` (`last_four_digits`) e executa `mp_processar_pagamento_server` |
+| `mp-reconcile` | `false` (interno) | Reconcilia pedidos em aberto via API do Mercado Pago e expira prazos vencidos |
+| `mp-estornar-pagamento` | `true` | Valida participante/admin e estágio pré-entrega (`aprovado` / `aguardando_entrega`) e executa `POST /v1/orders/{id}/refund` |
+| `admin-promover-usuario` | `true` | Valida JWT + `admins`/`app_metadata`, confere `ADMIN_PROMOTION_SECRET` (ou hash) em tempo constante, atualiza `public.admins` e grava `admin_audit_logs` |
 
 ---
 
-## 4. Autenticação e Sessão
+## 4. Autenticação, Sessão e Módulos Principais
 
 ### 4.1 `supabaseClient.ts`
-Exporta uma **instância única** do cliente Supabase configurada via variáveis de ambiente:
-- `REACT_APP_SUPABASE_URL`
-- `REACT_APP_SUPABASE_TOKEN` (chave `anon`)
-- `REACT_APP_ENCRYPTION_KEY` (chave AES para CPF)
+Exporta a instância única do cliente Supabase usando `REACT_APP_SUPABASE_URL` e `REACT_APP_SUPABASE_TOKEN`. Nenhum secret administrativo ou token privado do Mercado Pago fica no front-end.
 
 ### 4.2 `AuthContext.tsx`
+Contexto global que expõe `{ session, user, profile, loading, isAdmin, refreshProfile, signOut }`:
+1. `fetchProfile(authId)` executa em paralelo a consulta do perfil (`users`) e `supabase.rpc('is_admin')` antes de liberar `loading = false`, eliminando falhas de carregamento quando a página é recarregada direto em `mode === 'admin'`.
+2. Executa `cleanOAuthUrl()` para limpar tokens `#access_token=` e `?code=` da barra de endereço.
+3. Verifica `profile.is_banned` (exclusivamente do PostgreSQL) e encerra a sessão automaticamente se `true`.
+4. Descriptografa o campo `cpf` via `decrypt()` antes de salvar no contexto.
 
-Contexto global que expõe:
-
-```ts
-{
-  session: Session | null,
-  user: User | null,
-  profile: UserProfile | null,   // linha da tabela users
-  loading: boolean,
-  isAdmin: boolean,              // indica se possui privilégio de administrador (RBAC)
-  refreshProfile: () => Promise<void>,
-  signOut: () => Promise<void>,
-}
-```
-
-**Fluxo de inicialização e segurança:**
-1. `getSession()` → se há sessão ativa, carrega o perfil via `fetchProfile(authId)`.
-2. **Tratamento de retorno OAuth (Bug 02):** executa `cleanOAuthUrl()` para remover fragmentos de tokens (`#access_token=...`) e parâmetros de troca (`?code=...`) da barra de navegação, mantendo o histórico limpo e evitando desvios para páginas externas.
-3. **Verificação de Banimento (Feat 02):** caso o e-mail, `id` ou `auth_id` do usuário constem como suspensos, a sessão é encerrada de imediato via `signOut()` e o acesso é negado.
-4. `onAuthStateChange` escuta eventos subsequentes:
-   - `TOKEN_REFRESHED` → atualiza sessão silenciosamente
-   - `SIGNED_OUT` → limpa tudo
-   - `SIGNED_IN` real (novo login) → recarrega perfil
-   - `INITIAL_SESSION` → ignorado (já tratado pelo `getSession`)
-
-**Descriptografia do CPF:** ao buscar o perfil, o campo `cpf` é automaticamente descriptografado com `decrypt()` antes de ser armazenado no contexto.
-
-### 4.3 Módulo Administrativo e RBAC (`admin.ts`)
-
+### 4.3 Módulo Administrativo Zero Trust (`admin.ts`)
 | Função | Descrição |
 |--------|-----------|
-| `isAdmin(user, profile)` | Identifica administradores via metadados do Auth, perfil ou lista de e-mails (`REACT_APP_ADMIN_EMAILS`) |
-| `banUser(target)` | Aplica suspensão na conta do usuário (**estritamente bloqueado para administradores**) |
-| `unbanUser(target)` | Revoga o banimento de um usuário |
-| `forceDeleteItem(iditem)` | Exclusão forçada de qualquer anúncio, com limpeza cascateada de chat, solicitações e fotos |
-| `updateItemPricing(iditem, params)` | Alteração forçada de diária, semanal, mensal e aplicação/remoção de desconto percentual |
-| `promoteToAdmin(target)` | Concede privilégio de administrador a um usuário (com persistência e atualização) |
-| `demoteAdmin(target)` | Revoga privilégio de administrador previamente concedido |
+| `isAdmin(user, profile)` | Verifica `app_metadata.role`, perfil ou lista autorizada (nunca confia em `user_metadata` ou `localStorage`) |
+| `listarAdminsServidor()` | Consulta a RPC `admin_listar_admins()` para sincronizar a UI com a tabela `public.admins` |
+| `promoteToAdmin` / `demoteAdmin` | Invocam a Edge Function `admin-promover-usuario` enviando a senha de segurança para validação server-side |
+| `banUser` / `unbanUser` | Chamam a RPC `admin_definir_banimento` (proíbe banir admins e grava log no servidor) |
+| `forceDeleteItem` / `deleteUserAccount` / `deleteAvaliacao` | Chamam RPCs `SECURITY DEFINER` com limpeza em cascata e auditoria |
+| `updateItemPricing` / `resolverAlertaMp` | Atualizam preços/desconto e resolvem alertas MP via RPC com log automático |
+| `listarLogsAuditoriaAdmin()` | Lê os últimos 300 eventos da tabela imutável `public.admin_audit_logs` |
 
-### 4.4 Criptografia (`crypto.ts`)
-
-| Função | Descrição |
-|--------|-----------|
-| `encrypt(text)` | Criptografa string com AES usando `REACT_APP_ENCRYPTION_KEY` |
-| `decrypt(ciphertext)` | Descriptografa; retorna o ciphertext original em caso de erro |
-| `hashCPF(cpf)` | SHA-256 dos dígitos puros do CPF (para buscas por igualdade sem expor o dado) |
-
-> **Nota:** O CPF é salvo **criptografado** no banco via `encrypt()` na página de cadastro e descriptografado apenas na exibição.
-
-### 4.5 Censura de conteúdo (`censura.ts`)
-
-Helper de filtragem de linguagem inapropriada aplicado antes do envio de mensagens no chat.
-
-| Função | Descrição |
-|--------|-----------|
-| `censurarTexto(texto)` | Substitui palavras proibidas por `*` do mesmo comprimento |
-| `contemPalavraProibida(texto)` | Retorna `true` se o texto contiver alguma palavra da lista |
-| `PALAVRAS_CENSURADAS` | Array editável com as palavras bloqueadas — adicionar/remover aqui para ajustar o filtro |
+### 4.4 Pagamentos (`pagamentos.ts`), Aluguel (`aluguel.ts`), Chat (`chatMensagens.ts`) e Censura (`censura.ts`)
+- **`aluguel.ts`:** validação de datas (`validarPeriodoAluguel`), cálculo com pacotes mensal (30d) + semanal (7d) + diárias (`calcularTotal`) e configuração visual dos 9 status (`STATUS_ALUGUEL_CONFIG`).
+- **`pagamentos.ts`:** conversão segura em centavos (`reaisParaCentavos`), extração de erros reais de Edge Functions (`extrairErroEdgeFunction`), formatação PCI-DSS (`formatarFormaPagamentoMP` → exibe apenas `•••• 5682`), rótulos PT-BR (`formatarStatusPagamentoMP`) e chamadas `iniciarPagamentoMercadoPago` / `solicitarEstornoMercadoPago`.
+- **`chatMensagens.ts`:** deduplicação por `idmensagem`, ordenação cronológica crescente (`criado_em` + `idmensagem`) e agrupamento por dia (`Hoje`, `Ontem`, data por extenso) com horário explícito de envio.
+- **`censura.ts`:** substitui qualquer palavra proibida por um único `*` (`censurarTexto`), mantendo coerência com `public.censurar_texto` no banco.
 
 ---
 
 ## 5. Roteamento — Sistema de Modos (`AppMode`)
 
-O projeto **não usa React Router**. A navegação é controlada por um estado `mode` no componente `AppContent` dentro de `App.tsx`, persistido no `sessionStorage` para sobreviver a recargas.
+O projeto não usa React Router; a navegação é controlada pelo estado `mode` em `src/App.tsx` e persistida em `sessionStorage`.
 
-### Modos disponíveis
-
-| `AppMode` | Tela renderizada |
-|-----------|-----------------|
-| `home` | `Home` — listagem de itens |
-| `details` | `DetalhesItem` — detalhe de um item específico |
-| `announce` | `CadastrarItem` — criar anúncio |
-| `edit-item` | `EditarItem` — editar anúncio |
-| `my-announcements` | `MeusAnuncios` — meus anúncios |
-| `perfil` | `Perfil` — perfil do usuário |
-| `editar-perfil` | `EditarPerfil` — editar perfil |
-| `dashboard` | `Dashboard` — estatísticas |
-| `chat` | `Chat` — solicitações + chat em tempo real |
-| `admin` | `Admin` — Painel Administrativo com controle restrito de RBAC |
-
-### Hierarquia de renderização (`App.tsx`)
-
-```
-App
-└── AuthProvider
-    └── AppContent
-        ├── [loading]         → spinner
-        ├── [perfil incompleto] → CompletarPerfil
-        ├── [não autenticado]
-        │   ├── login         → Login
-        │   ├── register      → Cadastro
-        │   ├── forgot-pass   → RecuperarSenha
-        │   └── update-pass   → RedefinirSenha
-        ├── [MFA pendente]    → MfaChallenge
-        └── [autenticado]
-            ├── renderContent() → página atual
-            ├── BottomNav
-            └── Toast overlay (fixo top-4 right-4, z-200)
-```
-
-**Sistema de notificações in-app (`App.tsx`):**
-- Estado global `toasts: Toast[]` em `AppContent` — qualquer evento pode chamar `showToast(message, type, subtitle?)`
-- Auto-dismiss após 6 segundos; botão ✕ para fechar manualmente
-- Dois canais Realtime separados (um por tabela — múltiplas tabelas no mesmo canal causam conflito):
-  - **`app-sol-notifs-{uid}`** — escuta `INSERT` e `UPDATE` em `solicitacao_aluguel`:
-    - INSERT → locador recebe: `"Nome solicitou Item"` / `"Acesse o Chat..."`
-    - UPDATE (sem filtro, checagem client-side) → locatário recebe aprovação, aguardando entrega, rejeição, conclusão; locador recebe confirmação de recebimento, devolução, cancelamento
-  - **`app-msg-notifs-{uid}`** — escuta `INSERT` em `mensagem`:
-    - Ignora mensagens do próprio usuário
-    - Verifica participação via query em `solicitacao_aluguel`
-    - Exibe `"Mensagem de Nome"` + prévia do conteúdo
+- **Modos:** `home`, `details`, `announce`, `edit-item`, `my-announcements`, `perfil`, `editar-perfil`, `dashboard`, `chat`, `admin`.
+- **Notificações globais em tempo real (`App.tsx`):**
+  - Escuta `public.notificacoes_app` (fonte primária persistente via triggers) com deduplicação contra os canais de `solicitacao_aluguel` e `mensagem`, exibindo toasts em `top-4 right-4` e evitando duplicidade visual.
 
 ---
 
 ## 6. Telas e Funcionalidades
 
-### 6.1 `Login.tsx`
-- Login com **e-mail + senha** via `supabase.auth.signInWithPassword()`
-- Login com **Google OAuth** via `supabase.auth.signInWithOAuth({ provider: 'google' })`
-- Tratamento de erros: e-mail não confirmado, credenciais inválidas
-- Link para cadastro e recuperação de senha
+### 6.1–6.5 Autenticação e `Home.tsx`
+- `Login.tsx`, `Cadastro.tsx`, `CompletarPerfil.tsx`, `RecuperarSenha.tsx` e `RedefinirSenha.tsx` mantêm o fluxo completo de autenticação e OAuth Google.
+- `Home.tsx` integra filtros, geolocalização por raio e o componente **`NotificacoesBell.tsx`**, com sino de badge não lido, histórico persistente de eventos (pagamentos aprovados, estornos, solicitações, entregas e devoluções), marcação individual/em lote como lida e navegação direta para Chat ou Pagamentos.
 
-### 6.2 `Cadastro.tsx`
-Formulário completo com validação em múltiplas etapas:
+### 6.6 `DetalhesItem.tsx`
+- Carrega janelas ocupadas via `listar_periodos_reservados_item` (sem expor dados pessoais).
+- Exibe cálculo com economia semanal/mensal e valida datas contra fuso local e regras recorrentes `REC:<0-6>`.
+- Persiste `observacoes` no `INSERT` e cria mensagem inicial censurada no chat quando preenchido.
 
-1. **Campos obrigatórios:** nome, e-mail, CPF, data de nascimento, telefone, gênero, endereço completo, senha
-2. **Validações front-end:** formato de e-mail (regex), CPF (algoritmo de dígitos verificadores), DDD válido, telefone com 9 inicial, CEP com 8 dígitos, senha ≥ 6 chars + 1 maiúscula + 1 número
-3. **Validações via API:**
-   - [Disify](https://disify.com/) — verifica DNS do domínio e bloqueia e-mails descartáveis
-   - ViaCEP — preenche automaticamente rua, bairro, cidade e UF ao digitar o CEP
-4. **Validações no banco:** e-mail duplicado, telefone duplicado, CPF duplicado
-5. **Criação da conta:** `supabase.auth.signUp()` → insere linha na tabela `users`
-6. **Caso de identidade vazia** (e-mail já existe mas sem perfil): chama `cleanup_orphaned_auth_user` e tenta novamente
+### 6.7–6.9 Anúncios (`CadastrarItem.tsx`, `EditarItem.tsx`, `MeusAnuncios.tsx`)
+- Upload para `items/`, remoção segura bloqueada no servidor se houver aluguel ativo (`M10`), e suporte a `desconto_percentual`.
 
-### 6.3 `CompletarPerfil.tsx`
-Exibida automaticamente quando o usuário autenticou via **Google** mas ainda **não possui um registro em `users`** (verificado por `!profile || !profile.cpf`).
-
-- Pré-preenche nome e e-mail com dados do Google (`user_metadata`)
-- Valida CPF, telefone, CEP e data de nascimento
-- Faz `upsert` em `users` usando `auth_id` como chave de conflito
-- Ao final chama `refreshProfile()` do contexto
-
-### 6.4 `RecuperarSenha.tsx` e `RedefinirSenha.tsx`
-- **RecuperarSenha:** verifica se o e-mail existe em `users`, depois chama `supabase.auth.resetPasswordForEmail()`
-- **RedefinirSenha:** ativada pelo evento `PASSWORD_RECOVERY` detectado em `onAuthStateChange`. Permite definir nova senha via `supabase.auth.updateUser()`. Após sucesso, faz `signOut()` e redireciona para login.
-
-### 6.5 `Home.tsx` — Listagem de itens
-Página principal, acessível após login.
-
-**Filtros disponíveis:**
-- Busca por texto (nome ou descrição) — `ilike`
-- Categoria
-- Período de preço: diário / semanal / mensal
-- Faixa de preço (mínimo e máximo)
-- Data de anúncio (range `created_at`)
-- Ordenação: mais recente, menor preço, maior preço, A-Z
-- Filtro de proximidade por raio (1 / 3 / 5 / 10 km) usando geolocalização do navegador
-
-**Funcionamento:**
-1. Consulta `item` com join `categoria` e filtro `disponivel != false` (exclui itens em aluguel ativo)
-2. Consulta `fotoitem` e associa a foto principal a cada item
-3. Exibe cards em grid responsivo (1/2/4 colunas)
-4. Persiste todos os filtros no `sessionStorage` para manter estado ao navegar
-
-**Sino de notificações:** badge vermelho no ícone indica a contagem de pedidos pendentes (como locador). Ao clicar, abre um mini popup minimalista listando os pedidos pendentes no formato `"Nome solicitou Item"`, com link "Ver no Chat →" no rodapé. Não há botões de ação no popup — as ações ficam no Chat.
-
-### 6.6 `DetalhesItem.tsx` — Detalhes do item
-
-Dividido em 3 abas:
-
-| Aba | Conteúdo |
-|-----|---------|
-| **Visão Geral** | Fotos (carrossel), preços com desconto visual, info do proprietário, avaliação média, adicionais |
-| **Indisponibilidade** | Calendário mensal (somente leitura) com dias indisponíveis em vermelho |
-| **Regras** | 5 regras fixas de uso |
-
-**Barra inferior:**
-- Se o usuário é o dono: exibe "Você é o proprietário"
-- Se `item.disponivel === false`: exibe "Item indisponível" (vermelho) — impede novo aluguel enquanto há um ativo
-- Caso contrário: botão "Alugar" abre o modal de solicitação
-
-**Fluxo de solicitação de aluguel:**
-1. Usuário clica em "Alugar"
-2. Modal com campos: data início, data fim, observações
-3. Validação: datas preenchidas, fim > início, nenhuma data indisponível no range
-4. Cálculo: `dias × valor_aluguel_diario`
-5. Insere em `solicitacao_aluguel` com `status = 'pendente'`
-
-### 6.7 `CadastrarItem.tsx` — Criar anúncio
-
-**Seções do formulário:**
-- **Fotos:** upload múltiplo, reordenação por drag-and-drop, primeira foto = capa
-- **Informações:** título, categoria, estado do item (Novo/Seminovo/Usado), descrição. Para categoria "Outros", exige um subtipo livre (prefixado como `[subtipo]` na descrição)
-- **Preços:** diária obrigatória; semanal e mensal calculados automaticamente com desconto configurável (padrão 10% e 20%)
-- **Indisponibilidade:** calendário interativo + regras recorrentes por dia da semana
-- **Adicionais:** checkboxes (Entrega incluída, Retirada, Manual, Acessórios, Instalação, Embalagem original)
-
-**Processo de publicação:**
-1. Valida campos obrigatórios e pelo menos 1 foto
-2. Geocodifica o endereço do locador via Nominatim para salvar `latitude` e `longitude`
-3. Insere em `item` com todos os dados
-4. Faz upload de cada foto para o bucket `items` do Supabase Storage
-5. Insere uma linha em `fotoitem` por foto com a URL pública e `ordem_exibicao`
-
-### 6.8 `EditarItem.tsx`
-Idêntico ao `CadastrarItem`, porém:
-- Carrega dados existentes ao montar
-- Substitui INSERT por UPDATE em `item`
-- Gerencia fotos existentes: mantém, remove ou adiciona
-- Verifica que o usuário logado é o dono do item antes de salvar
-
-### 6.9 `MeusAnuncios.tsx`
-- Lista todos os itens onde `idlocador = user.id` (UUID do Auth)
-- Ações por card: **Ver Detalhes**, **Editar**, **Excluir**
-- Exclusão: remove primeiro de `fotoitem` (FK), depois de `item`
-
-### 6.10 `Perfil.tsx`
-Perfil completo com 3 abas:
-
-**Aba Informações:**
-- Exibe: e-mail (com badge verificado/pendente), telefone, CPF (descriptografado na exibição), data de nascimento, gênero, endereço completo
-- Stats dinâmicos: avaliação média, total de aluguéis como locatário, total de itens anunciados
-
-**Aba Segurança:**
-- **Alterar senha:** re-autentica com senha atual (`signInWithPassword`), depois atualiza via `updateUser`
-- **MFA (TOTP):** enroll com QR Code via `supabase.auth.mfa.enroll()`, verificação do código de 6 dígitos, unenroll com confirmação
-- **Deletar conta:** modal com senha (ou sem, para usuários OAuth), chama `delete_user_account` via RPC
-
-**Aba Pagamentos:** placeholder (nenhum cartão implementado ainda)
-
-### 6.11 `EditarPerfil.tsx`
-- Formulário pré-preenchido com dados do perfil atual
-- Permite editar: nome, CPF, telefone, data de nascimento, gênero, endereço (com ViaCEP), avatar
-- Upload de avatar: envia para o bucket Supabase com path `avatars/{auth_id}`
-- Após salvar: chama `refreshProfile()` do contexto
+### 6.10 `Perfil.tsx` e `EditarPerfil.tsx`
+- **Aba Informações:** exibe dados pessoais, CPF descriptografado e KPIs.
+- **Aba Pagamentos:** exibe histórico real de tentativas e pagamentos via Mercado Pago com **título do item**, **nome do locador**, **data/hora**, **forma de pagamento** (com **apenas os 4 últimos dígitos** do cartão conforme PCI-DSS, ex.: `Cartão de crédito Visa •••• 5682`), **valor** e **status em português** (`Aprovado`, `Estornado`, `Pendente`, `Recusado`, `Cancelado`, `Em disputa`, `Contestado`).
+- **Aba Segurança:** alteração de senha, MFA TOTP (`enroll` / `verify` / `unenroll`) e exclusão da própria conta.
+- **Ações Rápidas:** atalho **Painel de Administração** (apenas para `isAdmin`), **Histórico de Aluguéis** funcional com filtros (`Todos`, `Como Locador`, `Como Locatário`) e **Sair da Conta**.
 
 ### 6.12 `Dashboard.tsx`
-Painel de estatísticas com alternância entre visão **Locador** e **Locatário**.
+- KPIs de Locador e Locatário considerando todos os status reais (incluindo `aguardando_pagamento` e `aguardando_devolucao`), com gráficos e rankings anuais.
 
-**Visão Locador — KPIs:**
-- Faturamento total e do ano selecionado
-- Total de itens anunciados
-- Total de aluguéis / Pendentes / Aprovados / Concluídos / Rejeitados
-- Média de dias por aluguel / Ticket médio / Avaliação média / Taxa de aprovação (%)
+### 6.13 `Chat.tsx`
+- **Ações por etapa do aluguel:** aceite/recusa, botão **"Pagar com Mercado Pago"** (Checkout Pro via Orders API), **"Cancelar e Solicitar Estorno"** (estorno oficial via `mp-estornar-pagamento` com aviso visual de confirmação), foto antes da entrega, confirmação com foto no recebimento, devolução em duas etapas (`em_andamento` → `aguardando_devolucao` → `concluido`) e modal de **Avaliação pós-aluguel (1–5 estrelas)**.
+- **Mensagens hierarquizadas:** separadores por dia (`Hoje`, `Ontem`, data completa), bolhas ordenadas cronologicamente pelo carimbo do servidor (`criado_em` + `idmensagem`) e exibição explícita da data/hora de envio em cada mensagem (`Enviada Hoje às HH:MM`).
+- **Canal Direto de Moderação (`ModeracaoChat.tsx` + `public.mensagem_moderacao`):** administradores iniciam conversa direta pelo botão **"Conversar"** do Painel Admin em tabela dedicada, sem criar solicitações em `solicitacao_aluguel`, com ordenação cronológica e horário explícito de envio (`chatMensagens.ts`) e blindagem no servidor.
 
-**Visão Locatário — KPIs:**
-- Total gasto / gasto no ano
-- Aluguéis realizados, média de dias, gasto médio, contagem por status
-
-**Gráficos:** barras mensais (SVG puro), ranking de categorias, tabela anual
-
-**Painéis de notificação:**
-- Locador: aviso de solicitações pendentes com link "Ver no Chat"
-- Locatário: aviso de solicitações em andamento com status atual
-
-### 6.13 `Chat.tsx` — Chat de solicitações
-
-Central de comunicação entre locador e locatário, organizada por pessoa (não por solicitação individual).
-
-#### Lista de conversas — duas abas
-
-| Aba | Conteúdo |
-|-----|---------|
-| **Pedidos Recebidos** | Conversas onde o usuário é **locador** — agrupa todos os aluguéis recebidos de cada pessoa |
-| **Minhas Requisições** | Conversas onde o usuário é **locatário** — agrupa todos os aluguéis feitos para cada pessoa |
-
-- Cada entrada representa **uma pessoa**, não uma solicitação individual
-- Caso haja múltiplos aluguéis com a mesma pessoa, aparecem agrupados sob um único card (`+2 aluguéis`)
-- Badge vermelho indica ação pendente na aba (locador: `pendente` ou `aprovado`; locatário: `aguardando_entrega`)
-- Status exibido é o da solicitação mais recente
-
-#### Tela de conversa (detalhe)
-
-Ao abrir uma conversa, exibe todos os aluguéis com aquela pessoa (cards de solicitação) seguidos pelo feed unificado de mensagens.
-
-**Cards de solicitação (um por aluguel, ordenados do mais antigo ao mais novo):**
-
-| Status | Visão Locador | Visão Locatário |
-|--------|--------------|-----------------|
-| `pendente` | Botões "Rejeitar" / "Aceitar" | "Aguardando resposta..." + "Cancelar Solicitação" |
-| `aprovado` | "Fotografar Estado do Item" (modal de upload) | "Aguardando locador registrar estado do item" |
-| `aguardando_entrega` | Foto registrada + "Aguardando confirmação" | Foto antes da entrega + "Confirmar Recebimento" (modal) |
-| `em_andamento` | Fotos de antes e recebimento + data prevista | Foto de antes + data prevista + "↩ Devolver Item" |
-| `concluido` / `rejeitado` / `cancelado` | Status exibido, sem ações | Status exibido, sem ações |
-
-**Mensagens:**
-- Feed unificado de todas as mensagens de todos os aluguéis com aquela pessoa, em ordem cronológica
-- Mensagens novas são enviadas para a solicitação ativa mais recente
-- Realtime: canal por `idsolicitacao` para cada aluguel da conversa aberta
-- Censura automática via `censurarTexto()` antes do INSERT
-- **Permissão de envio (Feat 02):** para usuários normais, o input é bloqueado se não houver aluguel ativo; para **administradores (`isAdmin`)**, o envio é **sempre liberado**, permitindo contato direto de suporte/moderação com qualquer usuário registrado.
-
-**Modal de upload de foto:**
-- Centralizado na tela (`fixed inset-0 flex items-center justify-center`)
-- `type="file" accept="image/*" capture="environment"` — abre câmera no mobile
-- Preview antes de confirmar; upload para Storage `items/rental/`
-
-### 6.16 `Admin.tsx` — Painel de Administração e Gestão de Admins (Feat 02)
-
-Tela de acesso restrito a administradores, protegida tanto pelo roteador `App.tsx` quanto internamente:
-
-1. **Controle de Acesso e Papéis (RBAC):**
-   - Identificação baseada no módulo `admin.ts` (checando metadados do Supabase Auth, perfil e lista autorizada).
-   - Tentativas de acesso por usuários comuns resultam em redirecionamento imediato para `home`.
-2. **Moderação de Anúncios (Aba Anúncios):**
-   - Lista completa com busca e status de todos os itens cadastrados no sistema (inclusive de outros administradores).
-   - **Exclusão Forçada em Cascata:** executada via RPC `admin_delete_item` com `SECURITY DEFINER`, que bypassa o RLS e remove atomicamente pagamentos $\rightarrow$ transações $\rightarrow$ mensagens $\rightarrow$ solicitações $\rightarrow$ fotos $\rightarrow$ item, evitando violações de chave estrangeira.
-3. **Moderação de Usuários (Aba Usuários):**
-   - Listagem com contador de anúncios e controle de banimento com proteção estrita para administradores.
-   - **Exclusão Definitiva de Contas:** botão para remoção física da conta via RPC `admin_delete_user`, com desvinculação completa de anúncios, transações, mensagens e avaliações.
-   - **Promoção a Administrador:** botão "Tornar Admin" com autenticação por chave de segurança (hash SHA-256 e variável de ambiente).
-   - **Comunicação Direta:** atalho para iniciar conversa imediata com qualquer usuário.
-4. **Monitoramento de Aluguéis (Aba Aluguéis):**
-   - Acompanhamento de todas as transações da plataforma (`solicitacao_aluguel` e `transacao_aluguel`).
-   - Exibição de locador, locatário, item, período, valores, status da solicitação, status de pagamento e de devolução.
-5. **Moderação de Avaliações (Aba Avaliações):**
-   - Listagem de todas as avaliações registradas (`avaliacao`), com estrelas, comentário, avaliador e avaliado.
-   - Opção para administradores removerem avaliações inadequadas via RPC `admin_delete_avaliacao`.
-6. **Log de Ações da Ferramenta (Aba Logs):**
-   - Histórico em tempo real de auditoria administrativa (`addAdminAuditLog`), registrando autor, data/hora, tipo de ação e alvo (exclusões, banimentos, promoções e alterações de preços).
-7. **Gestão Forçada de Preços e Descontos:**
-   - Permite alteração forçada dos valores diário, semanal e mensal de qualquer item, além de desconto percentual (`desconto_percentual`).
+### 6.16 `Admin.tsx` — Painel de Administração Zero Trust
+1. **Acesso e Dados Reais (`RBAC`):** o estado `isAdmin` é validado no PostgreSQL e recarregado junto do perfil no `AuthContext`; a aba Usuários consulta `admin_listar_admins()` para exibir o selo **Admin** real a todos os promovidos no banco.
+2. **Moderação de Anúncios:** busca, edição forçada de preços e `desconto_percentual` (`admin_atualizar_precos_item`), e exclusão em cascata (`admin_delete_item`).
+3. **Moderação de Usuários:**
+   - **Tornar Admin / Revogar Admin:** aciona a Edge Function `admin-promover-usuario` exigindo a **Senha de Segurança de Administrador** (comparada em tempo constante no servidor via Supabase Secret — compatível com logins via e-mail/senha **e Google OAuth**, sem nenhum segredo ou hash no navegador).
+   - **Banir / Desbanir e Excluir Conta:** executados via RPCs `admin_definir_banimento` e `admin_delete_user`, com proteção estrita tanto no front-end quanto no servidor contra banimento, autoexclusão ou remoção de administradores.
+   - **Conversar:** abre canal de moderação (oculto na linha do próprio administrador).
+4. **Monitoramento de Aluguéis e Alertas Mercado Pago:** exibe aluguéis reais (filtrando canais `eh_moderacao`) e painel de alertas `mp_alertas` com resolução via `admin_resolver_alerta_mp`.
+5. **Moderação de Avaliações:** listagem em escala 1–5 (e legado 1–10) com remoção via `admin_delete_avaliacao`.
+6. **Auditoria Imutável (Aba Logs):** leitura somente-leitura de `public.admin_audit_logs`, sem opção local de apagar histórico.
 
 ---
 
-## 7. Componente de Navegação — `BottomNav.tsx`
+## 8. Segurança, Arquitetura Zero Trust e MFA
 
-Barra fixa na parte inferior da tela, visível apenas para usuários autenticados.
-
-| Ícone | Label | Modo ativado |
-|-------|-------|-------------|
-| Home | Início | `home` |
-| PlusCircle | Meus Anúncios | `my-announcements`, `edit-item`, `announce` |
-| BarChart2 | Dashboard | `dashboard` |
-| MessageSquare | Chat | `chat` |
-| User | Perfil | `perfil`, `editar-perfil` |
-| LogOut | Sair | Chama `signOut()` |
-
-**Badge de notificação:** ícone do Chat exibe um badge vermelho com a contagem de solicitações `status = 'pendente'` onde o usuário é locador. Atualizado a cada troca de aba.
+- **Fronteira de Confiança (Zero Trust):** o navegador nunca calcula preço final, não altera `status` para `aprovado`, não grava em `pagamento`/`transacao_aluguel`, não altera `is_banned`, não define `criado_em` de mensagens nem valida senhas mestras localmente.
+- **Proteção de Secrets:** credenciais do Mercado Pago e a chave de promoção administrativa (`ADMIN_PROMOTION_SECRET` / `ADMIN_PROMOTION_SECRET_HASH`) existem exclusivamente nos **Supabase Secrets** e são lidas apenas pelas Edge Functions no servidor. Variáveis `REACT_APP_*` contêm somente URL pública e chave `anon` do Supabase.
+- **Pagamentos & PCI-DSS:** nenhum dado completo de cartão transita pelo AlugApp; o Checkout Pro processa no ambiente Mercado Pago e apenas a bandeira, tipo e `cartao_ultimos4` (`^[0-9]{4}$`) são armazenados após confirmação via API server-side.
+- **Webhooks & Anti-Replay:** validação HMAC SHA-256 em tempo constante de `x-signature`, tolerância máxima de 5 minutos (`MP_WEBHOOK_MAX_AGE_SECONDS=300`) e idempotência por chave composta em `webhook_eventos`.
+- **MFA (TOTP):** fluxo completo `enroll` / `challenge` / `verify` via Supabase Auth (`aal2`) em `Perfil.tsx` e `App.tsx`.
 
 ---
 
-## 8. Segurança e MFA
+## 9. Variáveis de Ambiente e Secrets
 
-### MFA (Multi-Factor Authentication)
-O sistema usa **TOTP via Supabase Auth** (Google Authenticator / Authy).
-
-**Fluxo de ativação:**
-1. Usuário acessa Perfil → Segurança → "Verificação em Duas Etapas"
-2. `supabase.auth.mfa.enroll({ factorType: 'totp' })` gera QR Code (SVG data URI)
-3. Usuário escaneia e digita o código de 6 dígitos
-4. `challenge()` + `verify()` confirmam o fator → status muda para `verified`
-
-**Fluxo de verificação no login:**
-No `App.tsx`, após cada login detectado:
-1. `mfa.getAuthenticatorAssuranceLevel()` verifica se `nextLevel === 'aal2'` e é diferente do `currentLevel`
-2. Se necessário, chama `mfa.listFactors()`, seleciona o fator TOTP verificado e cria um `challenge`
-3. Renderiza `MfaChallenge` bloqueando o acesso ao app até a verificação ser concluída
-
----
-
-## 9. Variáveis de Ambiente
-
+### Front-end (`.env` / Vercel — apenas valores públicos)
 ```env
 REACT_APP_SUPABASE_URL=https://<projeto>.supabase.co
 REACT_APP_SUPABASE_TOKEN=<anon-public-key>
-REACT_APP_ENCRYPTION_KEY=<chave-secreta-para-AES>
+REACT_APP_ENCRYPTION_KEY=<chave-AES-cpf>
 ```
+
+### Back-end (Supabase Secrets — nunca usar prefixo `REACT_APP_`)
+| Secret | Uso |
+|--------|-----|
+| `MP_ENV` | `sandbox` ou `production` |
+| `MP_ACCESS_TOKEN` | Token privado do Mercado Pago |
+| `MP_WEBHOOK_SECRET` | Assinatura secreta HMAC dos webhooks |
+| `MP_WEBHOOK_MAX_AGE_SECONDS` | Janela máxima de replay (padrão `300`) |
+| `MP_WORKER_INTERNAL_SECRET` | Segredo interno entre Zona 1, Zona 2 e `mp-reconcile` |
+| `APP_PUBLIC_URL` | URL pública usada nas `back_urls` do Checkout Pro |
+| `ADMIN_PROMOTION_SECRET` / `ADMIN_PROMOTION_SECRET_HASH` | Senha (ou hash SHA-256) para promover/revogar admins na Edge Function `admin-promover-usuario` |
 
 ---
 
 ## 10. Fluxos Completos
 
-### 10.1 Cadastro de novo usuário (e-mail)
-```
-Usuário preenche form
-→ Validação front-end (CPF, telefone, CEP, senha, e-mail)
-→ Verifica DNS do e-mail (Disify)
-→ Verifica duplicidade de e-mail e telefone no banco
-→ supabase.auth.signUp() → cria em auth.users
-→ supabase.from('users').insert() → cria perfil
-→ Exibe mensagem: "Confirme seu e-mail"
-→ (5s) redireciona para Login
-```
+### 10.1–10.3 Cadastro, Google OAuth e Solicitação
+- Cadastro tradicional e Google OAuth seguem inalterados com validações (`Disify`, `ViaCEP`, `cadastro_existe`, `criar_perfil_cadastro`).
+- Solicitação de aluguel valida período (M1), reserva ativa e calcula previsão com pacotes semanal/mensal (M2), recalculada pelo servidor no `BEFORE INSERT`.
 
-### 10.2 Cadastro via Google OAuth
-```
-Clica "Continuar com Google"
-→ supabase.auth.signInWithOAuth({ provider: 'google' })
-→ Supabase redireciona para Google → volta ao app
-→ AuthContext detecta SIGNED_IN
-→ fetchProfile: não encontra registro em users (!profile.cpf)
-→ App renderiza CompletarPerfil
-→ Usuário preenche dados complementares
-→ supabase.from('users').upsert()
-→ refreshProfile() → app libera acesso
-```
-
-### 10.3 Solicitar aluguel de um item
-```
-Home → clica "Ver Detalhes"
-→ DetalhesItem verifica item.disponivel
-  → FALSE: exibe "Item indisponível" (bloqueia aluguel)
-  → TRUE: exibe botão "Alugar"
-→ Modal: seleciona data início e fim
-→ Valida se período não contém datas indisponíveis
-→ Calcula total: dias × valor_aluguel_diario
-→ supabase.from('solicitacao_aluguel').insert({ status: 'pendente' })
-→ Locador recebe badge no BottomNav e sino na Home
-```
-
-### 10.4 Fluxo completo de aluguel (máquina de estados)
+### 10.4–10.5 Fluxo Completo de Aluguel, Pagamento, Devolução e Chat
 ```
 [pendente]
-  Locador: Aceitar
-  → UPDATE status = 'aprovado'
-  → Trigger: item.disponivel = FALSE
-  → Item some da listagem da Home
-
+  Locador aceita → [aguardando_pagamento] (prazo 24h)
+  Locatário clica "Pagar com Mercado Pago" → Edge Function mp-criar-pagamento (/v1/orders)
+  Webhook Zona 1 → Fila → Worker Zona 2 (GET /v1/orders + /v1/payments) → [aprovado]
 [aprovado]
-  Locador: Fotografar estado do item
-  → Upload foto → Storage bucket items/rental/
-  → UPDATE foto_antes_url + status = 'aguardando_entrega'
-
+  (Cancelamento opcional → Edge Function mp-estornar-pagamento → [cancelado] + estorno MP)
+  Locador registra foto antes da entrega → [aguardando_entrega]
 [aguardando_entrega]
-  Locatário: Confirmar recebimento com foto
-  → Upload foto → Storage bucket items/rental/
-  → UPDATE foto_recebimento_url + status = 'em_andamento'
-
+  Locatário confirma recebimento com foto → [em_andamento]
 [em_andamento]
-  Locatário: Devolver item
-  → UPDATE status = 'concluido'
-  → Trigger: item.disponivel = TRUE
-  → Item volta a aparecer na listagem da Home
-
-[concluido] — estado terminal
+  Locatário informa devolução (foto opcional) → [aguardando_devolucao]
+[aguardando_devolucao]
+  Locador confirma devolução após vistoria → [concluido] → ambos podem se avaliar (M11)
 ```
+- No chat, toda mensagem recebe `criado_em := now()` no banco, censura `*`, bloqueio contra edição (`UPDATE` proibido) e exibição cronológica agrupada por dia com carimbo explícito de envio.
 
-### 10.5 Chat em tempo real (conversas agrupadas)
+### 10.6 Fluxo de Notificações na Plataforma
+- Triggers `AFTER INSERT / UPDATE` em `solicitacao_aluguel` e `transacao_aluguel` inserem registros persistentes em `public.notificacoes_app`.
+- O cliente escuta via Realtime (`NotificacoesBell` + `App.tsx`) para exibir badge, lista cronológica e toast único na tela.
+
+### 10.7 Fluxo Administrativo Zero Trust (Promoção e Revogação de Admin)
 ```
-Usuário abre a aba "Pedidos Recebidos" ou "Minhas Requisições"
-→ SELECT solicitacao_aluguel WHERE idlocador = uid OU idlocatario = uid
-→ groupByOther(): agrupa por pessoa, ordena por idsolicitacao DESC
-→ Lista mostra uma entrada por pessoa (+ badge se ação pendente)
-
-Usuário abre uma conversa
-→ SELECT mensagem WHERE idsolicitacao IN (ids do grupo) ORDER BY criado_em
-→ Subscrição Realtime por canal por idsolicitacao (um canal por sol)
-→ Exibe cards de cada solicitação (mais antiga → mais nova) + divider ─── mensagens ───
-→ Feed unificado de mensagens do grupo
-
-Usuário envia mensagem
-→ censurarTexto() substitui palavras proibidas
-→ INSERT INTO mensagem usando idsolicitacao da sol ativa mais recente
-→ Realtime entrega para o outro participante sem reload
-→ Auto-scroll para a última mensagem
-```
-
-### 10.6 Fluxo de notificações in-app
-```
-[Evento: nova solicitação]
-→ Realtime INSERT em solicitacao_aluguel
-→ newSol.idlocador === profile.id → showToast("Nome solicitou Item", 'info')
-
-[Evento: mudança de status]
-→ Realtime UPDATE em solicitacao_aluguel (sem filtro)
-→ newSol.idlocatario === profile.id:
-    aprovado → "Item aprovado!"
-    aguardando_entrega → "Pronto para entrega!"
-    rejeitado → "Solicitação rejeitada"
-    concluido → "Aluguel concluído"
-→ newSol.idlocador === profile.id:
-    em_andamento → "Locatário confirmou recebimento"
-    concluido → "Item devolvido"
-    cancelado → "Solicitação cancelada"
-
-[Evento: nova mensagem]
-→ Realtime INSERT em mensagem
-→ idremetente !== profile.id → verifica participação via query
-→ showToast("Mensagem de Nome", 'info', prévia do conteúdo)
-
-[Requisito de banco]
-→ ALTER PUBLICATION supabase_realtime ADD TABLE solicitacao_aluguel;
-→ ALTER PUBLICATION supabase_realtime ADD TABLE mensagem;
-(executar no SQL Editor do Supabase)
+Admin (e-mail/senha ou Google OAuth) clica "Tornar Admin" ou "Revogar Admin"
+→ Informa a Senha de Segurança de Administrador no modal
+→ Front-end invoca Edge Function admin-promover-usuario (verify_jwt: true)
+→ Servidor valida JWT + verifica se chamador é admin + compara senha com ADMIN_PROMOTION_SECRET(_HASH) em tempo constante
+→ Valida existência do alvo e bloqueia auto-revogação
+→ Atualiza public.admins via service_role e registra evento imutável em public.admin_audit_logs
+→ Admin.tsx recarrega admin_listar_admins() e exibe badges/ações atualizados
 ```
 
 ---
 
-## 11. Funcionalidades Não Implementadas / Placeholders
+## 11. Funcionalidades Pendentes / Evoluções Futuras
 
 | Funcionalidade | Status |
 |----------------|--------|
-| Pagamentos / cadastro de cartão | Placeholder (aba "Pagamentos" no Perfil) |
-| Histórico de Aluguéis | Botão existe, sem ação |
-| Central de Ajuda | Botão existe, sem ação |
-| Notificações push (web/mobile) | Não implementado — notificações in-app via toast estão implementadas |
-| Avaliação pós-aluguel (criação) | Tabela existe, leitura funciona, formulário não existe |
+| Pagamentos e Estornos (Mercado Pago Orders) | **Implementado** (Checkout Pro, Webhooks 2 Zonas, Estorno e aba Pagamentos no Perfil) |
+| Histórico de Aluguéis | **Implementado** (modal em `Perfil → Ações Rápidas` com filtros por papel) |
+| Avaliação pós-aluguel | **Implementado** (modal M11 no Chat + moderação no Admin) |
+| Notificações persistentes na plataforma (in-app) | **Implementado** (`notificacoes_app` + `NotificacoesBell` + Realtime) |
+| Envio automático de e-mail transacional / Web Push externo | Pendente (requer provedor SMTP/Resend e tokens de push externos) |
+| Central de Ajuda | Botão visual em `Perfil.tsx` aguardando tela dedicada |
 
 ---
 
-## 12. Deploy
+## 12. Deploy e Verificação
 
-O projeto é publicado na **Vercel**. O arquivo `vercel.json` configura redirecionamento de todas as rotas para `index.html` (necessário para SPA sem React Router).
-
-```json
-// vercel.json
-{ "rewrites": [{ "source": "/(.*)", "destination": "/index.html" }] }
-```
-
-As variáveis de ambiente de produção (`REACT_APP_*`) devem ser configuradas no painel da Vercel.
+1. **Front-end (Vercel):** redirecionamento SPA configurado em `vercel.json` e variáveis `REACT_APP_*` no painel (sem segredos).
+2. **Banco de Dados (Supabase):** aplicar as migrations em ordem cronológica em `supabase/migrations/`.
+3. **Edge Functions e Secrets (Supabase CLI):** configurar secrets listados na Seção 9 e publicar as 6 funções (`mp-criar-pagamento`, `mp-estornar-pagamento`, `mp-webhook-ingest`, `mp-webhook-worker`, `mp-reconcile`, `admin-promover-usuario`).
+4. **Qualidade:** validar antes de publicar com `CI=true npm test -- --watchAll=false` e `npm run build`, garantindo ausência de segredos ou hashes sensíveis no bundle final (`build/`).

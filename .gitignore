@@ -55,3 +55,6 @@ yarn-error.log*
 
 # resultados do Jest para o QASE.IO
 test-results.json
+
+# Supabase CLI cache local
+supabase/.temp/

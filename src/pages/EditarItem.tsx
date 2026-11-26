@@ -3,7 +3,7 @@ import { supabase } from "../lib/supabaseClient";
 import { useAuth } from "../contexts/AuthContext";
 import { useGeolocation } from "../hooks/useGeolocation";
 import { geocodeAddress, buildAddressQuery } from "../lib/geocoding";
-import { calcularPrecosPeriodo } from "../lib/aluguel";
+import { calcularPrecosPeriodo, limparDatasPassadas } from "../lib/aluguel";
 import { ArrowLeft, Plus, X, Loader2, ChevronLeft, ChevronRight, MapPin } from "lucide-react";
 
 const MESES = ["Janeiro","Fevereiro","Março","Abril","Maio","Junho","Julho","Agosto","Setembro","Outubro","Novembro","Dezembro"];
@@ -270,6 +270,8 @@ export default function EditarItem({ id, onGoBack }: EditarItemProps) {
       console.log('[editar] atualizando coordenadas:', latitude, longitude);
     }
 
+    const datasLimpas = limparDatasPassadas(datasIndisponiveis);
+
     const { data, error: updateError } = await supabase
       .from("item")
       .update({
@@ -281,7 +283,7 @@ export default function EditarItem({ id, onGoBack }: EditarItemProps) {
         valor_aluguel_mensal: mensalFinal,
         estado: formData.estado || null,
         adicionais: adicionaisSelecionados.length > 0 ? adicionaisSelecionados : null,
-        datas_indisponiveis: datasIndisponiveis.length > 0 ? datasIndisponiveis : null,
+        datas_indisponiveis: datasLimpas.length > 0 ? datasLimpas : null,
         ...(latitude !== null && { latitude, longitude }),
       })
       .eq("iditem", id)

@@ -1,10 +1,10 @@
-import React, { useEffect, useState, useMemo, useCallback, useRef } from "react";
+import React, { useEffect, useState, useMemo, useRef } from "react";
 import { supabase } from "../lib/supabaseClient";
-import { useAuth } from "../contexts/AuthContext";
 import { useGeolocation } from "../hooks/useGeolocation";
 import { haversineKm } from "../lib/geocoding";
+import NotificacoesBell from "../components/NotificacoesBell";
 import {
-  Package, Search, SlidersHorizontal, X, CirclePlus, Bell,
+  Package, Search, SlidersHorizontal, X, CirclePlus,
   MapPin, LocateFixed, Loader2,
 } from "lucide-react";
 
@@ -62,13 +62,7 @@ export default function Home({ onGoToAnnounce, onGoToPerfil, onGoToMyAnnouncemen
   const [items, setItems] = useState<Item[]>([]);
   const [categorias, setCategorias] = useState<Categoria[]>([]);
   const [loading, setLoading] = useState(true);
-  const { profile } = useAuth();
-  const [notificacoesCount, setNotificacoesCount] = useState(0);
-  const [showNotifPopup, setShowNotifPopup]       = useState(false);
-  const [notifItems, setNotifItems]               = useState<{ id: number; nome: string; item: string }[]>([]);
-  const [notifLoading, setNotifLoading]           = useState(false);
-  const notifRef                                  = useRef<HTMLDivElement>(null);
-  const scrollRestoredRef                         = useRef(false);
+  const scrollRestoredRef = useRef(false);
 
   const { latitude: userLat, longitude: userLon, loading: locLoading, error: locError, requestLocation, clearLocation } = useGeolocation();
 
@@ -150,49 +144,6 @@ export default function Home({ onGoToAnnounce, onGoToPerfil, onGoToMyAnnouncemen
     [items, proximityActive]
   );
 
-  const fetchNotifCount = useCallback(() => {
-    if (!profile?.id) return;
-    supabase
-      .from("solicitacao_aluguel")
-      .select("idsolicitacao", { count: "exact", head: true })
-      .eq("idlocador", profile.id)
-      .eq("status", "pendente")
-      .then(({ count }) => setNotificacoesCount(count || 0));
-  }, [profile?.id]);
-
-  useEffect(() => { fetchNotifCount(); }, [fetchNotifCount]);
-
-  const handleBellClick = async () => {
-    if (showNotifPopup) { setShowNotifPopup(false); return; }
-    setShowNotifPopup(true);
-    if (notifItems.length > 0 || notifLoading) return;
-    setNotifLoading(true);
-    const { data: sols } = await supabase
-      .from("solicitacao_aluguel").select("idsolicitacao, iditem, idlocatario")
-      .eq("idlocador", profile?.id).eq("status", "pendente")
-      .order("idsolicitacao", { ascending: false });
-    if (!sols || sols.length === 0) { setNotifItems([]); setNotifLoading(false); return; }
-    const [itemsRes, usersRes] = await Promise.all([
-      supabase.from("item").select("iditem, nome").in("iditem", sols.map((s: any) => s.iditem)),
-      supabase.from("perfil_publico").select("id, fullName").in("id", sols.map((s: any) => s.idlocatario)),
-    ]);
-    setNotifItems(sols.map((s: any) => ({
-      id: s.idsolicitacao,
-      nome: usersRes.data?.find((u: any) => u.id === s.idlocatario)?.fullName ?? "Alguém",
-      item: itemsRes.data?.find((i: any) => i.iditem === s.iditem)?.nome ?? "item",
-    })));
-    setNotifLoading(false);
-  };
-
-  useEffect(() => {
-    const handler = (e: MouseEvent) => {
-      if (notifRef.current && !notifRef.current.contains(e.target as Node))
-        setShowNotifPopup(false);
-    };
-    if (showNotifPopup) document.addEventListener("mousedown", handler);
-    return () => document.removeEventListener("mousedown", handler);
-  }, [showNotifPopup]);
-
   useEffect(() => {
     supabase.from("categoria").select("*").order("nome_categoria").then(({ data }) => {
       if (data) setCategorias(data);
@@ -269,53 +220,7 @@ export default function Home({ onGoToAnnounce, onGoToPerfil, onGoToMyAnnouncemen
           <span className="text-lg md:text-2xl font-bold text-blue-600 ml-1 md:-ml-0">AlugApp</span>
         </div>
         <div className="flex items-center gap-3 md:gap-4">
-          {/* SINO DE NOTIFICAÇÕES */}
-          <div className="relative" ref={notifRef}>
-            <button
-              className="relative text-gray-400 hover:text-blue-600 transition p-1 -m-1"
-              onClick={handleBellClick}
-            >
-              <Bell className="w-6 h-6" />
-              {notificacoesCount > 0 && (
-                <span className="absolute -top-1 -right-1 bg-red-500 text-white text-[10px] font-bold w-4 h-4 flex items-center justify-center rounded-full">
-                  {notificacoesCount}
-                </span>
-              )}
-            </button>
-
-            {showNotifPopup && (
-              <div className="fixed top-16 right-4 left-4 md:absolute md:top-full md:right-0 md:left-auto md:mt-2 md:w-72 w-auto bg-white rounded-2xl shadow-xl border border-gray-100 z-50 overflow-hidden">
-                <p className="text-[11px] font-semibold text-gray-400 uppercase tracking-wide px-4 pt-3 pb-1">
-                  Pedidos pendentes
-                </p>
-                {notifLoading ? (
-                  <div className="px-4 pb-3 space-y-2">
-                    {[1, 2].map(i => (
-                      <div key={i} className="h-4 bg-gray-100 rounded animate-pulse" />
-                    ))}
-                  </div>
-                ) : notifItems.length === 0 ? (
-                  <p className="text-xs text-gray-400 px-4 pb-4 pt-1">Nenhum pedido pendente.</p>
-                ) : (
-                  <ul className="pb-1">
-                    {notifItems.map(n => (
-                      <li key={n.id} className="px-4 py-2 text-sm text-gray-700 border-b border-gray-50 last:border-0">
-                        <span className="font-semibold text-gray-900">{n.nome}</span>
-                        <span className="text-gray-400"> solicitou </span>
-                        {n.item}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-                <button
-                  onClick={() => { setShowNotifPopup(false); onGoToChat(); }}
-                  className="w-full py-2.5 text-xs font-semibold text-blue-600 hover:bg-blue-50 transition border-t border-gray-100"
-                >
-                  Ver no Chat →
-                </button>
-              </div>
-            )}
-          </div>
+          <NotificacoesBell onGoToChat={onGoToChat} onGoToPerfil={onGoToPerfil} />
           <button
             onClick={onGoToAnnounce}
             aria-label="Anunciar Item"

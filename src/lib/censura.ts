@@ -39,13 +39,14 @@ const palavraRegex = (palavra: string, flags: string) =>
   new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegex(palavra)}(?![\\p{L}\\p{N}])`, flags);
 
 /**
- * Substitui palavras proibidas por asteriscos no texto.
- * Ex: "que merda isso" → "que ***** isso"
+ * Substitui palavras proibidas por um único asterisco ("*") para impedir
+ * a identificação da palavra pelo seu comprimento.
+ * Ex: "que merda isso" → "que * isso"
  */
 export function censurarTexto(texto: string): string {
   let resultado = texto;
   for (const palavra of PALAVRAS_CENSURADAS) {
-    resultado = resultado.replace(palavraRegex(palavra, "giu"), (match) => "*".repeat(match.length));
+    resultado = resultado.replace(palavraRegex(palavra, "giu"), "*");
   }
   return resultado;
 }

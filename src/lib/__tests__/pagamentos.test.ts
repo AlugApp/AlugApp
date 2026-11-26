@@ -1,0 +1,123 @@
+import {
+  extrairAssinaturaMP,
+  extrairErroEdgeFunction,
+  formatarFormaPagamentoMP,
+  formatarStatusPagamentoMP,
+  mapearStatusOrderMP,
+  montarEventKeyMP,
+  montarManifestMercadoPago,
+  normalizarTimestampMP,
+  reaisParaCentavos,
+} from '../pagamentos';
+
+describe('Helpers de segurança e precisão do Mercado Pago (M12)', () => {
+  test('reaisParaCentavos converte sem erro de ponto flutuante', () => {
+    expect(reaisParaCentavos(19.99)).toBe(1999);
+    expect(reaisParaCentavos('149.90')).toBe(14990);
+    expect(reaisParaCentavos('35,5')).toBe(3550);
+  });
+
+  test('extrairAssinaturaMP e montarManifestMercadoPago seguem especificação oficial', () => {
+    const parsed = extrairAssinaturaMP(
+      'ts=1732500000,v1=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+    );
+    expect(parsed).toEqual({
+      ts: 1732500000,
+      v1: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+    });
+    expect(extrairAssinaturaMP('ts=abc,v1=123')).toBeNull();
+
+    expect(
+      montarManifestMercadoPago({
+        dataId: 'ABC123',
+        requestId: 'req-99',
+        ts: 1732500000,
+      })
+    ).toBe('id:abc123;request-id:req-99;ts:1732500000;');
+  });
+
+  test('normalizarTimestampMP converte milissegundos e montarEventKeyMP distingue reembolsos', () => {
+    expect(normalizarTimestampMP(1732500000123)).toBe(1732500000);
+    expect(normalizarTimestampMP(1732500000)).toBe(1732500000);
+
+    expect(montarEventKeyMP('ORD01ABC', 'approved', 0)).toBe('ORD01ABC:approved:0');
+    expect(montarEventKeyMP('ORD01ABC', 'approved', 5000)).toBe('ORD01ABC:approved:5000');
+    expect(montarEventKeyMP('ORD01ABC', 'refunded', 10000)).toBe('ORD01ABC:refunded:10000');
+  });
+
+  test('montarManifestMercadoPago converte IDs alfanuméricos de Order (ORD...) para lowercase', () => {
+    expect(
+      montarManifestMercadoPago({
+        dataId: 'ORD01M28P44G5FG8RJPM579EH56FV',
+        requestId: 'req-order-1',
+        ts: 1742505638683,
+      })
+    ).toBe('id:ord01m28p44g5fg8rjpm579eh56fv;request-id:req-order-1;ts:1742505638683;');
+  });
+
+  test('mapearStatusOrderMP traduz todos os status da API de Orders corretamente', () => {
+    expect(mapearStatusOrderMP('processed', 10000, 0)).toBe('approved');
+    expect(mapearStatusOrderMP('processed', 10000, 3000)).toBe('approved');
+    expect(mapearStatusOrderMP('processed', 10000, 10000)).toBe('refunded');
+    expect(mapearStatusOrderMP('refunded', 10000, 10000)).toBe('refunded');
+    expect(mapearStatusOrderMP('failed', 10000, 0)).toBe('rejected');
+    expect(mapearStatusOrderMP('canceled', 10000, 0)).toBe('cancelled');
+    expect(mapearStatusOrderMP('expired', 10000, 0)).toBe('cancelled');
+    expect(mapearStatusOrderMP('charged_back', 10000, 0)).toBe('charged_back');
+    expect(mapearStatusOrderMP('in_mediation', 10000, 0)).toBe('in_mediation');
+    expect(mapearStatusOrderMP('processing', 10000, 0)).toBe('in_process');
+    expect(mapearStatusOrderMP('created', 10000, 0)).toBe('pending');
+    expect(mapearStatusOrderMP('action_required', 10000, 0)).toBe('pending');
+  });
+
+  test('extrairErroEdgeFunction extrai erro real JSON, traduz 401 e falha de rede', async () => {
+    const httpErr409 = {
+      message: 'Edge Function returned a non-2xx status code',
+      context: {
+        status: 409,
+        json: async () => ({ error: 'Prazo de pagamento expirado' }),
+      },
+    };
+    await expect(extrairErroEdgeFunction(httpErr409, 'Fallback')).resolves.toBe(
+      'Prazo de pagamento expirado'
+    );
+
+    const httpErr401 = {
+      message: 'Edge Function returned a non-2xx status code',
+      context: {
+        status: 401,
+        json: async () => ({ error: 'Sessão inválida' }),
+      },
+    };
+    await expect(extrairErroEdgeFunction(httpErr401, 'Fallback')).resolves.toContain(
+      'sessão expirou ou foi encerrada em outra aba'
+    );
+
+    const networkErr = { message: 'Failed to send a request to the Edge Function' };
+    await expect(extrairErroEdgeFunction(networkErr, 'Fallback')).resolves.toContain(
+      'Serviço de pagamento indisponível no momento'
+    );
+  });
+
+  test('formatarFormaPagamentoMP formata cartão com 4 últimos dígitos (PCI-DSS) e outros meios', () => {
+    expect(formatarFormaPagamentoMP('visa', 'credit_card', '5682')).toBe(
+      'Cartão de crédito Visa •••• 5682'
+    );
+    expect(formatarFormaPagamentoMP('master', 'debit_card', '4235641234565682')).toBe(
+      'Cartão de débito Mastercard'
+    );
+    expect(formatarFormaPagamentoMP('account_money', 'account_money', null)).toBe(
+      'Saldo Mercado Pago'
+    );
+    expect(formatarFormaPagamentoMP('pix', 'bank_transfer', null)).toBe('Pix');
+    expect(formatarFormaPagamentoMP('bolbradesco', 'ticket', null)).toBe('Boleto');
+  });
+
+  test('formatarStatusPagamentoMP traduz status do Mercado Pago para português', () => {
+    expect(formatarStatusPagamentoMP('approved').label).toBe('Aprovado');
+    expect(formatarStatusPagamentoMP('refunded').label).toBe('Estornado');
+    expect(formatarStatusPagamentoMP('pending').label).toBe('Pendente');
+    expect(formatarStatusPagamentoMP('rejected').label).toBe('Recusado');
+    expect(formatarStatusPagamentoMP('charged_back').label).toBe('Contestado');
+  });
+});

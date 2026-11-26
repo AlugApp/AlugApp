@@ -2,6 +2,12 @@ import React, { useEffect, useState, useCallback } from "react";
 import { supabase } from "../lib/supabaseClient";
 import { useAuth } from "../contexts/AuthContext";
 import {
+  diferencaDiasISO,
+  precisaAcaoUsuario,
+  STATUS_ALUGUEL_CONFIG,
+  STATUS_DASHBOARD_ATIVOS,
+} from "../lib/aluguel";
+import {
   BarChart2, TrendingUp, TrendingDown,
   DollarSign, Package, Clock, Star, AlertCircle,
   CheckCircle, XCircle, Calendar, ArrowUpRight, ArrowDownRight,
@@ -16,13 +22,14 @@ interface DashboardProps {
 
 interface Solicitacao {
   idsolicitacao: number;
-  iditem: number;
+  iditem: number | null;
   idlocador: number;
   idlocatario: number;
   data_inicio_prevista: string;
   data_fim_prevista: string;
   valor_total_previsto: number;
   status: string;
+  eh_moderacao?: boolean;
   item?: { nome: string; idcategoria: number; categoria?: { nome_categoria: string } };
   locador_user?: { fullName: string };
   locatario_user?: { fullName: string };
@@ -83,15 +90,8 @@ function KpiCard({ icon, label, value, sub, color, trend }: {
 }
 
 function StatusBadge({ status }: { status: string }) {
-  const map: Record<string, { label: string; cls: string }> = {
-    pendente:   { label: "Pendente",   cls: "bg-yellow-100 text-yellow-700" },
-    aprovado:   { label: "Aprovado",   cls: "bg-green-100 text-green-700" },
-    rejeitado:  { label: "Rejeitado",  cls: "bg-red-100 text-red-600" },
-    cancelado:  { label: "Cancelado",  cls: "bg-gray-100 text-gray-500" },
-    concluido:  { label: "Concluído",  cls: "bg-blue-100 text-blue-700" },
-  };
-  const s = map[status] ?? { label: status, cls: "bg-gray-100 text-gray-500" };
-  return <span className={`text-xs font-semibold px-2.5 py-1 rounded-full ${s.cls}`}>{s.label}</span>;
+  const s = STATUS_ALUGUEL_CONFIG[status] ?? { label: status, badgeCls: "bg-gray-100 text-gray-500" };
+  return <span className={`text-xs font-semibold px-2.5 py-1 rounded-full ${s.badgeCls}`}>{s.label}</span>;
 }
 
 export default function Dashboard({ onGoHome, onGoToPerfil, onGoToMyAnnouncements, onGoToChat }: DashboardProps) {
@@ -108,15 +108,19 @@ export default function Dashboard({ onGoHome, onGoToPerfil, onGoToMyAnnouncement
     if (!profile?.id) return;
     setLoading(true);
     try {
-      // Solicitações como locador
-      if (view === "locador") {
-        const { data: sols } = await supabase
-          .from("solicitacao_aluguel")
-          .select("*, item(nome, idcategoria, categoria(nome_categoria))")
-          .eq("idlocador", profile.id)
-          .order("idsolicitacao", { ascending: false });
-        setSolicitacoes((sols as Solicitacao[]) ?? []);
+      const coluna = view === "locador" ? "idlocador" : "idlocatario";
+      const { data: sols } = await supabase
+        .from("solicitacao_aluguel")
+        .select("*, item(nome, idcategoria, categoria(nome_categoria))")
+        .eq(coluna, profile.id)
+        .order("idsolicitacao", { ascending: false });
 
+      const filtradas = ((sols as Solicitacao[]) ?? []).filter(
+        (s) => !s.eh_moderacao && s.status !== "moderacao"
+      );
+      setSolicitacoes(filtradas);
+
+      if (view === "locador") {
         const { count } = await supabase
           .from("item")
           .select("iditem", { count: "exact", head: true })
@@ -130,15 +134,10 @@ export default function Dashboard({ onGoHome, onGoToPerfil, onGoToMyAnnouncement
         if (avals && avals.length > 0) {
           const avg = avals.reduce((s: number, r: any) => s + r.nota, 0) / avals.length;
           setMediaAvaliacao(Math.round(avg * 10) / 10);
-        } else setMediaAvaliacao(null);
+        } else {
+          setMediaAvaliacao(null);
+        }
       } else {
-        // Solicitações como locatário
-        const { data: sols } = await supabase
-          .from("solicitacao_aluguel")
-          .select("*, item(nome, idcategoria, categoria(nome_categoria))")
-          .eq("idlocatario", profile.id)
-          .order("idsolicitacao", { ascending: false });
-        setSolicitacoes((sols as Solicitacao[]) ?? []);
         setTotalItens(0);
         setMediaAvaliacao(null);
       }
@@ -151,7 +150,7 @@ export default function Dashboard({ onGoHome, onGoToPerfil, onGoToMyAnnouncement
 
   useEffect(() => {
     if (view !== "locador") return;
-    const pendentes = solicitacoes.filter(s => s.status === "pendente");
+    const pendentes = solicitacoes.filter(s => precisaAcaoUsuario(s.status, "locador"));
     if (pendentes.length === 0) { setLocatariosMap({}); return; }
     const ids = Array.from(new Set(pendentes.map(s => s.idlocatario)));
     supabase.from("perfil_publico").select("id, fullName").in("id", ids).then(({ data }) => {
@@ -162,27 +161,33 @@ export default function Dashboard({ onGoHome, onGoToPerfil, onGoToMyAnnouncement
   }, [solicitacoes, view]);
 
   // ── Derivações ───────────────────────────────────────────────────────────────
-  const ativas = ["aprovado", "concluido"];
-  const solAtivas = solicitacoes.filter(s => ativas.includes(s.status));
+  const ativasSet = new Set<string>(STATUS_DASHBOARD_ATIVOS);
+  const solAtivas = solicitacoes.filter(s => ativasSet.has(s.status));
+  const solConcluidas = solicitacoes.filter(s => s.status === "concluido");
+  const solEmCurso = solicitacoes.filter(s =>
+    ["aprovado", "aguardando_entrega", "em_andamento", "aguardando_devolucao"].includes(s.status)
+  );
   const solDoAno = solAtivas.filter(s => new Date(s.data_inicio_prevista + "T12:00:00").getFullYear() === year);
 
+  const faturamentoConcluido = solConcluidas.reduce((s, r) => s + Number(r.valor_total_previsto), 0);
+  const faturamentoEmCurso = solEmCurso.reduce((s, r) => s + Number(r.valor_total_previsto), 0);
   const faturamentoTotal = solAtivas.reduce((s, r) => s + Number(r.valor_total_previsto), 0);
-  const faturamentoAno   = solDoAno.reduce((s, r) => s + Number(r.valor_total_previsto), 0);
+  const faturamentoAno = solDoAno.reduce((s, r) => s + Number(r.valor_total_previsto), 0);
 
   const diasTotais = solAtivas.reduce((acc, s) => {
-    const d = Math.ceil((new Date(s.data_fim_prevista).getTime() - new Date(s.data_inicio_prevista).getTime()) / 86400000);
+    const d = diferencaDiasISO(s.data_inicio_prevista, s.data_fim_prevista) ?? 0;
     return acc + (d > 0 ? d : 0);
   }, 0);
   const mediaDias = solAtivas.length > 0 ? (diasTotais / solAtivas.length).toFixed(1) : "0";
   const mediaTicket = solAtivas.length > 0 ? faturamentoTotal / solAtivas.length : 0;
 
-  const solPendentes = solicitacoes.filter(s => s.status === "pendente");
-  const pendentes  = solPendentes.length;
-  const aprovadas  = solicitacoes.filter(s => s.status === "aprovado").length;
+  const solPendentesAcao = solicitacoes.filter(s => precisaAcaoUsuario(s.status, view));
+  const pendentes = solicitacoes.filter(s => s.status === "pendente").length;
+  const emAndamento = solEmCurso.length;
   const rejeitadas = solicitacoes.filter(s => s.status === "rejeitado").length;
-  const concluidas = solicitacoes.filter(s => s.status === "concluido").length;
-  const taxaAprov  = solicitacoes.length > 0
-    ? Math.round(((aprovadas + concluidas) / solicitacoes.length) * 100)
+  const concluidas = solConcluidas.length;
+  const taxaAprov = solicitacoes.length > 0
+    ? Math.round((solAtivas.length / solicitacoes.length) * 100)
     : 0;
 
   // Mensal do ano selecionado
@@ -247,7 +252,6 @@ export default function Dashboard({ onGoHome, onGoToPerfil, onGoToMyAnnouncement
       </header>
 
       <div className="max-w-6xl mx-auto px-4 py-6 space-y-6">
-
         {loading ? (
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
             {[...Array(8)].map((_, i) => (
@@ -257,13 +261,13 @@ export default function Dashboard({ onGoHome, onGoToPerfil, onGoToMyAnnouncement
         ) : (
           <>
             {/* ── NOTIFICAÇÕES LOCADOR ─────────────────────────────────── */}
-            {view === "locador" && solPendentes.length > 0 && (
+            {view === "locador" && solPendentesAcao.length > 0 && (
               <div className="bg-yellow-50 border border-yellow-200 rounded-2xl p-4">
                 <div className="flex items-center justify-between mb-3">
                   <div className="flex items-center gap-2">
                     <AlertCircle className="w-5 h-5 text-yellow-600" />
                     <h3 className="font-bold text-yellow-800 text-sm">
-                      {solPendentes.length} pedido{solPendentes.length > 1 ? "s" : ""} aguardando sua resposta
+                      {solPendentesAcao.length} aluguel{solPendentesAcao.length > 1 ? "is" : ""} aguardando sua ação
                     </h3>
                   </div>
                   <button
@@ -274,7 +278,7 @@ export default function Dashboard({ onGoHome, onGoToPerfil, onGoToMyAnnouncement
                   </button>
                 </div>
                 <div className="space-y-2">
-                  {solPendentes.map(s => (
+                  {solPendentesAcao.map(s => (
                     <div
                       key={s.idsolicitacao}
                       className="bg-white rounded-xl p-3 border border-yellow-100 flex items-center justify-between gap-3"
@@ -293,9 +297,7 @@ export default function Dashboard({ onGoHome, onGoToPerfil, onGoToMyAnnouncement
                           {fmtBRL(Number(s.valor_total_previsto))}
                         </p>
                       </div>
-                      <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-yellow-100 text-yellow-700 flex-shrink-0 border border-yellow-200">
-                        Pendente
-                      </span>
+                      <StatusBadge status={s.status} />
                     </div>
                   ))}
                 </div>
@@ -303,12 +305,12 @@ export default function Dashboard({ onGoHome, onGoToPerfil, onGoToMyAnnouncement
             )}
 
             {/* ── NOTIFICAÇÕES LOCATÁRIO ───────────────────────────────── */}
-            {view === "locatario" && solPendentes.length > 0 && (
+            {view === "locatario" && solPendentesAcao.length > 0 && (
               <div className="bg-blue-50 border border-blue-200 rounded-2xl p-4 flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2">
                   <Clock className="w-5 h-5 text-blue-600 flex-shrink-0" />
                   <p className="text-sm font-semibold text-blue-800">
-                    Você tem {solPendentes.length} pedido{solPendentes.length > 1 ? "s" : ""} aguardando resposta do locador.
+                    Você tem {solPendentesAcao.length} aluguel{solPendentesAcao.length > 1 ? "is" : ""} aguardando pagamento ou confirmação no Chat.
                   </p>
                 </div>
                 <button
@@ -324,23 +326,30 @@ export default function Dashboard({ onGoHome, onGoToPerfil, onGoToMyAnnouncement
             {view === "locador" && (
               <>
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                  <KpiCard icon={<DollarSign className="w-5 h-5 text-green-700" />} label="Faturamento Total" value={fmtBRL(faturamentoTotal)} color="bg-green-100" trend="up" />
-                  <KpiCard icon={<TrendingUp className="w-5 h-5 text-blue-700" />} label={`Faturamento ${year}`} value={fmtBRL(faturamentoAno)} color="bg-blue-100" trend="up" />
+                  <KpiCard
+                    icon={<DollarSign className="w-5 h-5 text-green-700" />}
+                    label="Faturamento Concluído"
+                    value={fmtBRL(faturamentoConcluido)}
+                    sub={faturamentoEmCurso > 0 ? `+ ${fmtBRL(faturamentoEmCurso)} em andamento` : undefined}
+                    color="bg-green-100"
+                    trend="up"
+                  />
+                  <KpiCard icon={<TrendingUp className="w-5 h-5 text-blue-700" />} label={`Total ${year}`} value={fmtBRL(faturamentoAno)} color="bg-blue-100" trend="up" />
                   <KpiCard icon={<Package className="w-5 h-5 text-indigo-700" />} label="Itens Anunciados" value={String(totalItens)} color="bg-indigo-100" trend="neutral" />
-                  <KpiCard icon={<BarChart2 className="w-5 h-5 text-violet-700" />} label="Total de Aluguéis" value={String(solicitacoes.length)} color="bg-violet-100" trend="neutral" />
+                  <KpiCard icon={<BarChart2 className="w-5 h-5 text-violet-700" />} label="Total de Solicitações" value={String(solicitacoes.length)} color="bg-violet-100" trend="neutral" />
                   <KpiCard icon={<Clock className="w-5 h-5 text-orange-600" />} label="Média Dias/Aluguel" value={`${mediaDias} dias`} color="bg-orange-100" trend="neutral" />
                   <KpiCard icon={<DollarSign className="w-5 h-5 text-teal-700" />} label="Ticket Médio" value={fmtBRL(mediaTicket)} color="bg-teal-100" trend="neutral" />
                   <KpiCard icon={<Star className="w-5 h-5 text-yellow-600" />} label="Avaliação Média" value={mediaAvaliacao !== null ? `${mediaAvaliacao} ★` : "—"} color="bg-yellow-100" trend="neutral" />
-                  <KpiCard icon={<CheckCircle className="w-5 h-5 text-green-700" />} label="Taxa de Aprovação" value={`${taxaAprov}%`} sub={`${aprovadas + concluidas} de ${solicitacoes.length}`} color="bg-green-100" trend={taxaAprov >= 70 ? "up" : "down"} />
+                  <KpiCard icon={<CheckCircle className="w-5 h-5 text-green-700" />} label="Taxa de Aprovação" value={`${taxaAprov}%`} sub={`${solAtivas.length} de ${solicitacoes.length}`} color="bg-green-100" trend={taxaAprov >= 70 ? "up" : "down"} />
                 </div>
 
                 {/* Status cards */}
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                   {[
-                    { label: "Pendentes",  count: pendentes,  icon: <AlertCircle className="w-4 h-4" />, cls: "bg-yellow-50 border-yellow-200 text-yellow-700" },
-                    { label: "Aprovados",  count: aprovadas,  icon: <CheckCircle className="w-4 h-4" />, cls: "bg-green-50 border-green-200 text-green-700" },
-                    { label: "Concluídos", count: concluidas, icon: <CheckCircle className="w-4 h-4" />, cls: "bg-blue-50 border-blue-200 text-blue-700" },
-                    { label: "Rejeitados", count: rejeitadas, icon: <XCircle className="w-4 h-4" />,    cls: "bg-red-50 border-red-200 text-red-600" },
+                    { label: "Pendentes",    count: pendentes,   icon: <AlertCircle className="w-4 h-4" />, cls: "bg-yellow-50 border-yellow-200 text-yellow-700" },
+                    { label: "Em Andamento", count: emAndamento, icon: <Clock className="w-4 h-4" />,       cls: "bg-indigo-50 border-indigo-200 text-indigo-700" },
+                    { label: "Concluídos",   count: concluidas,  icon: <CheckCircle className="w-4 h-4" />, cls: "bg-green-50 border-green-200 text-green-700" },
+                    { label: "Rejeitados",   count: rejeitadas,  icon: <XCircle className="w-4 h-4" />,     cls: "bg-red-50 border-red-200 text-red-600" },
                   ].map(s => (
                     <div key={s.label} className={`border rounded-xl p-3 flex items-center gap-3 ${s.cls}`}>
                       {s.icon}
@@ -358,13 +367,20 @@ export default function Dashboard({ onGoHome, onGoToPerfil, onGoToMyAnnouncement
             {view === "locatario" && (
               <>
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                  <KpiCard icon={<TrendingDown className="w-5 h-5 text-rose-700" />} label="Total Gasto" value={fmtBRL(faturamentoTotal)} color="bg-rose-100" trend="neutral" />
+                  <KpiCard
+                    icon={<TrendingDown className="w-5 h-5 text-rose-700" />}
+                    label="Total Gasto (Concluído)"
+                    value={fmtBRL(faturamentoConcluido)}
+                    sub={faturamentoEmCurso > 0 ? `+ ${fmtBRL(faturamentoEmCurso)} em andamento` : undefined}
+                    color="bg-rose-100"
+                    trend="neutral"
+                  />
                   <KpiCard icon={<Calendar className="w-5 h-5 text-purple-700" />} label={`Gasto em ${year}`} value={fmtBRL(faturamentoAno)} color="bg-purple-100" trend="neutral" />
-                  <KpiCard icon={<BarChart2 className="w-5 h-5 text-blue-700" />} label="Aluguéis Realizados" value={String(solAtivas.length)} color="bg-blue-100" trend="neutral" />
+                  <KpiCard icon={<BarChart2 className="w-5 h-5 text-blue-700" />} label="Aluguéis Ativos/Concluídos" value={String(solAtivas.length)} color="bg-blue-100" trend="neutral" />
                   <KpiCard icon={<Clock className="w-5 h-5 text-orange-600" />} label="Média Dias/Aluguel" value={`${mediaDias} dias`} color="bg-orange-100" trend="neutral" />
                   <KpiCard icon={<DollarSign className="w-5 h-5 text-teal-700" />} label="Gasto Médio/Aluguel" value={fmtBRL(mediaTicket)} color="bg-teal-100" trend="neutral" />
                   <KpiCard icon={<AlertCircle className="w-5 h-5 text-yellow-600" />} label="Pendentes" value={String(pendentes)} color="bg-yellow-100" trend="neutral" />
-                  <KpiCard icon={<CheckCircle className="w-5 h-5 text-green-700" />} label="Aprovados" value={String(aprovadas)} color="bg-green-100" trend="neutral" />
+                  <KpiCard icon={<CheckCircle className="w-5 h-5 text-green-700" />} label="Em Andamento" value={String(emAndamento)} color="bg-green-100" trend="neutral" />
                   <KpiCard icon={<XCircle className="w-5 h-5 text-red-600" />} label="Rejeitados" value={String(rejeitadas)} color="bg-red-100" trend="neutral" />
                 </div>
               </>
@@ -387,7 +403,6 @@ export default function Dashboard({ onGoHome, onGoToPerfil, onGoToMyAnnouncement
 
             {/* ── CATEGORIAS + RECENTES ─────────────────────────────────── */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-
               {/* Categorias */}
               <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5">
                 <h3 className="font-bold text-gray-900 mb-4">
@@ -466,7 +481,7 @@ export default function Dashboard({ onGoHome, onGoToPerfil, onGoToMyAnnouncement
                     <tbody>
                       {anos.map(y => {
                         const ySols = solicitacoes.filter(s => new Date(s.data_inicio_prevista + "T12:00:00").getFullYear() === y);
-                        const yAtivas = ySols.filter(s => ativas.includes(s.status));
+                        const yAtivas = ySols.filter(s => ativasSet.has(s.status));
                         const yTotal = yAtivas.reduce((acc, s) => acc + Number(s.valor_total_previsto), 0);
                         const yTicket = yAtivas.length > 0 ? yTotal / yAtivas.length : 0;
                         return (
@@ -487,11 +502,9 @@ export default function Dashboard({ onGoHome, onGoToPerfil, onGoToMyAnnouncement
                 </div>
               )}
             </div>
-
           </>
         )}
       </div>
-
     </div>
   );
 }

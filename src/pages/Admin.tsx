@@ -3,7 +3,6 @@ import { supabase } from '../lib/supabaseClient';
 import { useAuth } from '../contexts/AuthContext';
 import {
   isAdmin,
-  isUserBanned,
   banUser,
   unbanUser,
   forceDeleteItem,
@@ -11,11 +10,13 @@ import {
   deleteAvaliacao,
   updateItemPricing,
   promoteToAdmin,
-  addAdminAuditLog,
-  getAdminAuditLogs,
-  clearAdminAuditLogs,
+  demoteAdmin,
+  listarAdminsServidor,
+  listarLogsAuditoriaAdmin,
+  resolverAlertaMp,
   AdminAuditLog,
 } from '../lib/admin';
+import { STATUS_ALUGUEL_CONFIG } from '../lib/aluguel';
 import {
   Shield,
   ShieldAlert,
@@ -58,6 +59,7 @@ interface UserItem {
   created_at?: string;
   avatar_url?: string;
   item_count?: number;
+  is_banned?: boolean;
 }
 
 interface ItemRecord {
@@ -117,17 +119,19 @@ export default function Admin({
   onGoToChatWithUser,
   onOpenItem,
 }: AdminProps) {
-  const { user } = useAuth();
+  const { user, profile } = useAuth();
   const [tab, setTab] = useState<'items' | 'users' | 'rentals' | 'reviews' | 'logs'>('items');
   const [loading, setLoading] = useState(true);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   // Listas de dados
   const [usersList, setUsersList] = useState<UserItem[]>([]);
+  const [adminEmails, setAdminEmails] = useState<Set<string>>(new Set());
   const [itemsList, setItemsList] = useState<ItemRecord[]>([]);
   const [rentalsList, setRentalsList] = useState<RentalRecord[]>([]);
   const [reviewsList, setReviewsList] = useState<ReviewRecord[]>([]);
   const [auditLogsList, setAuditLogsList] = useState<AdminAuditLog[]>([]);
+  const [mpAlertas, setMpAlertas] = useState<any[]>([]);
 
   // Filtros
   const [searchUsers, setSearchUsers] = useState('');
@@ -151,11 +155,23 @@ export default function Admin({
   // Modal de Exclusão de Conta de Usuário
   const [deletingUserTarget, setDeletingUserTarget] = useState<UserItem | null>(null);
 
-  // Modal de Promoção a Administrador
-  const [promotingTarget, setPromotingTarget] = useState<UserItem | null>(null);
+  // Modal de Promoção / Revogação de Administrador
+  const [adminActionTarget, setAdminActionTarget] = useState<{
+    user: UserItem;
+    acao: 'promover' | 'revogar';
+  } | null>(null);
   const [authPassword, setAuthPassword] = useState('');
   const [authError, setAuthError] = useState<string | null>(null);
   const [authLoading, setAuthLoading] = useState(false);
+
+  const isUserEmailAdmin = useCallback(
+    (email?: string | null) => {
+      const normalized = (email || '').trim().toLowerCase();
+      if (!normalized) return false;
+      return adminEmails.has(normalized) || isAdmin({ email: normalized }, { email: normalized });
+    },
+    [adminEmails]
+  );
 
   // Modal de Exclusão de Avaliação
   const [deletingReviewId, setDeletingReviewId] = useState<number | null>(null);
@@ -260,7 +276,9 @@ export default function Admin({
         if (t.idsolicitacao) transBySolId.set(t.idsolicitacao, t);
       });
 
-      const formattedRentals: RentalRecord[] = (solData || []).map((s: any) => {
+      const formattedRentals: RentalRecord[] = (solData || [])
+        .filter((s: any) => !s.eh_moderacao && s.status !== 'moderacao')
+        .map((s: any) => {
         const tr = transBySolId.get(s.idsolicitacao);
         const it = itemMap.get(s.iditem);
         const loc = userById.get(s.idlocador);
@@ -309,11 +327,29 @@ export default function Admin({
         };
       });
 
+      const [adminsServer, logsServer] = await Promise.all([
+        listarAdminsServidor(),
+        listarLogsAuditoriaAdmin(),
+      ]);
+
       setUsersList(formattedUsers);
+      setAdminEmails(new Set(adminsServer));
       setItemsList(formattedItems);
       setRentalsList(formattedRentals);
       setReviewsList(formattedReviews);
-      setAuditLogsList(getAdminAuditLogs());
+      setAuditLogsList(logsServer);
+
+      try {
+        const { data: alertasData } = await supabase
+          .from('mp_alertas')
+          .select('*')
+          .eq('resolvido', false)
+          .order('criado_em', { ascending: false })
+          .limit(20);
+        setMpAlertas((alertasData as any[]) || []);
+      } catch {
+        setMpAlertas([]);
+      }
     } catch (err: any) {
       console.error('[Admin] Erro ao carregar dados:', err);
       setFeedback({ type: 'error', text: err?.message || 'Falha ao carregar dados do painel.' });
@@ -329,27 +365,19 @@ export default function Admin({
   // ─── Ações de Moderação de Usuários (Ban / Unban) ────────────────────────────
 
   const handleBanToggle = async (targetUser: UserItem) => {
-    const isTargetAdmin = isAdmin({ email: targetUser.email }, { email: targetUser.email });
+    const isTargetAdmin = isUserEmailAdmin(targetUser.email);
     if (isTargetAdmin) {
       alert('Operação proibida: Administradores do sistema não podem ser banidos.');
       return;
     }
 
-    const currentlyBanned = isUserBanned(targetUser.email) || isUserBanned(targetUser.id);
+    const currentlyBanned = Boolean(targetUser.is_banned);
     if (currentlyBanned) {
       if (!window.confirm(`Deseja revogar o banimento de ${targetUser.fullName}?`)) return;
       setActionInProgress(true);
       const res = await unbanUser({ id: targetUser.id, auth_id: targetUser.auth_id, email: targetUser.email });
       setActionInProgress(false);
       setFeedback({ type: res.success ? 'success' : 'error', text: res.message });
-      if (res.success) {
-        addAdminAuditLog({
-          admin_email: user?.email || 'admin',
-          action: 'unban_user',
-          target: `${targetUser.fullName} (${targetUser.email})`,
-          details: `Revogação de banimento do usuário ID ${targetUser.id}`,
-        });
-      }
       loadData();
     } else {
       if (
@@ -368,14 +396,6 @@ export default function Admin({
       });
       setActionInProgress(false);
       setFeedback({ type: res.success ? 'success' : 'error', text: res.message });
-      if (res.success) {
-        addAdminAuditLog({
-          admin_email: user?.email || 'admin',
-          action: 'ban_user',
-          target: `${targetUser.fullName} (${targetUser.email})`,
-          details: `Bloqueio e banimento de usuário ID ${targetUser.id}`,
-        });
-      }
       loadData();
     }
   };
@@ -384,6 +404,14 @@ export default function Admin({
 
   const handleConfirmDeleteUser = async () => {
     if (!deletingUserTarget) return;
+    if (isUserEmailAdmin(deletingUserTarget.email)) {
+      setDeletingUserTarget(null);
+      setFeedback({
+        type: 'error',
+        text: 'Ação não permitida: Não é possível excluir a conta de um administrador.',
+      });
+      return;
+    }
     setActionInProgress(true);
     const res = await deleteUserAccount({
       id: deletingUserTarget.id,
@@ -394,13 +422,7 @@ export default function Admin({
     setDeletingUserTarget(null);
     setFeedback({ type: res.success ? 'success' : 'error', text: res.message });
     if (res.success) {
-      addAdminAuditLog({
-        admin_email: user?.email || 'admin',
-        action: 'delete_user',
-        target: `${deletingUserTarget.fullName} (${deletingUserTarget.email})`,
-        details: `Exclusão permanente de conta e dados do usuário ID ${deletingUserTarget.id}`,
-      });
-      setUsersList((prev) => prev.filter((u) => u.id !== deletingUserTarget.id));
+      loadData();
     }
   };
 
@@ -416,69 +438,58 @@ export default function Admin({
     setActionInProgress(true);
     const res = await forceDeleteItem(deletingItemId);
     setActionInProgress(false);
-    const deletedName = deletingItemName;
-    const deletedId = deletingItemId;
     setDeletingItemId(null);
     setDeletingItemName('');
     setFeedback({ type: res.success ? 'success' : 'error', text: res.message });
     if (res.success) {
-      addAdminAuditLog({
-        admin_email: user?.email || 'admin',
-        action: 'delete_item',
-        target: `${deletedName} (ID: ${deletedId})`,
-        details: 'Exclusão definitiva de anúncio com cascateamento no banco',
-      });
-      setItemsList((prev) => prev.filter((i) => i.iditem !== deletedId));
+      loadData();
     }
   };
 
-  // ─── Promoção de Administrador com Chave de Segurança ────────────────────────
-  const PROMOTION_HASH = '80a3c5bc0549b3712207a64096f9c004169946b0b98536f0d23be90cfd9002c8';
-
-  const hashPassword = async (text: string) => {
-    const msgBuffer = new TextEncoder().encode(text.trim());
-    const hashBuffer = await crypto.subtle.digest('SHA-256', msgBuffer);
-    const hashArray = Array.from(new Uint8Array(hashBuffer));
-    return hashArray.map((b) => b.toString(16).padStart(2, '0')).join('');
-  };
-
-  const handlePromoteSubmit = async (e: React.FormEvent) => {
+  // ─── Promoção / Revogação de Administrador no Servidor (Edge Function) ──────
+  const handleAdminRoleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!promotingTarget) return;
+    if (!adminActionTarget) return;
+
+    if (!user?.email) {
+      setAuthError('Sessão de administrador inválida.');
+      return;
+    }
+
+    if (!authPassword.trim()) {
+      setAuthError('Informe a senha de segurança de administrador.');
+      return;
+    }
 
     setAuthLoading(true);
     setAuthError(null);
 
-    const enteredHash = await hashPassword(authPassword);
-    const envSecret = process.env.REACT_APP_ADMIN_PROMOTION_SECRET?.trim();
-    const isValid = enteredHash === PROMOTION_HASH || (Boolean(envSecret) && authPassword.trim() === envSecret);
+    const { user: targetUser, acao } = adminActionTarget;
+    const res =
+      acao === 'promover'
+        ? await promoteToAdmin({
+            id: targetUser.id,
+            auth_id: targetUser.auth_id,
+            email: targetUser.email,
+            fullName: targetUser.fullName,
+            senhaAdmin: authPassword,
+          })
+        : await demoteAdmin({
+            email: targetUser.email,
+            fullName: targetUser.fullName,
+            senhaAdmin: authPassword,
+          });
 
-    if (!isValid) {
-      setAuthLoading(false);
-      setAuthError('Senha incorreta');
+    setAuthLoading(false);
+    if (!res.success) {
+      setAuthError(res.message);
       return;
     }
 
-    const res = await promoteToAdmin({
-      id: promotingTarget.id,
-      auth_id: promotingTarget.auth_id,
-      email: promotingTarget.email,
-      fullName: promotingTarget.fullName,
-    });
-
-    setAuthLoading(false);
-    const targetPromoted = promotingTarget;
-    setPromotingTarget(null);
+    setAdminActionTarget(null);
     setAuthPassword('');
-    setFeedback({ type: res.success ? 'success' : 'error', text: res.message });
-    if (res.success) {
-      addAdminAuditLog({
-        admin_email: user?.email || 'admin',
-        action: 'promote_admin',
-        target: `${targetPromoted.fullName} (${targetPromoted.email})`,
-        details: 'Promoção a Administrador do sistema validada com chave mestra',
-      });
-    }
+    setAuthError(null);
+    setFeedback({ type: 'success', text: res.message });
     loadData();
   };
 
@@ -507,31 +518,11 @@ export default function Admin({
     });
 
     setSavingPrices(false);
-    const editedName = editingItem.nome;
-    const editedId = editingItem.iditem;
     setEditingItem(null);
     setFeedback({ type: res.success ? 'success' : 'error', text: res.message });
 
     if (res.success) {
-      addAdminAuditLog({
-        admin_email: user?.email || 'admin',
-        action: 'update_price',
-        target: `${editedName} (ID: ${editedId})`,
-        details: `Diária: R$ ${editPrices.diario}, Desconto: ${editPrices.desconto}%`,
-      });
-      setItemsList((prev) =>
-        prev.map((i) =>
-          i.iditem === editedId
-            ? {
-                ...i,
-                valor_aluguel_diario: Number(editPrices.diario),
-                valor_aluguel_semana: Number(editPrices.semana),
-                valor_aluguel_mensal: Number(editPrices.mensal),
-                desconto_percentual: editPrices.desconto > 0 ? Number(editPrices.desconto) : null,
-              }
-            : i
-        )
-      );
+      loadData();
     }
   };
 
@@ -542,26 +533,10 @@ export default function Admin({
     setActionInProgress(true);
     const res = await deleteAvaliacao(deletingReviewId);
     setActionInProgress(false);
-    const revId = deletingReviewId;
     setDeletingReviewId(null);
     setFeedback({ type: res.success ? 'success' : 'error', text: res.message });
     if (res.success) {
-      addAdminAuditLog({
-        admin_email: user?.email || 'admin',
-        action: 'delete_review',
-        target: `Avaliação #${revId}`,
-        details: 'Exclusão de avaliação pela moderação administrativa',
-      });
-      setReviewsList((prev) => prev.filter((r) => r.idavaliacao !== revId));
-    }
-  };
-
-  // ─── Limpar Logs de Auditoria ────────────────────────────────────────────────
-  const handleClearLogs = () => {
-    if (window.confirm('Tem certeza de que deseja limpar todos os logs de auditoria locais?')) {
-      clearAdminAuditLogs();
-      setAuditLogsList([]);
-      setFeedback({ type: 'success', text: 'Logs de auditoria limpos com sucesso.' });
+      loadData();
     }
   };
 
@@ -898,8 +873,12 @@ export default function Admin({
               <div className="bg-white rounded-2xl border border-gray-200 overflow-hidden shadow-sm">
                 <div className="divide-y divide-gray-100">
                   {filteredUsers.map((u) => {
-                    const isTargetAdmin = isAdmin({ email: u.email }, { email: u.email });
-                    const isBanned = isUserBanned(u.email) || isUserBanned(u.id);
+                    const isTargetAdmin = isUserEmailAdmin(u.email);
+                    const isSelf = Boolean(
+                      (profile?.id && u.id === profile.id) ||
+                        (user?.email && u.email?.trim().toLowerCase() === user.email.trim().toLowerCase())
+                    );
+                    const isBanned = Boolean(u.is_banned);
 
                     return (
                       <div
@@ -929,6 +908,11 @@ export default function Admin({
                                   <Shield size={10} /> Admin
                                 </span>
                               )}
+                              {isSelf && (
+                                <span className="bg-blue-100 text-blue-700 text-[10px] font-bold px-2 py-0.5 rounded-full border border-blue-200">
+                                  Você
+                                </span>
+                              )}
                               {isBanned && (
                                 <span className="bg-red-100 text-red-700 text-[10px] font-bold px-2 py-0.5 rounded-full flex items-center gap-1 border border-red-200">
                                   <ShieldAlert size={10} /> Banido
@@ -945,21 +929,23 @@ export default function Admin({
 
                         {/* Ações para o usuário */}
                         <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap justify-end">
-                          {/* Chat direto com o usuário */}
-                          <button
-                            onClick={() => onGoToChatWithUser?.(u.id, u.fullName)}
-                            className="px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-semibold flex items-center gap-1.5 transition border border-blue-200"
-                            title="Abrir chat direto com o usuário"
-                          >
-                            <MessageSquare size={14} />
-                            <span>Conversar</span>
-                          </button>
+                          {/* Chat direto com o usuário (não abre chat consigo mesmo) */}
+                          {!isSelf && (
+                            <button
+                              onClick={() => onGoToChatWithUser?.(u.id, u.fullName)}
+                              className="px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-semibold flex items-center gap-1.5 transition border border-blue-200"
+                              title="Abrir chat direto com o usuário"
+                            >
+                              <MessageSquare size={14} />
+                              <span>Conversar</span>
+                            </button>
+                          )}
 
-                          {/* Promoção a Administrador (apenas para não-admins) */}
-                          {!isTargetAdmin && (
+                          {/* Promoção / Revogação de Administrador */}
+                          {!isTargetAdmin ? (
                             <button
                               onClick={() => {
-                                setPromotingTarget(u);
+                                setAdminActionTarget({ user: u, acao: 'promover' });
                                 setAuthPassword('');
                                 setAuthError(null);
                               }}
@@ -969,6 +955,21 @@ export default function Admin({
                               <Shield size={14} className="text-purple-600" />
                               <span>Tornar Admin</span>
                             </button>
+                          ) : (
+                            !isSelf && (
+                              <button
+                                onClick={() => {
+                                  setAdminActionTarget({ user: u, acao: 'revogar' });
+                                  setAuthPassword('');
+                                  setAuthError(null);
+                                }}
+                                className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold flex items-center gap-1.5 transition border border-slate-200"
+                                title="Revogar privilégios de administrador"
+                              >
+                                <ShieldAlert size={14} className="text-slate-600" />
+                                <span>Revogar Admin</span>
+                              </button>
+                            )
                           )}
 
                           {/* Banir / Desbanir */}
@@ -1027,6 +1028,47 @@ export default function Admin({
         {/* ─── ABA 3: MONITORAR ALUGUÉIS EM TRANSAÇÃO ───────────────────────── */}
         {tab === 'rentals' && (
           <div className="space-y-4">
+            {mpAlertas.length > 0 && (
+              <div className="bg-red-50 border border-red-200 rounded-2xl p-4 space-y-2">
+                <p className="text-xs font-bold text-red-800 flex items-center gap-1.5">
+                  <AlertTriangle size={15} />
+                  {mpAlertas.length} alerta(s) operacional(is) do Mercado Pago em aberto
+                </p>
+                {mpAlertas.map((al) => (
+                  <div
+                    key={al.id}
+                    className="bg-white rounded-xl p-3 border border-red-100 flex items-center justify-between gap-3 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-bold text-gray-900">
+                        [{al.severidade?.toUpperCase()}] {al.tipo}
+                        {al.idsolicitacao ? ` · Solicitação #${al.idsolicitacao}` : ''}
+                        {al.mp_payment_id ? ` · MP #${al.mp_payment_id}` : ''}
+                      </p>
+                      {al.detalhes && (
+                        <p className="text-gray-500 font-mono text-[11px] truncate">
+                          {JSON.stringify(al.detalhes)}
+                        </p>
+                      )}
+                    </div>
+                    <button
+                      onClick={async () => {
+                        const res = await resolverAlertaMp(al.id);
+                        setFeedback({ type: res.success ? 'success' : 'error', text: res.message });
+                        if (res.success) {
+                          setMpAlertas((prev) => prev.filter((x) => x.id !== al.id));
+                          loadData();
+                        }
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-700 font-semibold flex-shrink-0"
+                    >
+                      Resolver
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
             <div className="bg-white p-3 rounded-2xl border border-gray-200 shadow-sm flex items-center gap-3">
               <Search size={18} className="text-gray-400 ml-2" />
               <input
@@ -1068,19 +1110,18 @@ export default function Admin({
                           </div>
                         </div>
 
-                        <span
-                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full capitalize ${
-                            r.status === 'aceito' || r.status === 'em_andamento'
-                              ? 'bg-blue-100 text-blue-700 border border-blue-200'
-                              : r.status === 'concluido' || r.status === 'finalizado'
-                              ? 'bg-green-100 text-green-700 border border-green-200'
-                              : r.status === 'recusado' || r.status === 'cancelado'
-                              ? 'bg-red-100 text-red-700 border border-red-200'
-                              : 'bg-yellow-100 text-yellow-700 border border-yellow-200'
-                          }`}
-                        >
-                          {r.status}
-                        </span>
+                        {(() => {
+                          const st = STATUS_ALUGUEL_CONFIG[r.status];
+                          return (
+                            <span
+                              className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                                st?.badgeCls ?? 'bg-yellow-100 text-yellow-700'
+                              }`}
+                            >
+                              {st?.label ?? r.status}
+                            </span>
+                          );
+                        })()}
                       </div>
 
                       <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
@@ -1169,7 +1210,7 @@ export default function Admin({
                               key={i}
                               size={14}
                               className={
-                                i < Math.round(rev.nota / 2)
+                                i < (rev.nota <= 5 ? rev.nota : Math.round(rev.nota / 2))
                                   ? 'fill-amber-400 text-amber-400'
                                   : 'text-gray-300'
                               }
@@ -1177,7 +1218,7 @@ export default function Admin({
                           ))}
                         </div>
                         <span className="text-xs font-bold text-gray-800">
-                          {rev.nota} / 10
+                          {rev.nota <= 5 ? `${rev.nota} / 5` : `${rev.nota} / 10`}
                         </span>
                         <span className="text-xs text-gray-400">•</span>
                         <span className="text-xs text-gray-500">
@@ -1224,14 +1265,9 @@ export default function Admin({
                 />
               </div>
 
-              {auditLogsList.length > 0 && (
-                <button
-                  onClick={handleClearLogs}
-                  className="px-3 py-1.5 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-600 text-xs font-semibold transition"
-                >
-                  Limpar Logs
-                </button>
-              )}
+              <span className="px-3 py-1 rounded-xl bg-slate-100 text-slate-600 text-[11px] font-semibold whitespace-nowrap">
+                Auditoria imutável (Servidor)
+              </span>
             </div>
 
             {filteredLogs.length === 0 ? (
@@ -1264,6 +1300,8 @@ export default function Admin({
                           return <span className="bg-blue-100 text-blue-700 text-[10px] font-bold px-2 py-0.5 rounded-full">Alterou Preço</span>;
                         case 'delete_review':
                           return <span className="bg-orange-100 text-orange-700 text-[10px] font-bold px-2 py-0.5 rounded-full">Excluiu Avaliação</span>;
+                        case 'resolve_mp_alert':
+                          return <span className="bg-teal-100 text-teal-700 text-[10px] font-bold px-2 py-0.5 rounded-full">Resolveu Alerta MP</span>;
                         default:
                           return <span className="bg-gray-100 text-gray-700 text-[10px] font-bold px-2 py-0.5 rounded-full">Ação</span>;
                       }
@@ -1534,19 +1572,38 @@ export default function Admin({
         </div>
       )}
 
-      {/* ─── MODAL DE PROMOÇÃO DE ADMINISTRADOR COM CHAVE DE SEGURANÇA ───────── */}
-      {promotingTarget && (
+      {/* ─── MODAL DE PROMOÇÃO / REVOGAÇÃO DE ADMINISTRADOR COM SENHA NO SERVIDOR ─ */}
+      {adminActionTarget && (
         <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl animate-in fade-in zoom-in-95">
-            <div className="w-12 h-12 rounded-full bg-purple-100 text-purple-600 flex items-center justify-center mx-auto mb-3">
+            <div
+              className={`w-12 h-12 rounded-full flex items-center justify-center mx-auto mb-3 ${
+                adminActionTarget.acao === 'promover'
+                  ? 'bg-purple-100 text-purple-600'
+                  : 'bg-slate-100 text-slate-700'
+              }`}
+            >
               <Shield size={24} />
             </div>
             <h3 className="font-bold text-gray-900 text-base text-center">
-              Autenticação de Segurança
+              {adminActionTarget.acao === 'promover'
+                ? 'Promover a Administrador'
+                : 'Revogar Privilégios de Administrador'}
             </h3>
             <p className="text-xs text-gray-500 mt-2 text-center">
-              Você está concedendo privilégios de <strong>Administrador do Sistema</strong> para{' '}
-              <strong className="text-gray-800">{promotingTarget.fullName}</strong> ({promotingTarget.email}).
+              {adminActionTarget.acao === 'promover' ? (
+                <>
+                  Você está concedendo privilégios de <strong>Administrador do Sistema</strong> para{' '}
+                  <strong className="text-gray-800">{adminActionTarget.user.fullName}</strong> (
+                  {adminActionTarget.user.email}).
+                </>
+              ) : (
+                <>
+                  Você está removendo os privilégios de <strong>Administrador do Sistema</strong> de{' '}
+                  <strong className="text-gray-800">{adminActionTarget.user.fullName}</strong> (
+                  {adminActionTarget.user.email}).
+                </>
+              )}
             </p>
             <p className="text-[11px] text-amber-700 bg-amber-50 p-2.5 rounded-xl border border-amber-200 mt-3 text-center">
               Administradores possuem acesso irrestrito ao painel, moderação de anúncios, banimento de contas e gestão de preços.
@@ -1558,7 +1615,7 @@ export default function Admin({
               </div>
             )}
 
-            <form onSubmit={handlePromoteSubmit} className="space-y-4 mt-4">
+            <form onSubmit={handleAdminRoleSubmit} className="space-y-4 mt-4">
               <div>
                 <label className="block text-xs font-semibold text-gray-700 mb-1">
                   Senha de Segurança de Administrador
@@ -1566,14 +1623,14 @@ export default function Admin({
                 <input
                   type="password"
                   required
-                  placeholder="Digite a senha de segurança"
+                  placeholder="Digite a senha de segurança administrativa"
                   value={authPassword}
                   onChange={(e) => setAuthPassword(e.target.value)}
                   disabled={authLoading}
                   className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-purple-500"
                 />
                 <p className="text-[11px] text-gray-400 mt-1">
-                  Informe a chave de segurança para autorizar a promoção deste usuário.
+                  Validada exclusivamente no servidor (funciona para contas com senha ou Google OAuth).
                 </p>
               </div>
 
@@ -1581,7 +1638,11 @@ export default function Admin({
                 <button
                   type="button"
                   disabled={authLoading}
-                  onClick={() => setPromotingTarget(null)}
+                  onClick={() => {
+                    setAdminActionTarget(null);
+                    setAuthPassword('');
+                    setAuthError(null);
+                  }}
                   className="flex-1 py-2.5 rounded-xl border border-gray-200 text-gray-700 text-xs font-semibold hover:bg-gray-50 transition"
                 >
                   Cancelar
@@ -1589,12 +1650,18 @@ export default function Admin({
                 <button
                   type="submit"
                   disabled={authLoading}
-                  className="flex-1 py-2.5 rounded-xl bg-purple-600 text-white text-xs font-semibold hover:bg-purple-700 transition flex items-center justify-center gap-1.5 shadow-sm"
+                  className={`flex-1 py-2.5 rounded-xl text-white text-xs font-semibold transition flex items-center justify-center gap-1.5 shadow-sm ${
+                    adminActionTarget.acao === 'promover'
+                      ? 'bg-purple-600 hover:bg-purple-700'
+                      : 'bg-slate-700 hover:bg-slate-800'
+                  }`}
                 >
                   {authLoading ? (
                     <RefreshCw size={14} className="animate-spin" />
-                  ) : (
+                  ) : adminActionTarget.acao === 'promover' ? (
                     'Confirmar e Promover'
+                  ) : (
+                    'Confirmar Revogação'
                   )}
                 </button>
               </div>

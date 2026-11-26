@@ -2,7 +2,6 @@ import React, { createContext, useContext, useEffect, useRef, useState } from 'r
 import { Session, User } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabaseClient';
 import { decrypt } from '../lib/crypto';
-import { isAdmin as checkIsAdmin, isUserBanned } from '../lib/admin';
 
 export interface UserProfile {
   id?: number;
@@ -47,6 +46,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const initializedRef = useRef(false);
   const hasSessionRef = useRef(false);
 
+  // Admin promovido pelo painel fica registrado no banco (tabela admins);
+  // a RLS usa a mesma função is_admin(), então carregamos junto do perfil para evitar race condition no reload.
+  const [isAdminDb, setIsAdminDb] = useState(false);
+
   const cleanOAuthUrl = () => {
     if (
       typeof window !== 'undefined' &&
@@ -57,25 +60,27 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const fetchProfile = async (authId: string) => {
-    const { data } = await supabase
-      .from('users')
-      .select('*')
-      .eq('auth_id', authId)
-      .maybeSingle();
+    const [{ data }, adminRes] = await Promise.all([
+      supabase.from('users').select('*').eq('auth_id', authId).maybeSingle(),
+      Promise.resolve(supabase.rpc('is_admin')).catch(() => ({ data: false })),
+    ]);
+
     if (data) {
       data.cpf = decrypt(data.cpf ?? '');
-      // Verificação de banimento
-      const banned = isUserBanned(data.email) || isUserBanned(data.id) || isUserBanned(data.auth_id) || data.is_banned;
+      // Verificação de banimento exclusivamente no banco (users.is_banned)
+      const banned = Boolean(data.is_banned);
       if (banned) {
         alert('Sua conta foi suspensa por decisão da moderação do AlugApp.');
         await supabase.auth.signOut();
         setSession(null);
         setUser(null);
         setProfile(null);
+        setIsAdminDb(false);
         return;
       }
     }
     setProfile(data ?? null);
+    setIsAdminDb(adminRes?.data === true);
   };
 
   const refreshProfile = async () => {
@@ -88,6 +93,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setSession(null);
     setUser(null);
     setProfile(null);
+    setIsAdminDb(false);
   };
 
   useEffect(() => {
@@ -126,6 +132,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setSession(null);
         setUser(null);
         setProfile(null);
+        setIsAdminDb(false);
         setLoading(false);
         return;
       }
@@ -151,17 +158,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => subscription.unsubscribe();
   }, []);
 
-  // Admin promovido pelo painel fica registrado no banco (tabela admins);
-  // a RLS usa a mesma função is_admin(), então a interface segue o banco.
-  const [isAdminDb, setIsAdminDb] = useState(false);
-  useEffect(() => {
-    if (!user) { setIsAdminDb(false); return; }
-    let ativo = true;
-    supabase.rpc('is_admin').then(({ data }) => { if (ativo) setIsAdminDb(data === true); });
-    return () => { ativo = false; };
-  }, [user]);
-
-  const isUserAdmin = checkIsAdmin(user, profile) || isAdminDb;
+  const isUserAdmin = isAdminDb;
 
   return (
     <AuthContext.Provider value={{ session, user, profile, loading, isAdmin: isUserAdmin, refreshProfile, signOut }}>

@@ -1,12 +1,21 @@
 import { useEffect, useState } from "react";
 import { supabase } from "../lib/supabaseClient";
 import { useAuth } from "../contexts/AuthContext";
-import { parseSentinels, rangeContemIndisponivel as rangeContemIndisponivelLib, calcularTotal as calcularTotalLib } from "../lib/aluguel";
-import { ArrowLeft, Star, MessageSquare, Package, ShoppingBag, ChevronLeft, ChevronRight, CheckCircle, XCircle } from "lucide-react";
+import {
+  calcularTotalComDesconto,
+  descreverDiasRecorrentes,
+  formatarDataLocal,
+  parseSentinels,
+  ReservaAtiva,
+  validarPeriodoAluguel,
+} from "../lib/aluguel";
+import { censurarTexto } from "../lib/censura";
+import { ArrowLeft, Star, MessageSquare, Package, ShoppingBag, ChevronLeft, ChevronRight, CheckCircle, XCircle, Calendar } from "lucide-react";
 
 interface DetalhesProps {
   id: number;
   onGoBack: () => void;
+  onGoToChat?: () => void;
 }
 
 const MESES = ["Janeiro","Fevereiro","Março","Abril","Maio","Junho","Julho","Agosto","Setembro","Outubro","Novembro","Dezembro"];
@@ -20,17 +29,24 @@ const REGRAS = [
   { titulo: "Pagamento", texto: "O pagamento poderá ser processado pelo aplicativo ou diretamente ao responsável pelo item." },
 ];
 
-function CalendarioLeitura({ datasIndisponiveis }: { datasIndisponiveis: string[] }) {
+function CalendarioLeitura({
+  datasIndisponiveis,
+  reservasAtivas = [],
+}: {
+  datasIndisponiveis: string[];
+  reservasAtivas?: ReservaAtiva[];
+}) {
   const hoje = new Date();
   const [mesAtual, setMesAtual] = useState(hoje.getMonth());
   const [anoAtual, setAnoAtual] = useState(hoje.getFullYear());
 
   const recorrentes = parseSentinels(datasIndisponiveis);
+  const legendaRecorrente = descreverDiasRecorrentes(datasIndisponiveis);
   const primeiroDia = new Date(anoAtual, mesAtual, 1).getDay();
   const totalDias = new Date(anoAtual, mesAtual + 1, 0).getDate();
   const toKey = (d: number) =>
     `${anoAtual}-${String(mesAtual + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
-  const hojeStr = `${hoje.getFullYear()}-${String(hoje.getMonth()+1).padStart(2,"0")}-${String(hoje.getDate()).padStart(2,"0")}`;
+  const hojeStr = formatarDataLocal(hoje);
 
   const cells: (number | null)[] = [
     ...Array(primeiroDia).fill(null),
@@ -68,7 +84,10 @@ function CalendarioLeitura({ datasIndisponiveis }: { datasIndisponiveis: string[
           const key = toKey(dia);
           const passado = key < hojeStr;
           const diaSemana = new Date(anoAtual, mesAtual, dia).getDay();
-          const indisponivel = datasIndisponiveis.includes(key) || recorrentes.includes(diaSemana);
+          const reservado = reservasAtivas.some(
+            (r) => key >= r.data_inicio_prevista && key <= r.data_fim_prevista
+          );
+          const indisponivel = datasIndisponiveis.includes(key) || recorrentes.includes(diaSemana) || reservado;
           return (
             <div
               key={i}
@@ -86,26 +105,21 @@ function CalendarioLeitura({ datasIndisponiveis }: { datasIndisponiveis: string[
         <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded bg-green-50 border border-green-200 inline-block" /> Disponível</span>
         <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded bg-red-100 border border-red-200 inline-block" /> Indisponível</span>
       </div>
-      {recorrentes.length > 0 && (
-        <p className="text-[10px] text-gray-400 mt-1">
-          {recorrentes.includes(0) && recorrentes.includes(6)
-            ? "Finais de semana sempre indisponíveis."
-            : recorrentes.includes(6)
-            ? "Sábados sempre indisponíveis."
-            : "Domingos sempre indisponíveis."}
-        </p>
+      {legendaRecorrente && (
+        <p className="text-[10px] text-gray-400 mt-1">{legendaRecorrente}</p>
       )}
     </div>
   );
 }
 
-export default function DetalhesItem({ id, onGoBack }: DetalhesProps) {
+export default function DetalhesItem({ id, onGoBack, onGoToChat }: DetalhesProps) {
   const { profile: myProfile, user } = useAuth();
   const [item, setItem] = useState<any>(null);
   const [fotos, setFotos] = useState<string[]>([]);
   const [fotoIndex, setFotoIndex] = useState(0);
   const [owner, setOwner] = useState<any>(null);
   const [ownerRating, setOwnerRating] = useState<number | null>(null);
+  const [reservasAtivas, setReservasAtivas] = useState<ReservaAtiva[]>([]);
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState<"info" | "indisponibilidade" | "regras">("info");
   const [showAluguel, setShowAluguel] = useState(false);
@@ -132,6 +146,13 @@ export default function DetalhesItem({ id, onGoBack }: DetalhesProps) {
       setItem(itemResult);
       setFotos((fotosResult || []).map((f: any) => f.url_foto));
       setFotoIndex(0);
+
+      try {
+        const { data: reservas } = await supabase.rpc("datas_reservadas_item", { p_iditem: id });
+        if (Array.isArray(reservas)) setReservasAtivas(reservas as ReservaAtiva[]);
+      } catch {
+        setReservasAtivas([]);
+      }
 
       if (itemResult?.idlocador) {
         const { data: ownerResult } = await supabase
@@ -160,26 +181,54 @@ export default function DetalhesItem({ id, onGoBack }: DetalhesProps) {
     load();
   }, [id]);
 
+  const hojeLocal = formatarDataLocal();
   const datasIndisponiveis: string[] = Array.isArray(item?.datas_indisponiveis) ? item.datas_indisponiveis : [];
   const adicionais: string[] = Array.isArray(item?.adicionais) ? item.adicionais : [];
-  const rangeContemIndisponivel = (inicio: string, fim: string) =>
-    rangeContemIndisponivelLib(datasIndisponiveis, inicio, fim);
+  const legendaRecorrente = descreverDiasRecorrentes(datasIndisponiveis);
+
+  const validacaoPeriodo =
+    aluguel.inicio && aluguel.fim
+      ? validarPeriodoAluguel({
+          inicio: aluguel.inicio,
+          fim: aluguel.fim,
+          datasIndisponiveis,
+          reservasAtivas,
+          hoje: hojeLocal,
+        })
+      : null;
 
   const calcularTotal = () =>
-    item ? calcularTotalLib(aluguel.inicio, aluguel.fim, Number(item.valor_aluguel_diario)) : null;
+    item && validacaoPeriodo?.valido
+      ? calcularTotalComDesconto(
+          aluguel.inicio,
+          aluguel.fim,
+          Number(item.valor_aluguel_diario),
+          item.valor_aluguel_semana,
+          item.valor_aluguel_mensal
+        )
+      : null;
 
   const handleSolicitar = async () => {
-    if (!aluguel.inicio || !aluguel.fim) {
-      setSendMsg({ type: "error", text: "Preencha as datas." });
+    const check = validarPeriodoAluguel({
+      inicio: aluguel.inicio,
+      fim: aluguel.fim,
+      datasIndisponiveis,
+      reservasAtivas,
+      hoje: formatarDataLocal(),
+    });
+    if (!check.valido) {
+      setSendMsg({ type: "error", text: check.erro });
       return;
     }
-    const calc = calcularTotal();
+    const calc = calcularTotalComDesconto(
+      aluguel.inicio,
+      aluguel.fim,
+      Number(item?.valor_aluguel_diario),
+      item?.valor_aluguel_semana,
+      item?.valor_aluguel_mensal
+    );
     if (!calc || calc.dias <= 0) {
-      setSendMsg({ type: "error", text: "Data de devolução deve ser após a data de início." });
-      return;
-    }
-    if (rangeContemIndisponivel(aluguel.inicio, aluguel.fim)) {
-      setSendMsg({ type: "error", text: "O período selecionado contém datas indisponíveis." });
+      setSendMsg({ type: "error", text: "Não foi possível calcular o valor do período." });
       return;
     }
     if (!myProfile?.id || !owner?.id) {
@@ -190,7 +239,9 @@ export default function DetalhesItem({ id, onGoBack }: DetalhesProps) {
     setSending(true);
     setSendMsg(null);
 
-    const { error } = await supabase.from("solicitacao_aluguel").insert([{
+    const obsLimpa = aluguel.observacoes.trim() ? censurarTexto(aluguel.observacoes.trim()) : null;
+
+    const basePayload = {
       iditem: item.iditem,
       idlocador: owner.id,
       idlocatario: myProfile.id,
@@ -198,14 +249,36 @@ export default function DetalhesItem({ id, onGoBack }: DetalhesProps) {
       data_fim_prevista: aluguel.fim,
       valor_total_previsto: calc.total,
       status: "pendente",
-    }]);
+    };
+
+    let { data: insertedSol, error } = await supabase
+      .from("solicitacao_aluguel")
+      .insert([{ ...basePayload, ...(obsLimpa ? { observacoes: obsLimpa } : {}) }])
+      .select("idsolicitacao")
+      .single();
+
+    if (error && obsLimpa && error.message?.toLowerCase().includes("observacoes")) {
+      const retry = await supabase
+        .from("solicitacao_aluguel")
+        .insert([basePayload])
+        .select("idsolicitacao")
+        .single();
+      insertedSol = retry.data;
+      error = retry.error;
+    }
 
     if (error) {
       console.error("Erro no insert da solicitação:", error);
       setSendMsg({ type: "error", text: `Erro ao enviar solicitação: ${error.message}` });
     } else {
+      if (obsLimpa && insertedSol?.idsolicitacao) {
+        await supabase.from("mensagem").insert({
+          idsolicitacao: insertedSol.idsolicitacao,
+          idremetente: myProfile.id,
+          conteudo: obsLimpa,
+        });
+      }
       setSendMsg({ type: "success", text: "Solicitação enviada com sucesso!" });
-      setTimeout(() => { setShowAluguel(false); setSendMsg(null); setAluguel({ inicio: "", fim: "", observacoes: "" }); }, 1800);
     }
     setSending(false);
   };
@@ -418,13 +491,14 @@ export default function DetalhesItem({ id, onGoBack }: DetalhesProps) {
                       <p className="text-xs text-gray-500">Proprietário</p>
                     </div>
                   </div>
-                  {user?.id !== item.idlocador && (
+                  {user?.id !== item.idlocador && item.disponivel !== false && (
                     <button
                       onClick={() => { setShowAluguel(true); setSendMsg(null); }}
-                      title="Solicitar aluguel para conversar com o proprietário"
-                      className="w-9 h-9 rounded-xl bg-blue-600 flex items-center justify-center hover:bg-blue-700 transition"
+                      title="Solicitar aluguel e conversar com o proprietário"
+                      className="px-3 py-2 rounded-xl bg-blue-600 text-white text-xs font-semibold flex items-center gap-1.5 hover:bg-blue-700 transition"
                     >
-                      <MessageSquare className="w-4 h-4 text-white" />
+                      <MessageSquare className="w-3.5 h-3.5" />
+                      <span>Solicitar</span>
                     </button>
                   )}
                 </div>
@@ -468,7 +542,7 @@ export default function DetalhesItem({ id, onGoBack }: DetalhesProps) {
                 <p className="text-xs text-gray-400 flex-shrink-0">
                   Dias marcados em vermelho não estão disponíveis para aluguel.
                 </p>
-                <CalendarioLeitura datasIndisponiveis={datasIndisponiveis} />
+                <CalendarioLeitura datasIndisponiveis={datasIndisponiveis} reservasAtivas={reservasAtivas} />
               </div>
             )}
 
@@ -520,15 +594,56 @@ export default function DetalhesItem({ id, onGoBack }: DetalhesProps) {
         <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50">
           <div className="bg-white rounded-xl p-6 max-w-md w-full space-y-4">
             {sendMsg?.type === "success" ? (
-              <div className="py-6 flex flex-col items-center text-center gap-3">
+              <div className="py-4 flex flex-col items-center text-center gap-3">
                 <div className="w-14 h-14 rounded-full bg-green-100 flex items-center justify-center">
                   <CheckCircle className="w-8 h-8 text-green-600" />
                 </div>
                 <p className="text-gray-900 font-semibold">{sendMsg.text}</p>
+                <p className="text-xs text-gray-500">
+                  Acompanhe a aprovação e o pagamento diretamente no Chat.
+                </p>
+                <div className="flex gap-2 w-full pt-2">
+                  <button
+                    type="button"
+                    onClick={() => { setShowAluguel(false); setSendMsg(null); setAluguel({ inicio: "", fim: "", observacoes: "" }); }}
+                    className="flex-1 border rounded-xl py-2.5 text-sm text-gray-700 font-medium hover:bg-gray-50 transition"
+                  >
+                    Fechar
+                  </button>
+                  {onGoToChat && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowAluguel(false);
+                        setSendMsg(null);
+                        setAluguel({ inicio: "", fim: "", observacoes: "" });
+                        onGoToChat();
+                      }}
+                      className="flex-1 bg-blue-600 text-white rounded-xl py-2.5 text-sm font-semibold hover:bg-blue-700 transition"
+                    >
+                      Ir para o Chat →
+                    </button>
+                  )}
+                </div>
               </div>
             ) : (
               <>
                 <h2 className="text-xl font-bold text-gray-900">Solicitar Aluguel</h2>
+
+                {(legendaRecorrente || datasIndisponiveis.some((d) => !d.startsWith("REC:")) || reservasAtivas.length > 0) && (
+                  <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-xs text-amber-800 space-y-1">
+                    <p className="font-semibold flex items-center gap-1.5">
+                      <Calendar className="w-3.5 h-3.5" /> Atenção às datas indisponíveis
+                    </p>
+                    {legendaRecorrente && <p>• {legendaRecorrente}</p>}
+                    {datasIndisponiveis.some((d) => !d.startsWith("REC:") && d >= hojeLocal) && (
+                      <p>• Há datas específicas bloqueadas pelo proprietário (veja a aba Indisponibilidade).</p>
+                    )}
+                    {reservasAtivas.length > 0 && (
+                      <p>• Há {reservasAtivas.length} reserva(s) ativa(s) já agendada(s).</p>
+                    )}
+                  </div>
+                )}
 
                 {sendMsg && (
                   <div className="p-3 rounded-xl text-sm text-center font-medium bg-red-50 text-red-600">
@@ -542,7 +657,7 @@ export default function DetalhesItem({ id, onGoBack }: DetalhesProps) {
                     type="date"
                     className="w-full border rounded-lg p-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
                     value={aluguel.inicio}
-                    min={new Date().toISOString().split("T")[0]}
+                    min={hojeLocal}
                     onChange={(e) => { setAluguel({ ...aluguel, inicio: e.target.value }); setSendMsg(null); }}
                   />
                 </div>
@@ -553,26 +668,35 @@ export default function DetalhesItem({ id, onGoBack }: DetalhesProps) {
                     type="date"
                     className="w-full border rounded-lg p-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
                     value={aluguel.fim}
-                    min={aluguel.inicio || new Date().toISOString().split("T")[0]}
+                    min={aluguel.inicio && aluguel.inicio >= hojeLocal ? aluguel.inicio : hojeLocal}
                     onChange={(e) => { setAluguel({ ...aluguel, fim: e.target.value }); setSendMsg(null); }}
                   />
                 </div>
 
-                {aluguel.inicio && aluguel.fim && rangeContemIndisponivel(aluguel.inicio, aluguel.fim) && (
-                  <p className="text-xs text-red-500 font-medium">O período selecionado contém datas indisponíveis. Confira o calendário.</p>
+                {validacaoPeriodo && !validacaoPeriodo.valido && (
+                  <p className="text-xs text-red-500 font-medium">{validacaoPeriodo.erro}</p>
                 )}
 
-                {calc && !rangeContemIndisponivel(aluguel.inicio, aluguel.fim) && (
-                  <div className="bg-gray-50 rounded-xl p-3 text-sm text-gray-700">
-                    <span className="font-semibold">{calc.dias} dia{calc.dias > 1 ? "s" : ""}</span> —{" "}
-                    Total: <span className="font-bold text-green-600">R$ {calc.total.toFixed(2)}</span>
+                {calc && validacaoPeriodo?.valido && (
+                  <div className="bg-gray-50 rounded-xl p-3 text-sm text-gray-700 space-y-1">
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold">
+                        {calc.dias} dia{calc.dias > 1 ? "s" : ""} ({calc.resumo})
+                      </span>
+                      <span className="font-bold text-green-600">R$ {calc.total.toFixed(2)}</span>
+                    </div>
+                    {calc.economia > 0 && (
+                      <p className="text-xs text-blue-600 font-medium">
+                        Desconto aplicado! Economia de R$ {calc.economia.toFixed(2)} em relação às diárias avulsas.
+                      </p>
+                    )}
                   </div>
                 )}
 
                 <div>
-                  <label className="text-sm text-gray-600 mb-1 block">Observações</label>
+                  <label className="text-sm text-gray-600 mb-1 block">Observações (enviada ao locador no chat)</label>
                   <textarea
-                    placeholder="Alguma observação..."
+                    placeholder="Alguma observação sobre horário de retirada, entrega ou uso..."
                     className="w-full border rounded-lg p-2 min-h-24 focus:outline-none focus:ring-2 focus:ring-blue-500"
                     value={aluguel.observacoes}
                     onChange={(e) => setAluguel({ ...aluguel, observacoes: e.target.value })}
@@ -590,7 +714,7 @@ export default function DetalhesItem({ id, onGoBack }: DetalhesProps) {
                   <button
                     className="flex-1 bg-blue-600 text-white rounded-xl py-2 font-semibold hover:bg-blue-700 transition disabled:opacity-60"
                     onClick={handleSolicitar}
-                    disabled={sending}
+                    disabled={sending || (validacaoPeriodo !== null && !validacaoPeriodo.valido)}
                   >
                     {sending ? "Enviando..." : "Enviar Solicitação"}
                   </button>
