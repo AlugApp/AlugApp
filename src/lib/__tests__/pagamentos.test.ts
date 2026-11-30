@@ -12,13 +12,13 @@ import {
 } from '../pagamentos';
 
 describe('Helpers de segurança e precisão do Mercado Pago (M12)', () => {
-  test('reaisParaCentavos converte sem erro de ponto flutuante', () => {
+  test('[AUT-043] reaisParaCentavos converte sem erro de ponto flutuante', () => {
     expect(reaisParaCentavos(19.99)).toBe(1999);
     expect(reaisParaCentavos('149.90')).toBe(14990);
     expect(reaisParaCentavos('35,5')).toBe(3550);
   });
 
-  test('extrairAssinaturaMP e montarManifestMercadoPago seguem especificação oficial', () => {
+  test('[AUT-044] extrairAssinaturaMP e montarManifestMercadoPago seguem especificação oficial', () => {
     const parsed = extrairAssinaturaMP(
       'ts=1732500000,v1=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
     );
@@ -37,7 +37,7 @@ describe('Helpers de segurança e precisão do Mercado Pago (M12)', () => {
     ).toBe('id:abc123;request-id:req-99;ts:1732500000;');
   });
 
-  test('normalizarTimestampMP converte milissegundos e montarEventKeyMP distingue reembolsos', () => {
+  test('[AUT-045] normalizarTimestampMP converte milissegundos e montarEventKeyMP distingue reembolsos', () => {
     expect(normalizarTimestampMP(1732500000123)).toBe(1732500000);
     expect(normalizarTimestampMP(1732500000)).toBe(1732500000);
 
@@ -46,7 +46,7 @@ describe('Helpers de segurança e precisão do Mercado Pago (M12)', () => {
     expect(montarEventKeyMP('ORD01ABC', 'refunded', 10000)).toBe('ORD01ABC:refunded:10000');
   });
 
-  test('montarManifestMercadoPago converte IDs alfanuméricos de Order (ORD...) para lowercase', () => {
+  test('[AUT-046] montarManifestMercadoPago converte IDs alfanuméricos de Order (ORD...) para lowercase', () => {
     expect(
       montarManifestMercadoPago({
         dataId: 'ORD01M28P44G5FG8RJPM579EH56FV',
@@ -56,7 +56,7 @@ describe('Helpers de segurança e precisão do Mercado Pago (M12)', () => {
     ).toBe('id:ord01m28p44g5fg8rjpm579eh56fv;request-id:req-order-1;ts:1742505638683;');
   });
 
-  test('mapearStatusOrderMP traduz todos os status da API de Orders corretamente', () => {
+  test('[AUT-047] mapearStatusOrderMP traduz todos os status da API de Orders corretamente', () => {
     expect(mapearStatusOrderMP('processed', 10000, 0)).toBe('approved');
     expect(mapearStatusOrderMP('processed', 10000, 3000)).toBe('approved');
     expect(mapearStatusOrderMP('processed', 10000, 10000)).toBe('refunded');
@@ -71,7 +71,7 @@ describe('Helpers de segurança e precisão do Mercado Pago (M12)', () => {
     expect(mapearStatusOrderMP('action_required', 10000, 0)).toBe('pending');
   });
 
-  test('extrairErroEdgeFunction extrai erro real JSON, traduz 401 e falha de rede', async () => {
+  test('[AUT-048] extrairErroEdgeFunction extrai erro real JSON, traduz 401 e falha de rede', async () => {
     const httpErr409 = {
       message: 'Edge Function returned a non-2xx status code',
       context: {
@@ -100,7 +100,7 @@ describe('Helpers de segurança e precisão do Mercado Pago (M12)', () => {
     );
   });
 
-  test('formatarFormaPagamentoMP formata cartão com 4 últimos dígitos (PCI-DSS) e outros meios', () => {
+  test('[AUT-049] formatarFormaPagamentoMP formata cartão com 4 últimos dígitos (PCI-DSS) e outros meios', () => {
     expect(formatarFormaPagamentoMP('visa', 'credit_card', '5682')).toBe(
       'Cartão de crédito Visa •••• 5682'
     );
@@ -114,7 +114,7 @@ describe('Helpers de segurança e precisão do Mercado Pago (M12)', () => {
     expect(formatarFormaPagamentoMP('bolbradesco', 'ticket', null)).toBe('Boleto');
   });
 
-  test('formatarStatusPagamentoMP traduz status do Mercado Pago para português', () => {
+  test('[AUT-050] formatarStatusPagamentoMP traduz status do Mercado Pago para português', () => {
     expect(formatarStatusPagamentoMP('approved').label).toBe('Aprovado');
     expect(formatarStatusPagamentoMP('refunded').label).toBe('Estornado');
     expect(formatarStatusPagamentoMP('pending').label).toBe('Pendente');
@@ -122,7 +122,7 @@ describe('Helpers de segurança e precisão do Mercado Pago (M12)', () => {
     expect(formatarStatusPagamentoMP('charged_back').label).toBe('Contestado');
   });
 
-  test('sanitizarSearchRetornoMP remove todos os parâmetros do Mercado Pago e preserva OAuth ?code=', () => {
+  test('[AUT-051] sanitizarSearchRetornoMP remove todos os parâmetros do Mercado Pago e preserva OAuth ?code=', () => {
     const dirty =
       '?mp_status=success&ref=347b662f-df83-45e7-ae9a-692b7a9f37b9&collection_id=192524163894&collection_status=approved&payment_id=192524163894&status=approved&external_reference=347b662f-df83-45e7-ae9a-692b7a9f37b9&payment_type=credit_card&merchant_order_id=46561315827&preference_id=3873514701-c7ac8aa8-222e-46c8-bace-4912c0b58ef7&site_id=MLB&processing_mode=manual&merchant_account_id=null&order_id=ORDTST01M8PWEYSXVVQC63G5Q5GQHCXE';
     expect(sanitizarSearchRetornoMP(dirty)).toEqual({

@@ -1,5 +1,6 @@
 import React, { useState, useCallback } from 'react';
 import { supabase } from '../lib/supabaseClient';
+import AceitePrivacidade from '../components/AceitePrivacidade';
 import { maskCPF, maskPhone, maskDate, maskCEP, validateCPF } from '../lib/validacoes';
 import { useAuth } from '../contexts/AuthContext';
 import { Loader2, LogOut } from 'lucide-react';
@@ -30,6 +31,7 @@ export default function CompletarPerfil() {
     estado: '',
   });
 
+  const [aceite, setAceite] = useState(false);
   const [loading, setLoading] = useState(false);
   const [cepLoading, setCepLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -71,6 +73,8 @@ export default function CompletarPerfil() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+
+    if (!aceite) { setError('Para criar a conta, aceite a Política de Privacidade.'); return; }
 
     // CPF
     const cpfDigits = formData.cpf.replace(/\D/g, '');
@@ -125,6 +129,7 @@ export default function CompletarPerfil() {
       bairro: formData.bairro,
       cidade: formData.cidade,
       estado: formData.estado,
+      aceite_privacidade_em: new Date().toISOString(), // o banco grava a hora dele
     }], { onConflict: 'auth_id' });
 
     if (dbError) {
@@ -321,6 +326,8 @@ export default function CompletarPerfil() {
                 </div>
               </div>
             </div>
+
+            <AceitePrivacidade marcado={aceite} onChange={setAceite} disabled={loading} />
 
             <button
               type="submit" disabled={loading}

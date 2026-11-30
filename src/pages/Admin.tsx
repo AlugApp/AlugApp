@@ -559,8 +559,7 @@ export default function Admin({
     return usersList.filter(
       (u) =>
         u.fullName?.toLowerCase().includes(q) ||
-        u.email?.toLowerCase().includes(q) ||
-        u.cpf?.toLowerCase().includes(q)
+        u.email?.toLowerCase().includes(q)
     );
   }, [usersList, searchUsers]);
 
@@ -854,7 +853,7 @@ export default function Admin({
                 type="text"
                 value={searchUsers}
                 onChange={(e) => setSearchUsers(e.target.value)}
-                placeholder="Buscar por nome, e-mail ou CPF..."
+                placeholder="Buscar por nome ou e-mail..."
                 className="w-full bg-transparent text-sm text-gray-800 placeholder-gray-400 focus:outline-none"
               />
             </div>

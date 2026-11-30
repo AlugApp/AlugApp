@@ -1408,7 +1408,7 @@
         },
         {
           "key": "AUT-012",
-          "title": "censura palavras proibidas sem diferenciar maiúsculas, preservando o tamanho",
+          "title": "censura palavras proibidas com asterisco único \"*\" sem revelar tamanho",
           "rf": [
             "RF029",
             "RNF012"
@@ -1514,7 +1514,7 @@
         },
         {
           "key": "AUT-024",
-          "title": "isAdmin reconhece papel admin nos metadados e no perfil",
+          "title": "isAdmin reconhece papel admin nos metadados e no perfil e rejeita user_metadata",
           "rf": [
             "RF032"
           ],
@@ -1532,7 +1532,7 @@
         },
         {
           "key": "AUT-026",
-          "title": "isAdmin nega acesso a administrador com permissão revogada",
+          "title": "promoteToAdmin e demoteAdmin validam senha via Edge Function no servidor e ignoram localStorage",
           "rf": [
             "RF032"
           ],
@@ -1542,7 +1542,7 @@
         },
         {
           "key": "AUT-027",
-          "title": "banUser bane usuário comum e bloqueia o banimento de administradores",
+          "title": "banUser/unbanUser chamam RPC SECURITY DEFINER no banco e bloqueiam admins",
           "rf": [
             "RF034"
           ],
@@ -1551,7 +1551,7 @@
         },
         {
           "key": "AUT-028",
-          "title": "trilha de auditoria registra data, autor, ação e alvo, mantendo os 300 mais recentes",
+          "title": "listarAdminsServidor, updateItemPricing, resolverAlertaMp e auditoria consultam o servidor",
           "rf": [
             "RF037",
             "RNF009"
@@ -1657,6 +1657,164 @@
           ],
           "file": "src/lib/__tests__/deepLink.test.ts",
           "behavior": "negative"
+        },
+        {
+          "key": "AUT-040",
+          "title": "validarPeriodoAluguel bloqueia datas no passado, inexistentes, duração excessiva e sobreposição",
+          "rf": [
+            "RF015",
+            "RF016",
+            "RF023"
+          ],
+          "file": "src/lib/__tests__/aluguel.test.ts"
+        },
+        {
+          "key": "AUT-041",
+          "title": "calcularTotalComDesconto aplica pacotes mensal (30d) e semanal (7d) com centavos exatos",
+          "rf": [
+            "RF015",
+            "RF016",
+            "RF023"
+          ],
+          "file": "src/lib/__tests__/aluguel.test.ts"
+        },
+        {
+          "key": "AUT-042",
+          "title": "helpers de data local, limpeza de datas passadas e legenda recorrente",
+          "rf": [
+            "RF015",
+            "RF016",
+            "RF023"
+          ],
+          "file": "src/lib/__tests__/aluguel.test.ts"
+        },
+        {
+          "key": "AUT-043",
+          "title": "reaisParaCentavos converte sem erro de ponto flutuante",
+          "rf": [
+            "RF039"
+          ],
+          "file": "src/lib/__tests__/pagamentos.test.ts"
+        },
+        {
+          "key": "AUT-044",
+          "title": "extrairAssinaturaMP e montarManifestMercadoPago seguem especificação oficial",
+          "rf": [
+            "RF039"
+          ],
+          "file": "src/lib/__tests__/pagamentos.test.ts"
+        },
+        {
+          "key": "AUT-045",
+          "title": "normalizarTimestampMP converte milissegundos e montarEventKeyMP distingue reembolsos",
+          "rf": [
+            "RF039"
+          ],
+          "file": "src/lib/__tests__/pagamentos.test.ts"
+        },
+        {
+          "key": "AUT-046",
+          "title": "montarManifestMercadoPago converte IDs alfanuméricos de Order (ORD...) para lowercase",
+          "rf": [
+            "RF039"
+          ],
+          "file": "src/lib/__tests__/pagamentos.test.ts"
+        },
+        {
+          "key": "AUT-047",
+          "title": "mapearStatusOrderMP traduz todos os status da API de Orders corretamente",
+          "rf": [
+            "RF039"
+          ],
+          "file": "src/lib/__tests__/pagamentos.test.ts"
+        },
+        {
+          "key": "AUT-048",
+          "title": "extrairErroEdgeFunction extrai erro real JSON, traduz 401 e falha de rede",
+          "rf": [
+            "RF039"
+          ],
+          "file": "src/lib/__tests__/pagamentos.test.ts"
+        },
+        {
+          "key": "AUT-049",
+          "title": "formatarFormaPagamentoMP formata cartão com 4 últimos dígitos (PCI-DSS) e outros meios",
+          "rf": [
+            "RF039"
+          ],
+          "file": "src/lib/__tests__/pagamentos.test.ts"
+        },
+        {
+          "key": "AUT-050",
+          "title": "formatarStatusPagamentoMP traduz status do Mercado Pago para português",
+          "rf": [
+            "RF039"
+          ],
+          "file": "src/lib/__tests__/pagamentos.test.ts"
+        },
+        {
+          "key": "AUT-051",
+          "title": "sanitizarSearchRetornoMP remove todos os parâmetros do Mercado Pago e preserva OAuth ?code=",
+          "rf": [
+            "RF039"
+          ],
+          "file": "src/lib/__tests__/pagamentos.test.ts"
+        },
+        {
+          "key": "AUT-052",
+          "title": "ordenarMensagensCronologicamente ordena por timestamp ascendente, desempata por id e deduplica",
+          "rf": [
+            "RF028"
+          ],
+          "file": "src/lib/__tests__/chatMensagens.test.ts"
+        },
+        {
+          "key": "AUT-053",
+          "title": "agruparMensagensPorDia organiza mensagens em grupos diários hierárquicos",
+          "rf": [
+            "RF028"
+          ],
+          "file": "src/lib/__tests__/chatMensagens.test.ts"
+        },
+        {
+          "key": "AUT-054",
+          "title": "formatadores exibem dia e horário exatos do envio",
+          "rf": [
+            "RF028"
+          ],
+          "file": "src/lib/__tests__/chatMensagens.test.ts"
+        },
+        {
+          "key": "AUT-055",
+          "title": "ordena e agrupa mensagens de moderação sem idsolicitacao",
+          "rf": [
+            "RF036"
+          ],
+          "file": "src/lib/__tests__/chatMensagens.test.ts"
+        },
+        {
+          "key": "AUT-056",
+          "title": "formatarValorCentavosBRL formata centavos em Real brasileiro",
+          "rf": [
+            "RF030"
+          ],
+          "file": "src/lib/__tests__/notificacoes.test.ts"
+        },
+        {
+          "key": "AUT-057",
+          "title": "formatarTempoRelativo formata intervalos corretamente",
+          "rf": [
+            "RF030"
+          ],
+          "file": "src/lib/__tests__/notificacoes.test.ts"
+        },
+        {
+          "key": "AUT-058",
+          "title": "contarNaoLidas e configuração visual cobrem pagamento e estorno",
+          "rf": [
+            "RF030"
+          ],
+          "file": "src/lib/__tests__/notificacoes.test.ts"
         }
       ]
     }

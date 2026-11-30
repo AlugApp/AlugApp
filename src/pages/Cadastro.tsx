@@ -1,5 +1,6 @@
 import React, { useState, useCallback, useRef } from 'react';
 import { supabase } from '../lib/supabaseClient';
+import AceitePrivacidade from '../components/AceitePrivacidade';
 import { emailRedirectUrl, oauthRedirectUrl } from '../lib/deepLink';
 import { maskDate, maskCPF, validateCPF, maskPhone, maskCEP } from '../lib/validacoes';
 import type { IconBaseProps } from 'react-icons';
@@ -46,6 +47,7 @@ const Cadastro: React.FC<RegistrationFormProps> = ({ onGoToLogin }) => {
     confirmPassword: '',
   });
 
+  const [aceite, setAceite] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
   const dateInputRef = useRef<HTMLInputElement>(null);
@@ -138,6 +140,12 @@ const Cadastro: React.FC<RegistrationFormProps> = ({ onGoToLogin }) => {
     if (newInvalid.size > 0) {
       setInvalidFields(newInvalid);
       setMessage({ type: 'error', text: 'Preencha todos os campos obrigatórios.' });
+      setLoading(false);
+      return;
+    }
+
+    if (!aceite) {
+      setMessage({ type: 'error', text: 'Para criar a conta, aceite a Política de Privacidade.' });
       setLoading(false);
       return;
     }
@@ -352,6 +360,7 @@ const Cadastro: React.FC<RegistrationFormProps> = ({ onGoToLogin }) => {
         p_bairro: formData.bairro,
         p_cidade: formData.cidade,
         p_estado: formData.estado,
+        p_aceite: true,
       });
 
       if (profileError) {
@@ -388,6 +397,7 @@ const Cadastro: React.FC<RegistrationFormProps> = ({ onGoToLogin }) => {
         password: '', confirmPassword: '',
       });
       setInvalidFields(new Set());
+      setAceite(false);
       setTimeout(() => onGoToLogin(), 5000);
     } catch {
       setMessage({ type: 'error', text: 'Erro inesperado. Tente novamente.' });
@@ -705,6 +715,8 @@ const Cadastro: React.FC<RegistrationFormProps> = ({ onGoToLogin }) => {
                 {showConfirm ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
               </button>
             </div>
+
+            <AceitePrivacidade marcado={aceite} onChange={setAceite} disabled={loading} />
 
             {/* Botão */}
             <button
