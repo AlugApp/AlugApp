@@ -8,6 +8,7 @@ import {
   montarManifestMercadoPago,
   normalizarTimestampMP,
   reaisParaCentavos,
+  sanitizarSearchRetornoMP,
 } from '../pagamentos';
 
 describe('Helpers de segurança e precisão do Mercado Pago (M12)', () => {
@@ -119,5 +120,24 @@ describe('Helpers de segurança e precisão do Mercado Pago (M12)', () => {
     expect(formatarStatusPagamentoMP('pending').label).toBe('Pendente');
     expect(formatarStatusPagamentoMP('rejected').label).toBe('Recusado');
     expect(formatarStatusPagamentoMP('charged_back').label).toBe('Contestado');
+  });
+
+  test('sanitizarSearchRetornoMP remove todos os parâmetros do Mercado Pago e preserva OAuth ?code=', () => {
+    const dirty =
+      '?mp_status=success&ref=347b662f-df83-45e7-ae9a-692b7a9f37b9&collection_id=192524163894&collection_status=approved&payment_id=192524163894&status=approved&external_reference=347b662f-df83-45e7-ae9a-692b7a9f37b9&payment_type=credit_card&merchant_order_id=46561315827&preference_id=3873514701-c7ac8aa8-222e-46c8-bace-4912c0b58ef7&site_id=MLB&processing_mode=manual&merchant_account_id=null&order_id=ORDTST01M8PWEYSXVVQC63G5Q5GQHCXE';
+    expect(sanitizarSearchRetornoMP(dirty)).toEqual({
+      searchLimpo: '',
+      removeu: true,
+    });
+
+    expect(sanitizarSearchRetornoMP('?code=oauth-123&payment_id=999')).toEqual({
+      searchLimpo: '?code=oauth-123',
+      removeu: true,
+    });
+
+    expect(sanitizarSearchRetornoMP('?code=oauth-123')).toEqual({
+      searchLimpo: '?code=oauth-123',
+      removeu: false,
+    });
   });
 });

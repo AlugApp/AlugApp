@@ -154,11 +154,12 @@ Deno.serve(async (req) => {
     }
 
     if (isPublicHttpsReturn) {
+      const returnBounceUrl = `${supabaseUrl.replace(/\/+$/, "")}/functions/v1/mp-retorno-checkout`;
       orderPayload.config = {
         online: {
-          success_url: `${appReturnUrl}?mp_status=success&ref=${externalReference}`,
-          pending_url: `${appReturnUrl}?mp_status=pending&ref=${externalReference}`,
-          failure_url: `${appReturnUrl}?mp_status=failure&ref=${externalReference}`,
+          success_url: returnBounceUrl,
+          pending_url: returnBounceUrl,
+          failure_url: returnBounceUrl,
           auto_return: "approved",
         },
       };
@@ -220,7 +221,6 @@ Deno.serve(async (req) => {
       order_id: mpJson.id,
       preference_id: mpJson.id,
       checkout_url: checkoutUrl,
-      external_reference: externalReference,
       valor_centavos: valorCentavos,
       expira_em: sol.pagamento_expira_em,
       live_mode: typeof mpJson.live_mode === "boolean" ? mpJson.live_mode : !sandbox,

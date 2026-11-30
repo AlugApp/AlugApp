@@ -5,10 +5,47 @@
     <link rel="icon" href="%PUBLIC_URL%/Logo-AlugApp-Azul.ico" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#000000" />
+    <meta name="referrer" content="strict-origin-when-cross-origin" />
     <meta
       name="description"
       content="Web site created using create-react-app"
     />
+    <script>
+      (function () {
+        try {
+          if (!window.location || !window.location.search) return;
+          var mpKeys = [
+            'mp_status',
+            'ref',
+            'collection_id',
+            'collection_status',
+            'payment_id',
+            'status',
+            'external_reference',
+            'payment_type',
+            'merchant_order_id',
+            'preference_id',
+            'site_id',
+            'processing_mode',
+            'merchant_account_id',
+            'order_id'
+          ];
+          var params = new URLSearchParams(window.location.search);
+          var touched = false;
+          for (var i = 0; i < mpKeys.length; i++) {
+            if (params.has(mpKeys[i])) {
+              params.delete(mpKeys[i]);
+              touched = true;
+            }
+          }
+          if (touched && window.history && window.history.replaceState) {
+            var remaining = params.toString();
+            var clean = window.location.pathname + (remaining ? '?' + remaining : '') + (window.location.hash || '');
+            window.history.replaceState({}, document.title, clean || '/');
+          }
+        } catch (e) {}
+      })();
+    </script>
     <link rel="apple-touch-icon" href="%PUBLIC_URL%/logo192.png" />
     <!--
       manifest.json provides metadata used when your web app is installed on a

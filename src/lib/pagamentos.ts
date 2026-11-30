@@ -4,10 +4,60 @@ export interface CriarPagamentoResponse {
   order_id?: string;
   preference_id: string;
   checkout_url: string;
-  external_reference: string;
+  external_reference?: string;
   valor_centavos: number;
   expira_em: string | null;
   live_mode: boolean;
+}
+
+export const PARAMETROS_RETORNO_MP: readonly string[] = [
+  'mp_status',
+  'ref',
+  'collection_id',
+  'collection_status',
+  'payment_id',
+  'status',
+  'external_reference',
+  'payment_type',
+  'merchant_order_id',
+  'preference_id',
+  'site_id',
+  'processing_mode',
+  'merchant_account_id',
+  'order_id',
+];
+
+/** Remove parâmetros de retorno do Mercado Pago mantendo intactos parâmetros legítimos (ex.: OAuth ?code=). */
+export function sanitizarSearchRetornoMP(search: string): {
+  searchLimpo: string;
+  removeu: boolean;
+} {
+  if (!search) return { searchLimpo: '', removeu: false };
+  const params = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search);
+  let removeu = false;
+  for (const chave of PARAMETROS_RETORNO_MP) {
+    if (params.has(chave)) {
+      params.delete(chave);
+      removeu = true;
+    }
+  }
+  const rest = params.toString();
+  return {
+    searchLimpo: rest ? `?${rest}` : '',
+    removeu,
+  };
+}
+
+/** Limpa a URL da barra de endereços caso algum redirecionamento externo anexe dados do Mercado Pago. */
+export function limparUrlRetornoMP(): boolean {
+  if (typeof window === 'undefined' || !window.location) return false;
+  const { searchLimpo, removeu } = sanitizarSearchRetornoMP(window.location.search);
+  if (!removeu) return false;
+  if (window.history && typeof window.history.replaceState === 'function') {
+    const cleanUrl = `${window.location.pathname || '/'}${searchLimpo}${window.location.hash || ''}`;
+    window.history.replaceState({}, document.title, cleanUrl);
+  }
+  return true;
 }
 
 export interface EstornarPagamentoResponse {

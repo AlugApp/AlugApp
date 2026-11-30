@@ -3,6 +3,7 @@ import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { supabase } from './lib/supabaseClient';
 import { initDeepLinks } from './lib/deepLink';
 import { NotificacaoApp, obterVisualNotificacao } from './lib/notificacoes';
+import { limparUrlRetornoMP } from './lib/pagamentos';
 import Home from './pages/Home';
 import Login from './pages/Login';
 import Cadastro from './pages/Cadastro';
@@ -308,8 +309,9 @@ const AppContent: React.FC = () => {
   const [mfaFactorId, setMfaFactorId] = useState<string | null>(null);
   const [mfaChallengeId, setMfaChallengeId] = useState<string | null>(null);
 
-  // Escuta eventos de Auth para detectar recuperação de senha
+  // Limpa parâmetros residuais do retorno Mercado Pago na barra de endereços e escuta eventos de Auth
   useEffect(() => {
+    limparUrlRetornoMP();
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event) => {
       if (event === 'PASSWORD_RECOVERY') {
         setAuthMode('update-password');

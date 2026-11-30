@@ -78,6 +78,7 @@ supabase/
 │   ├── _shared/mp.ts                 # CORS, HMAC SHA-256, timeout, normalização Orders API e RPC bridge
 │   ├── admin-promover-usuario/       # Promoção/revogação de admin validada por Secret no servidor
 │   ├── mp-criar-pagamento/           # Criação server-side da Order (/v1/orders) no Checkout Pro
+│   ├── mp-retorno-checkout/          # Redirect 303 Zero Trust (descarta parâmetros MP na URL de retorno)
 │   ├── mp-webhook-ingest/            # Zona 1: validação HMAC SHA-256 + fila mp_webhook_queue
 │   ├── mp-webhook-worker/            # Zona 2: SKIP LOCKED + double-check GET + mp_processar_pagamento_server
 │   ├── mp-reconcile/                 # Reconciliação periódica + expiração de pagamentos vencidos
@@ -285,6 +286,7 @@ supabase/
 | Função | `verify_jwt` | Responsabilidade |
 |--------|:------------:|------------------|
 | `mp-criar-pagamento` | `true` | Lê solicitação e valor oficial do banco, cria Order no Checkout Pro (`/v1/orders`) e registra tentativa `pending` |
+| `mp-retorno-checkout` | `false` | Descarta 100% da query string do retorno Mercado Pago e redireciona via HTTP `303` para a URL raiz limpa |
 | `mp-webhook-ingest` | `false` | **Zona 1:** valida assinatura HMAC `x-signature` (lowercasing `ORD...`), anti-replay 5 min, `live_mode` e enfileira em `mp_webhook_queue` |
 | `mp-webhook-worker` | `false` (interno) | **Zona 2:** autentica via `x-internal-secret`/`service_role`, consulta `GET /v1/orders/{id}` e `GET /v1/payments/{ref}` (`last_four_digits`) e executa `mp_processar_pagamento_server` |
 | `mp-reconcile` | `false` (interno) | Reconcilia pedidos em aberto via API do Mercado Pago e expira prazos vencidos |
