@@ -22,7 +22,7 @@ function env(name) {
 
 const PROJECT = () => env('QASE_PROJECT_CODE').toUpperCase();
 
-async function api(method, route, body) {
+async function api(method, route, body, tentativa = 1) {
   const res = await fetch(`${BASE}${route}`, {
     method,
     headers: {
@@ -32,6 +32,13 @@ async function api(method, route, body) {
     },
     body: body ? JSON.stringify(body) : undefined,
   });
+  // 429 = limite de chamadas do Qase: a requisição não foi processada, então é seguro repetir.
+  if (res.status === 429 && tentativa <= 6) {
+    const espera = Number(res.headers.get('retry-after')) || tentativa * 15;
+    console.log(`  … limite de chamadas do Qase; aguardando ${espera}s (tentativa ${tentativa}/6)`);
+    await new Promise((r) => setTimeout(r, espera * 1000));
+    return api(method, route, body, tentativa + 1);
+  }
   const text = await res.text();
   let json;
   try {

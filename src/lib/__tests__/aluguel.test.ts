@@ -65,7 +65,7 @@ describe('Regras de preço e período do aluguel (RF015, RF016, RF023)', () => {
     });
   });
 
-  test('validarPeriodoAluguel bloqueia datas no passado, inexistentes, duração excessiva e sobreposição', () => {
+  test('[AUT-040] validarPeriodoAluguel bloqueia datas no passado, inexistentes, duração excessiva e sobreposição', () => {
     const hoje = '2026-11-25';
     expect(validarPeriodoAluguel({ inicio: '2026-11-24', fim: '2026-11-26', hoje })).toEqual({
       valido: false,
@@ -100,7 +100,7 @@ describe('Regras de preço e período do aluguel (RF015, RF016, RF023)', () => {
     });
   });
 
-  test('calcularTotalComDesconto aplica pacotes mensal (30d) e semanal (7d) com centavos exatos', () => {
+  test('[AUT-041] calcularTotalComDesconto aplica pacotes mensal (30d) e semanal (7d) com centavos exatos', () => {
     // 9 dias: 1 semana (315) + 2 diárias (100) = 415 (base 450, economia 35)
     expect(calcularTotalComDesconto('2026-12-01', '2026-12-10', 50, 315, 1200)).toEqual({
       dias: 9,
@@ -121,7 +121,7 @@ describe('Regras de preço e período do aluguel (RF015, RF016, RF023)', () => {
     });
   });
 
-  test('helpers de data local, limpeza de datas passadas e legenda recorrente', () => {
+  test('[AUT-042] helpers de data local, limpeza de datas passadas e legenda recorrente', () => {
     expect(ehDataISOValida('2026-02-29')).toBe(false);
     expect(ehDataISOValida('2028-02-29')).toBe(true);
     expect(formatarDataLocal(new Date(2026, 10, 5, 23, 50))).toBe('2026-11-05');

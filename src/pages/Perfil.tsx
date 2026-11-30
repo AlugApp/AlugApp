@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { supabase } from "../lib/supabaseClient";
 import { useAuth } from "../contexts/AuthContext";
-import { decrypt } from "../lib/crypto";
 import { STATUS_ALUGUEL_CONFIG } from "../lib/aluguel";
 import { formatarFormaPagamentoMP, formatarStatusPagamentoMP } from "../lib/pagamentos";
 import {
@@ -509,7 +508,7 @@ export default function Perfil({ onGoBack, onLogout, onGoToEditar, onGoToMyAnnou
                   <div className="grid grid-cols-2 gap-4">
                     <div>
                       <p className="text-gray-400 text-xs mb-0.5">CPF</p>
-                      <span className="text-gray-800">{profile?.cpf ? decrypt(profile.cpf) : "—"}</span>
+                      <span className="text-gray-800">{profile?.cpf || "—"}</span>
                     </div>
                     <div>
                       <p className="text-gray-400 text-xs mb-0.5">Data de Nascimento</p>
@@ -873,7 +872,7 @@ export default function Perfil({ onGoBack, onLogout, onGoToEditar, onGoToMyAnnou
                   disabled={senhaLoading}
                   className="w-full bg-gray-100 rounded-xl px-4 py-3 pr-10 text-sm text-gray-800 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
-                <button type="button" tabIndex={-1} onClick={() => setShowAtual(!showAtual)}
+                <button type="button" aria-label="Mostrar ou ocultar senha" onClick={() => setShowAtual(!showAtual)}
                   className="absolute right-3 top-1/2 -translate-y-1/2 text-blue-600">
                   {showAtual ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
                 </button>
@@ -890,7 +889,7 @@ export default function Perfil({ onGoBack, onLogout, onGoToEditar, onGoToMyAnnou
                   disabled={senhaLoading}
                   className="w-full bg-gray-100 rounded-xl px-4 py-3 pr-10 text-sm text-gray-800 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
-                <button type="button" tabIndex={-1} onClick={() => setShowNova(!showNova)}
+                <button type="button" aria-label="Mostrar ou ocultar senha" onClick={() => setShowNova(!showNova)}
                   className="absolute right-3 top-1/2 -translate-y-1/2 text-blue-600">
                   {showNova ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
                 </button>
@@ -907,7 +906,7 @@ export default function Perfil({ onGoBack, onLogout, onGoToEditar, onGoToMyAnnou
                   disabled={senhaLoading}
                   className="w-full bg-gray-100 rounded-xl px-4 py-3 pr-10 text-sm text-gray-800 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
-                <button type="button" tabIndex={-1} onClick={() => setShowConfirmar(!showConfirmar)}
+                <button type="button" aria-label="Mostrar ou ocultar senha" onClick={() => setShowConfirmar(!showConfirmar)}
                   className="absolute right-3 top-1/2 -translate-y-1/2 text-blue-600">
                   {showConfirmar ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
                 </button>

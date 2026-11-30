@@ -8,7 +8,7 @@ import {
 } from '../chatMensagens';
 
 describe('Helpers de hierarquia e horários do chat', () => {
-  test('ordenarMensagensCronologicamente ordena por timestamp ascendente, desempata por id e deduplica', () => {
+  test('[AUT-052] ordenarMensagensCronologicamente ordena por timestamp ascendente, desempata por id e deduplica', () => {
     const entrada: MensagemChatItem[] = [
       {
         idmensagem: 12,
@@ -44,7 +44,7 @@ describe('Helpers de hierarquia e horários do chat', () => {
     expect(ordenadas.map((m) => m.idmensagem)).toEqual([9, 10, 12]);
   });
 
-  test('agruparMensagensPorDia organiza mensagens em grupos diários hierárquicos', () => {
+  test('[AUT-053] agruparMensagensPorDia organiza mensagens em grupos diários hierárquicos', () => {
     const agora = new Date(2026, 10, 25, 22, 30, 0);
     const msgs: MensagemChatItem[] = [
       {
@@ -80,7 +80,7 @@ describe('Helpers de hierarquia e horários do chat', () => {
     expect(grupos.flatMap((g) => g.mensagens.map((m) => m.idmensagem))).toEqual([1, 2, 3]);
   });
 
-  test('formatadores exibem dia e horário exatos do envio', () => {
+  test('[AUT-054] formatadores exibem dia e horário exatos do envio', () => {
     const agora = new Date(2026, 10, 25, 23, 0, 0);
     const hojeIso = new Date(2026, 10, 25, 22, 16, 4).toISOString();
     const ontemIso = new Date(2026, 10, 24, 9, 5, 0).toISOString();
@@ -93,7 +93,7 @@ describe('Helpers de hierarquia e horários do chat', () => {
     expect(formatarDataHoraCompleta(hojeIso)).toBe('25/11/2026 às 22:16:04');
   });
 
-  test('ordena e agrupa mensagens de moderação sem idsolicitacao', () => {
+  test('[AUT-055] ordena e agrupa mensagens de moderação sem idsolicitacao', () => {
     const agora = new Date(2026, 10, 26, 12, 0, 0);
     const msgsMod: MensagemChatItem[] = [
       {

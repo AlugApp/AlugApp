@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { Session, User } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabaseClient';
-import { decrypt } from '../lib/crypto';
+import { maskCPF } from '../lib/validacoes';
 
 export interface UserProfile {
   id?: number;
@@ -66,7 +66,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     ]);
 
     if (data) {
-      data.cpf = decrypt(data.cpf ?? '');
+      // O CPF é cifrado no banco; só o próprio dono o recebe aberto, por meu_cpf().
+      const { data: cpf } = await supabase.rpc('meu_cpf');
+      if (cpf) data.cpf = maskCPF(cpf);
+      else if (data.cpf?.startsWith('enc:')) data.cpf = '***.***.***-**';
       // Verificação de banimento exclusivamente no banco (users.is_banned)
       const banned = Boolean(data.is_banned);
       if (banned) {

@@ -2,7 +2,6 @@ import React, { useEffect, useState, useCallback } from "react";
 import { supabase } from "../lib/supabaseClient";
 import { maskCPF, maskPhone, maskCEP } from '../lib/validacoes';
 import { useAuth } from "../contexts/AuthContext";
-import { decrypt } from "../lib/crypto";
 import {
   ArrowLeft,
   User,
@@ -85,7 +84,7 @@ const [form, setForm] = useState({
       setAvatarPreview((profile as any).avatar_url || user?.user_metadata?.avatar_url || null);
       setForm({
         fullName: profile.fullName || "",
-        cpf: profile.cpf ? decrypt(profile.cpf) : "",
+        cpf: profile.cpf || "",
         email: profile.email || "",
         birthDate: profile.birthDate || "",
         phone: profile.phone || "",

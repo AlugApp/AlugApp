@@ -118,6 +118,7 @@ async function upsertPlan(code, ids, plan, catalog) {
     const suiteId = await upsertSuite(code, ids, s);
     for (const c of s.cases) {
       cont[await upsertCase(code, ids, c, suiteId, !!s.automated)]++;
+      saveIds(ids);
     }
     saveIds(ids);
     console.log(`  ✔ ${s.title} — ${s.cases.length} casos`);

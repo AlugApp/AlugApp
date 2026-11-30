@@ -1,5 +1,6 @@
 import React, { useState, useCallback, useRef } from 'react';
 import { supabase } from '../lib/supabaseClient';
+import AceitePrivacidade from '../components/AceitePrivacidade';
 import { emailRedirectUrl, oauthRedirectUrl } from '../lib/deepLink';
 import { maskDate, maskCPF, validateCPF, maskPhone, maskCEP } from '../lib/validacoes';
 import type { IconBaseProps } from 'react-icons';
@@ -46,6 +47,7 @@ const Cadastro: React.FC<RegistrationFormProps> = ({ onGoToLogin }) => {
     confirmPassword: '',
   });
 
+  const [aceite, setAceite] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
   const dateInputRef = useRef<HTMLInputElement>(null);
@@ -138,6 +140,12 @@ const Cadastro: React.FC<RegistrationFormProps> = ({ onGoToLogin }) => {
     if (newInvalid.size > 0) {
       setInvalidFields(newInvalid);
       setMessage({ type: 'error', text: 'Preencha todos os campos obrigatórios.' });
+      setLoading(false);
+      return;
+    }
+
+    if (!aceite) {
+      setMessage({ type: 'error', text: 'Para criar a conta, aceite a Política de Privacidade.' });
       setLoading(false);
       return;
     }
@@ -337,7 +345,7 @@ const Cadastro: React.FC<RegistrationFormProps> = ({ onGoToLogin }) => {
       // Com "Confirm email" ligado ainda não há sessão aqui; a função
       // criar_perfil_cadastro valida a conta recém-criada e grava o perfil
       // sem precisar liberar escrita anônima na tabela users (issue #12).
-      const { error: profileError } = await supabase.rpc('criar_perfil_cadastro', {
+      const perfil = {
         p_auth_id: authData.user.id,
         p_full_name: formData.fullName,
         p_email: formData.email,
@@ -352,7 +360,12 @@ const Cadastro: React.FC<RegistrationFormProps> = ({ onGoToLogin }) => {
         p_bairro: formData.bairro,
         p_cidade: formData.cidade,
         p_estado: formData.estado,
-      });
+      };
+      let { error: profileError } = await supabase.rpc('criar_perfil_cadastro', { ...perfil, p_aceite: true });
+      // Banco ainda sem a migração 20261130: a função não conhece p_aceite.
+      if (profileError?.code === 'PGRST202') {
+        ({ error: profileError } = await supabase.rpc('criar_perfil_cadastro', perfil));
+      }
 
       if (profileError) {
         const msg = profileError.message.toLowerCase();
@@ -388,6 +401,7 @@ const Cadastro: React.FC<RegistrationFormProps> = ({ onGoToLogin }) => {
         password: '', confirmPassword: '',
       });
       setInvalidFields(new Set());
+      setAceite(false);
       setTimeout(() => onGoToLogin(), 5000);
     } catch {
       setMessage({ type: 'error', text: 'Erro inesperado. Tente novamente.' });
@@ -521,7 +535,7 @@ const Cadastro: React.FC<RegistrationFormProps> = ({ onGoToLogin }) => {
                   type="button"
                   onClick={() => dateInputRef.current?.showPicker()}
                   className="absolute right-3 top-1/2 -translate-y-1/2 text-blue-600 hover:text-blue-800"
-                  tabIndex={-1}
+                  aria-label="Mostrar ou ocultar senha"
                   disabled={loading}
                 >
                   <Calendar className="w-4 h-4" />
@@ -679,7 +693,7 @@ const Cadastro: React.FC<RegistrationFormProps> = ({ onGoToLogin }) => {
                 type="button"
                 onClick={() => setShowPassword(!showPassword)}
                 className="absolute right-3 top-1/2 -translate-y-1/2 text-blue-600 hover:text-blue-800"
-                tabIndex={-1}
+                aria-label="Mostrar ou ocultar senha"
               >
                 {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
               </button>
@@ -700,11 +714,13 @@ const Cadastro: React.FC<RegistrationFormProps> = ({ onGoToLogin }) => {
                 type="button"
                 onClick={() => setShowConfirm(!showConfirm)}
                 className="absolute right-3 top-1/2 -translate-y-1/2 text-blue-600 hover:text-blue-800"
-                tabIndex={-1}
+                aria-label="Mostrar ou ocultar senha"
               >
                 {showConfirm ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
               </button>
             </div>
+
+            <AceitePrivacidade marcado={aceite} onChange={setAceite} disabled={loading} />
 
             {/* Botão */}
             <button
