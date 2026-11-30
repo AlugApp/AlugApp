@@ -159,7 +159,7 @@ export default function CompletarPerfil() {
 
         {/* TOPO MOBILE / PAINEL ESQUERDO DESKTOP */}
         <div className="bg-blue-700 px-6 py-5 flex items-center gap-3 md:w-64 md:flex-shrink-0 md:flex-col md:items-stretch md:p-8 md:relative">
-          <img src="/AlugApp-Branco.png" alt="AlugApp" className="w-10 h-10 md:w-20 md:h-20 md:absolute md:top-3 md:left-3" />
+          <img src="/AlugApp-Branco.png" alt="AlugApp" className="w-10 h-10 md:w-20 md:h-20 md:self-start" />
 
           {googleAvatar ? (
             <img
@@ -184,13 +184,13 @@ export default function CompletarPerfil() {
               await supabase.rpc('cleanup_orphaned_auth_user', { p_email: googleEmail });
               await supabase.auth.signOut();
             }}
-            className="flex items-center gap-1.5 text-blue-200 hover:text-white text-xs transition flex-shrink-0"
+            className="flex items-center gap-1.5 text-blue-200 hover:text-white text-xs transition flex-shrink-0 md:self-start"
           >
             <LogOut className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">Cancelar cadastro</span>
           </button>
 
-          <div className="hidden md:flex md:flex-col md:justify-center md:flex-1 md:mt-16 gap-5">
+          <div className="hidden md:flex md:flex-col md:justify-center md:flex-1 gap-5">
             <div className="flex flex-col items-center gap-3">
               {googleAvatar ? (
                 <img
