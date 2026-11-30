@@ -345,7 +345,7 @@ const Cadastro: React.FC<RegistrationFormProps> = ({ onGoToLogin }) => {
       // Com "Confirm email" ligado ainda não há sessão aqui; a função
       // criar_perfil_cadastro valida a conta recém-criada e grava o perfil
       // sem precisar liberar escrita anônima na tabela users (issue #12).
-      const { error: profileError } = await supabase.rpc('criar_perfil_cadastro', {
+      const perfil = {
         p_auth_id: authData.user.id,
         p_full_name: formData.fullName,
         p_email: formData.email,
@@ -360,8 +360,12 @@ const Cadastro: React.FC<RegistrationFormProps> = ({ onGoToLogin }) => {
         p_bairro: formData.bairro,
         p_cidade: formData.cidade,
         p_estado: formData.estado,
-        p_aceite: true,
-      });
+      };
+      let { error: profileError } = await supabase.rpc('criar_perfil_cadastro', { ...perfil, p_aceite: true });
+      // Banco ainda sem a migração 20261130: a função não conhece p_aceite.
+      if (profileError?.code === 'PGRST202') {
+        ({ error: profileError } = await supabase.rpc('criar_perfil_cadastro', perfil));
+      }
 
       if (profileError) {
         const msg = profileError.message.toLowerCase();
@@ -531,7 +535,7 @@ const Cadastro: React.FC<RegistrationFormProps> = ({ onGoToLogin }) => {
                   type="button"
                   onClick={() => dateInputRef.current?.showPicker()}
                   className="absolute right-3 top-1/2 -translate-y-1/2 text-blue-600 hover:text-blue-800"
-                  tabIndex={-1}
+                  aria-label="Mostrar ou ocultar senha"
                   disabled={loading}
                 >
                   <Calendar className="w-4 h-4" />
@@ -689,7 +693,7 @@ const Cadastro: React.FC<RegistrationFormProps> = ({ onGoToLogin }) => {
                 type="button"
                 onClick={() => setShowPassword(!showPassword)}
                 className="absolute right-3 top-1/2 -translate-y-1/2 text-blue-600 hover:text-blue-800"
-                tabIndex={-1}
+                aria-label="Mostrar ou ocultar senha"
               >
                 {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
               </button>
@@ -710,7 +714,7 @@ const Cadastro: React.FC<RegistrationFormProps> = ({ onGoToLogin }) => {
                 type="button"
                 onClick={() => setShowConfirm(!showConfirm)}
                 className="absolute right-3 top-1/2 -translate-y-1/2 text-blue-600 hover:text-blue-800"
-                tabIndex={-1}
+                aria-label="Mostrar ou ocultar senha"
               >
                 {showConfirm ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
               </button>

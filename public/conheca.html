@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>AlugApp: alugue o que você precisa, ganhe com o que está parado</title>
+<meta name="description" content="AlugApp conecta quem tem itens parados em casa a quem precisa deles por poucos dias." />
+<link rel="icon" href="/favicon.ico" />
+<style>
+  :root { --azul:#1d4ed8; --azul-escuro:#15307a; --fundo:#f7f9fc; --texto:#1f2937; --suave:#4b5563; --linha:#e5e7eb; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--fundo); color:var(--texto); font:16px/1.65 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  .faixa { max-width:1000px; margin:0 auto; padding:0 20px; }
+  header { background:#fff; border-bottom:1px solid var(--linha); }
+  header .faixa { display:flex; align-items:center; justify-content:space-between; gap:12px; padding-top:10px; padding-bottom:10px; }
+  .marca { display:flex; align-items:center; gap:8px; font-weight:800; color:var(--azul); font-size:1.2rem; }
+  .marca img { width:44px; height:44px; }
+  a { color:var(--azul); }
+  a:focus-visible { outline:3px solid #f59e0b; outline-offset:2px; }
+  .botao { display:inline-block; padding:12px 22px; border-radius:999px; font-weight:700; text-decoration:none; background:var(--azul); color:#fff; border:2px solid var(--azul); }
+  .botao.claro { background:#fff; color:var(--azul-escuro); border-color:#fff; }
+  .botao.vazado { background:transparent; color:#fff; border-color:#fff; }
+  .capa { background:linear-gradient(135deg,var(--azul),var(--azul-escuro)); color:#fff; padding:64px 0; }
+  .capa h1 { font-size:clamp(1.9rem,5vw,3rem); line-height:1.15; margin:0 0 16px; max-width:16em; }
+  .capa p { font-size:1.12rem; max-width:34em; margin:0 0 28px; }
+  .acoes { display:flex; flex-wrap:wrap; gap:12px; }
+  section { padding:48px 0 8px; }
+  h2 { font-size:1.6rem; margin:0 0 20px; color:var(--azul-escuro); }
+  .grade { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:16px; }
+  .cartao { background:#fff; border:1px solid var(--linha); border-radius:14px; padding:20px; }
+  .cartao h3 { margin:0 0 6px; font-size:1.05rem; }
+  .cartao p, .cartao li { color:var(--suave); margin:0 0 4px; }
+  ol { margin:0; padding-left:1.2em; }
+  footer { margin-top:48px; border-top:1px solid var(--linha); padding:24px 0 40px; color:var(--suave); font-size:.92rem; }
+</style>
+</head>
+<body>
+<header>
+  <div class="faixa">
+    <span class="marca"><img src="/AlugApp-Azul.png" alt="" />AlugApp</span>
+    <a class="botao" href="/">Entrar</a>
+  </div>
+</header>
+
+<main>
+  <div class="capa">
+    <div class="faixa">
+      <h1>Alugue o que você precisa. Ganhe com o que está parado.</h1>
+      <p>O AlugApp conecta quem tem ferramentas, eletrônicos, itens de festa e de esporte guardados em casa a quem precisa deles por poucos dias.</p>
+      <div class="acoes">
+        <a class="botao claro" href="/">Usar no navegador</a>
+        <a class="botao vazado" href="https://play.google.com/apps/testing/com.alugapp.app">Android (teste fechado)</a>
+      </div>
+    </div>
+  </div>
+
+  <div class="faixa">
+    <section aria-labelledby="como">
+      <h2 id="como">Como funciona</h2>
+      <div class="grade">
+        <div class="cartao">
+          <h3>Para quem quer alugar</h3>
+          <ol>
+            <li>Busque o item, perto de você se quiser.</li>
+            <li>Escolha o período e envie o pedido.</li>
+            <li>Combine os detalhes pelo chat.</li>
+            <li>Registre o recebimento com uma foto.</li>
+          </ol>
+        </div>
+        <div class="cartao">
+          <h3>Para quem quer anunciar</h3>
+          <ol>
+            <li>Publique o item com fotos e valor da diária.</li>
+            <li>Marque as datas em que ele não está disponível.</li>
+            <li>Aceite ou recuse os pedidos.</li>
+            <li>Acompanhe os aluguéis no seu painel.</li>
+          </ol>
+        </div>
+      </div>
+    </section>
+
+    <section aria-labelledby="confianca">
+      <h2 id="confianca">Feito para dar confiança</h2>
+      <div class="grade">
+        <div class="cartao"><h3>Fotos do item</h3><p>O estado é fotografado antes da entrega e no recebimento. Na devolução, a foto é opcional.</p></div>
+        <div class="cartao"><h3>Avaliações</h3><p>Depois do aluguel, locador e locatário se avaliam.</p></div>
+        <div class="cartao"><h3>Chat com moderação</h3><p>Palavras ofensivas são ocultadas automaticamente.</p></div>
+        <div class="cartao"><h3>Verificação em duas etapas</h3><p>Você pode proteger a conta com um aplicativo autenticador.</p></div>
+      </div>
+    </section>
+
+    <footer>
+      <p>AlugApp é um Projeto Integrador do curso de Ciência da Computação do CEUB.</p>
+      <p><a href="https://www.instagram.com/alugapp.rent/">Instagram</a> · <a href="/politica-privacidade.html">Política de Privacidade</a></p>
+    </footer>
+  </div>
+</main>
+</body>
+</html>

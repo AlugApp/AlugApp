@@ -114,7 +114,7 @@ export default function CompletarPerfil() {
     const { data: phoneExists } = await supabase.rpc('cadastro_existe', { p_phone: formData.phone });
     if (phoneExists) { setError('Número de celular já cadastrado. Utilize outro número ou faça login.'); setLoading(false); return; }
 
-    const { error: dbError } = await supabase.from('users').upsert([{
+    const perfil = {
       auth_id: user!.id,
       fullName: formData.fullName,
       email: googleEmail,
@@ -129,8 +129,12 @@ export default function CompletarPerfil() {
       bairro: formData.bairro,
       cidade: formData.cidade,
       estado: formData.estado,
-      aceite_privacidade_em: new Date().toISOString(), // o banco grava a hora dele
-    }], { onConflict: 'auth_id' });
+    };
+    const salvar = (dados: object) => supabase.from('users').upsert([dados], { onConflict: 'auth_id' });
+    // o banco grava a hora dele no lugar da enviada
+    let { error: dbError } = await salvar({ ...perfil, aceite_privacidade_em: new Date().toISOString() });
+    // Banco ainda sem a migração 20261130: a coluna do aceite não existe.
+    if (dbError?.code === 'PGRST204') ({ error: dbError } = await salvar(perfil));
 
     if (dbError) {
       const msg = dbError.message.toLowerCase();
