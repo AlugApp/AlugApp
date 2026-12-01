@@ -4,6 +4,7 @@ import { supabase } from './lib/supabaseClient';
 import { initDeepLinks } from './lib/deepLink';
 import { NotificacaoApp, obterVisualNotificacao } from './lib/notificacoes';
 import { limparUrlRetornoMP } from './lib/pagamentos';
+import { ouvirSolicitacoes } from './lib/realtime';
 import Home from './pages/Home';
 import Login from './pages/Login';
 import Cadastro from './pages/Cadastro';
@@ -159,13 +160,10 @@ const AppContent: React.FC = () => {
       .subscribe();
 
     // Subscription para mudanças em solicitacao_aluguel (fallback em tempo real)
-    const solChannel = supabase.channel(`app-sol-notifs-${profile.id}`)
-      .on('postgres_changes',
-        { event: '*', schema: 'public', table: 'solicitacao_aluguel' },
-        (payload) => { console.log('[Notif] sol event:', payload); }
-      )
-      .on('postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'solicitacao_aluguel' },
+    const solChannel = supabase.channel(`app-sol-notifs-${profile.id}`);
+
+    // Pedido novo: só interessa a quem anunciou
+    ouvirSolicitacoes(solChannel, profile.id,
         async (payload) => {
           const sol = payload.new as any;
           if (sol.idlocador !== profile.id) return;
@@ -177,10 +175,12 @@ const AppContent: React.FC = () => {
           const nome = userRes.data?.fullName || 'Alguém';
           const item = itemRes.data?.nome || 'item';
           showToast(`${nome} solicitou "${item}"`, 'info', 'Acesse o Chat para aceitar ou recusar o pedido.');
-        }
-      )
-      .on('postgres_changes',
-        { event: 'UPDATE', schema: 'public', table: 'solicitacao_aluguel' },
+        },
+      { eventos: ['INSERT'], papeis: ['idlocador'] },
+    );
+
+    // Mudança de status: para quem anunciou e para quem pediu
+    ouvirSolicitacoes(solChannel, profile.id,
         async (payload) => {
           const newSol = payload.new as any;
           const oldSol = payload.old as any;
@@ -248,9 +248,11 @@ const AppContent: React.FC = () => {
                 foiEstornado ? 'O pagamento foi reembolsado e o item liberado.' : 'A solicitação foi encerrada.'
               );
           }
-        }
-      )
-      .subscribe((status, err) => {
+        },
+      { eventos: ['UPDATE'] },
+    );
+
+    solChannel.subscribe((status, err) => {
         console.log('[Notif] solChannel status:', status, err ?? '');
       });
 

@@ -2,6 +2,7 @@ import React, { useEffect, useState, useCallback } from 'react';
 import { Home as HomeIcon, PlusCircle, BarChart2, MessageSquare, User } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { supabase } from '../lib/supabaseClient';
+import { ouvirSolicitacoes } from '../lib/realtime';
 import { precisaAcaoUsuario } from '../lib/aluguel';
 
 type AppMode =
@@ -40,12 +41,11 @@ export default function BottomNav({ mode, navigate }: BottomNavProps) {
 
   useEffect(() => {
     if (!profile?.id) return;
-    const channel = supabase
-      .channel(`bottomnav-sol-${profile.id}`)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'solicitacao_aluguel' }, () => {
-        loadPendingCount();
-      })
-      .subscribe();
+    const channel = supabase.channel(`bottomnav-sol-${profile.id}`);
+    ouvirSolicitacoes(channel, profile.id, () => {
+      loadPendingCount();
+    });
+    channel.subscribe();
     return () => {
       supabase.removeChannel(channel);
     };

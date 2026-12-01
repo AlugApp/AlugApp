@@ -3,6 +3,8 @@ import { supabase } from "../lib/supabaseClient";
 import { useAuth } from "../contexts/AuthContext";
 import { STATUS_ALUGUEL_CONFIG } from "../lib/aluguel";
 import { formatarFormaPagamentoMP, formatarStatusPagamentoMP } from "../lib/pagamentos";
+import AvaliacoesUsuario from "../components/AvaliacoesUsuario";
+import CentralAjuda from "../components/CentralAjuda";
 import {
   Star, Edit2, Package, HelpCircle, LogOut,
   ShieldCheck, Bell, Shield, CreditCard,
@@ -174,6 +176,7 @@ export default function Perfil({ onGoBack, onLogout, onGoToEditar, onGoToMyAnnou
   const [itemCount, setItemCount] = useState<number | null>(null);
   const [aluguelCount, setAluguelCount] = useState<number | null>(null);
   const [avaliacaoMedia, setAvaliacaoMedia] = useState<number | null>(null);
+  const [showAjuda, setShowAjuda] = useState(false);
 
   useEffect(() => {
     if (!user?.id || !profile?.id) return;
@@ -710,7 +713,10 @@ export default function Perfil({ onGoBack, onLogout, onGoToEditar, onGoToMyAnnou
                 <Package className="w-5 h-5 text-gray-500" />
                 Histórico de Aluguéis
               </button>
-              <button className="w-full flex items-center gap-3 px-5 py-4 text-sm text-gray-700 hover:bg-gray-50 transition">
+              <button
+                onClick={() => setShowAjuda(true)}
+                className="w-full flex items-center gap-3 px-5 py-4 text-sm text-gray-700 hover:bg-gray-50 transition"
+              >
                 <HelpCircle className="w-5 h-5 text-gray-500" />
                 Central de Ajuda
               </button>
@@ -724,8 +730,16 @@ export default function Perfil({ onGoBack, onLogout, onGoToEditar, onGoToMyAnnou
             </div>
           </div>
 
+          {profile?.id && (
+            <div className="bg-white rounded-2xl shadow-sm p-5">
+              <AvaliacoesUsuario idUsuario={profile.id} />
+            </div>
+          )}
+
         </div>
       </div>
+
+      {showAjuda && <CentralAjuda onClose={() => setShowAjuda(false)} />}
 
       {/* ─── MODAL HISTÓRICO DE ALUGUÉIS (M11) ───────────────────────────────── */}
       {showHistorico && (

@@ -1815,6 +1815,52 @@
             "RF030"
           ],
           "file": "src/lib/__tests__/notificacoes.test.ts"
+        },
+        {
+          "key": "AUT-059",
+          "title": "toda assinatura é filtrada no servidor pelo usuário logado",
+          "rf": [
+            "RNF006"
+          ],
+          "file": "src/lib/__tests__/realtime.test.ts"
+        },
+        {
+          "key": "AUT-060",
+          "title": "permite limitar a assinatura a um papel e a um evento",
+          "rf": [
+            "RF030"
+          ],
+          "file": "src/lib/__tests__/realtime.test.ts"
+        },
+        {
+          "key": "AUT-061",
+          "title": "mostra média, quantidade, comentários e autor, limitando às 5 últimas",
+          "rf": [
+            "RF040"
+          ],
+          "file": "src/components/__tests__/AvaliacoesUsuario.test.tsx"
+        },
+        {
+          "key": "AUT-062",
+          "title": "sem avaliações, explica quando elas aparecem",
+          "rf": [
+            "RF040"
+          ],
+          "file": "src/components/__tests__/AvaliacoesUsuario.test.tsx"
+        },
+        {
+          "key": "AUT-063",
+          "title": "reúne perguntas sobre o aluguel, regras de uso e contato",
+          "rf": [],
+          "file": "src/components/__tests__/CentralAjuda.test.tsx"
+        },
+        {
+          "key": "AUT-064",
+          "title": "fecha pelo botão e pela tecla Esc",
+          "rf": [
+            "RNF005"
+          ],
+          "file": "src/components/__tests__/CentralAjuda.test.tsx"
         }
       ]
     }
