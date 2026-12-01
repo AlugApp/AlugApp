@@ -107,7 +107,10 @@ const VALID_MODES: AppMode[] = ['home', 'announce', 'details', 'perfil', 'editar
 
 const AppContent: React.FC = () => {
   const { session, loading, signOut, profile, isAdmin } = useAuth();
-  const [authMode, setAuthMode] = useState<AuthMode>('login');
+  // A landing page (/conheca) usa /?cadastro para abrir direto a criação de conta.
+  const [authMode, setAuthMode] = useState<AuthMode>(() =>
+    new URLSearchParams(window.location.search).has('cadastro') ? 'register' : 'login'
+  );
 
   // ── Toast notifications ───────────────────────────────────────────────────
   const [toasts, setToasts] = useState<Toast[]>([]);
