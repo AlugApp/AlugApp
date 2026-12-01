@@ -309,6 +309,10 @@ const AppContent: React.FC = () => {
     navigate('details');
   };
 
+  // Incrementado no retorno do Mercado Pago para recarregar o Chat (eventos Realtime
+  // perdidos com o app em segundo plano não são reenviados).
+  const [chatReloadKey, setChatReloadKey] = useState(0);
+
   // Estado de MFA pendente
   const [mfaRequired, setMfaRequired] = useState(false);
   const [mfaFactorId, setMfaFactorId] = useState<string | null>(null);
@@ -328,6 +332,18 @@ const AppContent: React.FC = () => {
       onError: (message) => {
         setAuthMode('login');
         alert(message);
+      },
+      // Volta do checkout do Mercado Pago (navegador do sistema → app).
+      // O status real chega pelo webhook/Realtime; aqui só levamos o usuário ao Chat.
+      onPagamentoRetorno: () => {
+        sessionStorage.setItem('app_mode', 'chat');
+        setMode('chat');
+        setChatReloadKey((k) => k + 1); // remonta o Chat e recarrega do banco
+        showToast(
+          'Pagamento em processamento',
+          'info',
+          'O status do aluguel é atualizado no Chat assim que o Mercado Pago confirmar.'
+        );
       },
     });
     return () => {
@@ -478,6 +494,7 @@ const AppContent: React.FC = () => {
     if (mode === 'chat') {
       return (
         <Chat
+          key={chatReloadKey}
           onGoBack={() => navigate('home')}
           onGoToPerfil={() => navigate('perfil')}
           onGoToMyAnnouncements={() => navigate('my-announcements')}

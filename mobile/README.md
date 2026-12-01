@@ -17,8 +17,8 @@ raiz/           app web React  ──build──▶  ../build/  ──cap sync�
 |---|---|
 | Application ID | `com.alugapp.app` |
 | Nome exibido | AlugApp |
-| versionCode | `4` |
-| versionName | `1.0.3` |
+| versionCode | `5` |
+| versionName | `1.0.4` |
 | minSdk / targetSdk | 24 (Android 7.0) / 36 |
 
 > ⚠️ O **Application ID é permanente**. Depois que a primeira build subir no Play
@@ -130,8 +130,39 @@ a *Site URL* (site na Vercel), que era o comportamento anterior.
    conta, o AlugApp volta ao primeiro plano autenticado.
 5. Link expirado/reutilizado: o app avisa "Este link expirou ou já foi usado".
 
+## Deep link de retorno do Mercado Pago
+
+O Checkout Pro abre no navegador do sistema (o Capacitor manda URLs externas
+para fora da WebView). Para o usuário voltar ao app ao terminar:
+
+```
+app (origem=app) → mp-criar-pagamento → checkout no navegador
+  → mp-retorno-checkout?origem=app (303, descarta todos os parâmetros)
+  → https://alugapp.vercel.app/retorno-pagamento.html
+  → com.alugapp.app://pagamento-retorno → app abre o Chat e recarrega as solicitações
+```
+
+| Peça | Onde |
+|---|---|
+| `intent-filter` (`host=pagamento-retorno`) | `android/app/src/main/AndroidManifest.xml` |
+| Envio de `origem: 'app'` | `src/lib/pagamentos.ts` (`iniciarPagamentoMercadoPago`), chamado em `Chat.tsx` |
+| Escolha do destino de retorno (só valores fixos) | `supabase/functions/mp-criar-pagamento` e `mp-retorno-checkout` |
+| Página que reabre o app (`intent://`, com botão se o navegador bloquear) | `public/retorno-pagamento.html` |
+| Tratamento no app | `src/lib/deepLink.ts` (`handleDeepLinkUrl`) e `App.tsx` (`onPagamentoRetorno`) |
+
+Nenhum dado do pagamento passa pelo deep link: o status real chega pelo webhook
+e pelo Realtime. **Exige publicar de novo** `mp-criar-pagamento` e
+`mp-retorno-checkout` (`--no-verify-jwt`) e fazer deploy do site na Vercel; até
+lá, o checkout pelo app continua funcionando, só que termina no site.
+
 Teste rápido sem e-mail (aparelho conectado via USB):
 
 ```bash
 adb shell am start -W -a android.intent.action.VIEW -d "com.alugapp.app://auth-callback#error=access_denied&error_code=otp_expired" com.alugapp.app
+```
+
+Retorno do Mercado Pago:
+
+```bash
+adb shell am start -W -a android.intent.action.VIEW -d "com.alugapp.app://pagamento-retorno" com.alugapp.app
 ```

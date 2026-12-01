@@ -264,12 +264,17 @@ export function formatarStatusPagamentoMP(status?: string | null): {
   }
 }
 
+/** De onde o checkout foi aberto: define para onde o Mercado Pago devolve o usuário. */
+export type OrigemCheckout = 'web' | 'app';
+
 /**
- * Zero Trust: o cliente envia APENAS o ID da solicitação.
+ * Zero Trust: o cliente envia APENAS o ID da solicitação (e a origem, que só escolhe
+ * entre dois destinos de retorno fixos no servidor — nunca uma URL).
  * Valor, external_reference e ordem de pagamento são calculados/criados exclusivamente no servidor.
  */
 export async function iniciarPagamentoMercadoPago(
-  idsolicitacao: number
+  idsolicitacao: number,
+  origem: OrigemCheckout = 'web'
 ): Promise<{ data: CriarPagamentoResponse | null; error: string | null }> {
   const { data: sessionData } = await supabase.auth.getSession();
   if (!sessionData?.session) {
@@ -280,7 +285,7 @@ export async function iniciarPagamentoMercadoPago(
   }
 
   const { data, error } = await supabase.functions.invoke('mp-criar-pagamento', {
-    body: { idsolicitacao },
+    body: { idsolicitacao, origem },
   });
 
   if (error) {

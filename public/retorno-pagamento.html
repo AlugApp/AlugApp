@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="robots" content="noindex, nofollow" />
+<meta name="referrer" content="no-referrer" />
+<title>Voltar ao AlugApp</title>
+<link rel="icon" href="/Logo-AlugApp-Azul.ico" />
+<!--
+  Retorno do Checkout Pro do Mercado Pago para o app Android.
+  mp-retorno-checkout (origem=app) redireciona para cá sem nenhum parâmetro do pagamento;
+  esta página só reabre o app por deep link (com.alugapp.app://pagamento-retorno).
+  O status real do pagamento chega ao app pelo webhook e pelo Realtime.
+-->
+<style>
+  :root { --bg:#f7f9fc; --card:#fff; --text:#1f2937; --muted:#6b7280; --brand:#1d4ed8; --brand-text:#fff; --line:#e5e7eb; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#0f172a; --card:#111827; --text:#e5e7eb; --muted:#9ca3af; --brand:#3b82f6; --brand-text:#fff; --line:#1f2937; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center; background:var(--bg); color:var(--text); font:16px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; padding:16px; }
+  .card { width:100%; max-width:420px; background:var(--card); border:1px solid var(--line); border-radius:16px; padding:32px 24px; text-align:center; }
+  img { width:64px; height:64px; border-radius:14px; }
+  h1 { font-size:1.35rem; margin:16px 0 8px; }
+  p { margin:0 0 20px; color:var(--muted); }
+  .botao { display:block; width:100%; padding:14px 16px; border-radius:12px; background:var(--brand); color:var(--brand-text); font-weight:600; text-decoration:none; }
+  .secundario { display:inline-block; margin-top:16px; color:var(--brand); font-size:.92rem; }
+</style>
+</head>
+<body>
+<main class="card">
+  <img src="/logo192.png" alt="AlugApp" />
+  <h1>Pagamento enviado</h1>
+  <p>Volte para o AlugApp para acompanhar o status do aluguel no Chat. A confirmação do Mercado Pago pode levar alguns instantes.</p>
+  <a id="abrir" class="botao" href="intent://pagamento-retorno#Intent;scheme=com.alugapp.app;package=com.alugapp.app;end">Voltar para o AlugApp</a>
+  <a class="secundario" href="/">Continuar no site</a>
+</main>
+<script>
+  // Tenta reabrir o app automaticamente; se o navegador bloquear, o botão continua disponível.
+  (function () {
+    var ehAndroid = /Android/i.test(navigator.userAgent);
+    var abrir = document.getElementById('abrir');
+    if (!ehAndroid) {
+      abrir.href = 'com.alugapp.app://pagamento-retorno';
+      return;
+    }
+    window.location.replace(abrir.href);
+  })();
+</script>
+</body>
+</html>

@@ -41,6 +41,8 @@ Deno.serve(async (req) => {
     if (!Number.isInteger(idsolicitacao) || idsolicitacao <= 0) {
       return jsonResponse({ error: "idsolicitacao inválido" }, 400);
     }
+    // Só escolhe entre dois destinos de retorno fixos (site ou app Android); nunca uma URL do cliente.
+    const origemApp = body?.origem === "app";
 
     const service = createServiceClient();
 
@@ -154,7 +156,9 @@ Deno.serve(async (req) => {
     }
 
     if (isPublicHttpsReturn) {
-      const returnBounceUrl = `${supabaseUrl.replace(/\/+$/, "")}/functions/v1/mp-retorno-checkout`;
+      const returnBounceUrl = `${supabaseUrl.replace(/\/+$/, "")}/functions/v1/mp-retorno-checkout${
+        origemApp ? "?origem=app" : ""
+      }`;
       orderPayload.config = {
         online: {
           success_url: returnBounceUrl,

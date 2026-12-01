@@ -27,6 +27,15 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="com.alugapp.app" android:host="auth-callback" />
             </intent-filter>
+
+            <!-- Retorno do checkout do Mercado Pago (com.alugapp.app://pagamento-retorno),
+                 aberto por /retorno-pagamento.html no site. Ver mobile/README.md. -->
+            <intent-filter android:autoVerify="false">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="com.alugapp.app" android:host="pagamento-retorno" />
+            </intent-filter>
         </activity>
 
         <provider

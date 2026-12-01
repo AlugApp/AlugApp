@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { supabase } from '../lib/supabaseClient';
-import { isNativeApp, oauthRedirectUrl } from '../lib/deepLink';
+import { isNativeApp, landingPageUrl, oauthRedirectUrl } from '../lib/deepLink';
 import type { IconBaseProps } from 'react-icons';
 import { FaGoogle } from 'react-icons/fa';
 import { User, Lock, Eye, EyeOff } from 'lucide-react';
@@ -171,7 +171,7 @@ const Login: React.FC<LoginFormProps> = ({ onGoToRegister, onForgotPassword }) =
           </p>
           {!isNativeApp() && (
             <p className="text-center text-sm mt-4">
-              <a href="/conheca" className="text-blue-700 font-semibold hover:underline">Conheça o AlugApp</a>
+              <a href={landingPageUrl()} className="text-blue-700 font-semibold hover:underline">Conheça o AlugApp</a>
             </p>
           )}
           <p className="text-center text-xs text-gray-400 mt-4">
@@ -264,7 +264,7 @@ const Login: React.FC<LoginFormProps> = ({ onGoToRegister, onForgotPassword }) =
               CRIAR CONTA
             </button>
             {!isNativeApp() && (
-              <a href="/conheca" className="text-white text-sm font-semibold underline underline-offset-4">Conheça o AlugApp</a>
+              <a href={landingPageUrl()} className="text-white text-sm font-semibold underline underline-offset-4">Conheça o AlugApp</a>
             )}
             <a href="https://alugapp.vercel.app/politica-privacidade.html" target="_blank" rel="noopener noreferrer"
               className="text-blue-200 text-xs hover:underline">

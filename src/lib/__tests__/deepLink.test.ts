@@ -6,8 +6,12 @@ jest.mock('../supabaseClient', () => ({
 
 import {
   NATIVE_AUTH_CALLBACK,
+  NATIVE_PAGAMENTO_RETORNO,
   emailRedirectUrl,
   handleAuthCallbackUrl,
+  handleDeepLinkUrl,
+  isPagamentoRetorno,
+  landingPageUrl,
   oauthRedirectUrl,
   parseAuthCallback,
 } from '../deepLink';
@@ -83,5 +87,37 @@ describe('Deep links de autenticação do app Android (RF009, RF038)', () => {
     });
     expect(onError).toHaveBeenLastCalledWith('Invalid Refresh Token');
     expect(await handleAuthCallbackUrl('https://alugapp.vercel.app/', { onRecovery: jest.fn(), onError })).toBe(false);
+  });
+});
+
+// RF039 — checkout do Mercado Pago aberto pelo app Android volta para o app
+describe('Porte Android: retorno do checkout e landing page', () => {
+  test('[AUT-065] retorno do Mercado Pago abre o app sem tocar na sessão de autenticação', async () => {
+    setSession.mockClear();
+    exchange.mockClear();
+    expect(NATIVE_PAGAMENTO_RETORNO).toBe('com.alugapp.app://pagamento-retorno');
+    expect(isPagamentoRetorno(NATIVE_PAGAMENTO_RETORNO)).toBe(true);
+    expect(isPagamentoRetorno(`${NATIVE_AUTH_CALLBACK}?code=abc`)).toBe(false);
+    expect(isPagamentoRetorno('')).toBe(false);
+
+    const onPagamentoRetorno = jest.fn();
+    const onError = jest.fn();
+    expect(
+      await handleDeepLinkUrl(NATIVE_PAGAMENTO_RETORNO, { onRecovery: jest.fn(), onError, onPagamentoRetorno })
+    ).toBe(true);
+    expect(onPagamentoRetorno).toHaveBeenCalledTimes(1);
+    expect(onError).not.toHaveBeenCalled();
+    expect(setSession).not.toHaveBeenCalled();
+    expect(exchange).not.toHaveBeenCalled();
+
+    exchange.mockResolvedValue({ error: null });
+    await handleDeepLinkUrl(`${NATIVE_AUTH_CALLBACK}?code=xyz`, { onRecovery: jest.fn(), onError, onPagamentoRetorno });
+    expect(exchange).toHaveBeenCalledWith('xyz');
+    expect(onPagamentoRetorno).toHaveBeenCalledTimes(1);
+  });
+
+  test('[AUT-066] landing page usa o arquivo embarcado no app e a rota amigável na web', () => {
+    expect(landingPageUrl(true)).toBe('/conheca.html');
+    expect(landingPageUrl(false)).toBe('/conheca');
   });
 });

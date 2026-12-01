@@ -1659,6 +1659,22 @@
           "behavior": "negative"
         },
         {
+          "key": "AUT-065",
+          "title": "retorno do Mercado Pago abre o app sem tocar na sessão de autenticação",
+          "rf": [
+            "RF039"
+          ],
+          "file": "src/lib/__tests__/deepLink.test.ts"
+        },
+        {
+          "key": "AUT-066",
+          "title": "landing page usa o arquivo embarcado no app e a rota amigável na web",
+          "rf": [
+            "RF009"
+          ],
+          "file": "src/lib/__tests__/deepLink.test.ts"
+        },
+        {
           "key": "AUT-040",
           "title": "validarPeriodoAluguel bloqueia datas no passado, inexistentes, duração excessiva e sobreposição",
           "rf": [

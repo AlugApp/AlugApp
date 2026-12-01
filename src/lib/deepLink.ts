@@ -10,7 +10,25 @@ import { supabase } from './supabaseClient';
 
 export const NATIVE_AUTH_CALLBACK = 'com.alugapp.app://auth-callback';
 
+/**
+ * Retorno do Checkout Pro do Mercado Pago para o app. O pagamento é feito no navegador
+ * do sistema; ao final, mp-retorno-checkout (origem=app) leva a /retorno-pagamento.html,
+ * que reabre o app por este endereço. Não carrega nenhum dado do pagamento (Zero Trust):
+ * o status real chega pelo webhook e pelo Realtime.
+ */
+export const NATIVE_PAGAMENTO_RETORNO = 'com.alugapp.app://pagamento-retorno';
+
 export const isNativeApp = (): boolean => Capacitor.isNativePlatform();
+
+/** Endereço da landing page: no app o rewrite da Vercel (/conheca) não existe, usa o arquivo embarcado. */
+export function landingPageUrl(native: boolean = isNativeApp()): string {
+  return native ? '/conheca.html' : '/conheca';
+}
+
+/** true se a URL recebida pelo app é o retorno do checkout do Mercado Pago. */
+export function isPagamentoRetorno(url: string): boolean {
+  return !!url && url.toLowerCase().startsWith(NATIVE_PAGAMENTO_RETORNO);
+}
 
 /** URL de retorno do login com Google (web: REACT_APP_SITE_URL ou a origem atual). */
 export function oauthRedirectUrl(native: boolean = isNativeApp()): string {
@@ -66,6 +84,17 @@ export interface DeepLinkHandlers {
   onRecovery: () => void;
   /** Chamado com uma mensagem amigável quando o link é inválido/expirado. */
   onError: (message: string) => void;
+  /** Chamado quando o usuário volta do checkout do Mercado Pago. */
+  onPagamentoRetorno?: () => void;
+}
+
+/** Despacha uma URL recebida pelo app (retorno de pagamento ou de autenticação). */
+export async function handleDeepLinkUrl(url: string, handlers: DeepLinkHandlers): Promise<boolean> {
+  if (isPagamentoRetorno(url)) {
+    handlers.onPagamentoRetorno?.();
+    return true;
+  }
+  return handleAuthCallbackUrl(url, handlers);
 }
 
 export function mensagemErroLink(cb: AuthCallback): string {
@@ -101,10 +130,10 @@ export function initDeepLinks(handlers: DeepLinkHandlers): () => void {
 
   let ativo = true;
   const listener = App.addListener('appUrlOpen', ({ url }) => {
-    if (ativo) handleAuthCallbackUrl(url, handlers);
+    if (ativo) handleDeepLinkUrl(url, handlers);
   });
   App.getLaunchUrl().then((launch) => {
-    if (ativo && launch?.url) handleAuthCallbackUrl(launch.url, handlers);
+    if (ativo && launch?.url) handleDeepLinkUrl(launch.url, handlers);
   });
 
   return () => {

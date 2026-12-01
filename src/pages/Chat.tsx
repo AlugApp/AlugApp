@@ -10,6 +10,7 @@ import {
   STATUS_TERMINAIS,
 } from '../lib/aluguel';
 import { iniciarPagamentoMercadoPago, solicitarEstornoMercadoPago } from '../lib/pagamentos';
+import { isNativeApp } from '../lib/deepLink';
 import {
   agruparMensagensPorDia,
   formatarDataHoraCompleta,
@@ -365,7 +366,8 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements }: 
     setPayingSolId(idsolicitacao);
     setActionError(null);
 
-    const { data, error } = await iniciarPagamentoMercadoPago(idsolicitacao);
+    const nativo = isNativeApp();
+    const { data, error } = await iniciarPagamentoMercadoPago(idsolicitacao, nativo ? 'app' : 'web');
     if (error || !data?.checkout_url) {
       setActionError(error || 'Não foi possível gerar o link de pagamento.');
       setPayingSolId(null);
@@ -373,6 +375,10 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements }: 
     }
 
     setCheckoutLinks((prev) => ({ ...prev, [idsolicitacao]: data.checkout_url }));
+    if (nativo) {
+      // No app o checkout abre no navegador do sistema e volta por deep link ao terminar.
+      setActionSuccess('Checkout aberto no navegador. Ao concluir o pagamento, você volta automaticamente para o AlugApp.');
+    }
     window.open(data.checkout_url, '_blank', 'noopener,noreferrer');
     setPayingSolId(null);
   };
