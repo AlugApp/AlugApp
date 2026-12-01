@@ -2,6 +2,7 @@
   "buildCommand": "CI=false npm run build",
   "outputDirectory": "build",
   "framework": "create-react-app",
+  "rewrites": [{ "source": "/conheca", "destination": "/conheca.html" }],
   "headers": [
     {
       "source": "/(.*)",

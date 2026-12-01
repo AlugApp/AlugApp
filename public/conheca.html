@@ -3,97 +3,216 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>AlugApp: alugue o que você precisa, ganhe com o que está parado</title>
-<meta name="description" content="AlugApp conecta quem tem itens parados em casa a quem precisa deles por poucos dias." />
+<title>AlugApp: alugue de quem está perto e ganhe com o que está parado</title>
+<meta name="description" content="Alugue ferramentas, eletrônicos, itens de esporte e móveis de pessoas perto de você, ou anuncie o que está parado em casa e faça uma renda extra." />
+<meta name="theme-color" content="#1d4ed8" />
+<link rel="canonical" href="https://alugapp.vercel.app/conheca" />
+<meta property="og:type" content="website" />
+<meta property="og:locale" content="pt_BR" />
+<meta property="og:site_name" content="AlugApp" />
+<meta property="og:url" content="https://alugapp.vercel.app/conheca" />
+<meta property="og:title" content="AlugApp: alugue de quem está perto" />
+<meta property="og:description" content="Use por alguns dias sem comprar, ou ganhe com o que está parado em casa." />
+<meta property="og:image" content="https://alugapp.vercel.app/conheca/compartilhar.jpg" />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta name="twitter:card" content="summary_large_image" />
 <link rel="icon" href="/Logo-AlugApp-Azul.ico" />
-<style>
-  :root { --azul:#1d4ed8; --azul-escuro:#15307a; --fundo:#f7f9fc; --texto:#1f2937; --suave:#4b5563; --linha:#e5e7eb; }
-  * { box-sizing:border-box; }
-  body { margin:0; background:var(--fundo); color:var(--texto); font:16px/1.65 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
-  .faixa { max-width:1000px; margin:0 auto; padding:0 20px; }
-  header { background:#fff; border-bottom:1px solid var(--linha); }
-  header .faixa { display:flex; align-items:center; justify-content:space-between; gap:12px; padding-top:10px; padding-bottom:10px; }
-  .marca { display:flex; align-items:center; gap:8px; font-weight:800; color:var(--azul); font-size:1.2rem; }
-  .marca img { width:44px; height:44px; }
-  a { color:var(--azul); }
-  a:focus-visible { outline:3px solid #f59e0b; outline-offset:2px; }
-  .botao { display:inline-block; padding:12px 22px; border-radius:999px; font-weight:700; text-decoration:none; background:var(--azul); color:#fff; border:2px solid var(--azul); }
-  .botao.claro { background:#fff; color:var(--azul-escuro); border-color:#fff; }
-  .botao.vazado { background:transparent; color:#fff; border-color:#fff; }
-  .capa { background:linear-gradient(135deg,var(--azul),var(--azul-escuro)); color:#fff; padding:64px 0; }
-  .capa h1 { font-size:clamp(1.9rem,5vw,3rem); line-height:1.15; margin:0 0 16px; max-width:16em; }
-  .capa p { font-size:1.12rem; max-width:34em; margin:0 0 28px; }
-  .acoes { display:flex; flex-wrap:wrap; gap:12px; }
-  section { padding:48px 0 8px; }
-  h2 { font-size:1.6rem; margin:0 0 20px; color:var(--azul-escuro); }
-  .grade { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:16px; }
-  .cartao { background:#fff; border:1px solid var(--linha); border-radius:14px; padding:20px; }
-  .cartao h3 { margin:0 0 6px; font-size:1.05rem; }
-  .cartao p, .cartao li { color:var(--suave); margin:0 0 4px; }
-  ol { margin:0; padding-left:1.2em; }
-  footer { margin-top:48px; border-top:1px solid var(--linha); padding:24px 0 40px; color:var(--suave); font-size:.92rem; }
-</style>
+<link rel="preload" href="/conheca/archivo.woff2" as="font" type="font/woff2" crossorigin />
+<link rel="stylesheet" href="/conheca/estilo.css" />
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"WebSite","name":"AlugApp","url":"https://alugapp.vercel.app/conheca","inLanguage":"pt-BR","description":"Aluguel de itens entre pessoas próximas."}
+</script>
+<script>document.documentElement.classList.add('js'); document.documentElement.dataset.ver = location.hash === '#anunciar' ? 'anunciar' : 'alugar';</script>
+<script src="/conheca/pagina.js" defer></script>
 </head>
 <body>
-<header>
+<a class="pular" href="#conteudo">Pular para o conteúdo</a>
+
+<header class="topo">
   <div class="faixa">
-    <span class="marca"><img src="/AlugApp-Azul.png" alt="" />AlugApp</span>
-    <a class="botao" href="/">Entrar</a>
+    <a class="marca" href="/conheca"><img src="/AlugApp-Branco.png" alt="" width="40" height="40" />AlugApp</a>
+    <nav aria-label="Seções">
+      <a href="#como-funciona">Como funciona</a>
+      <a href="#categorias">Categorias</a>
+      <a href="#perguntas">Perguntas</a>
+    </nav>
+    <div class="conta">
+      <a class="entrar" href="/">Entrar</a>
+      <a class="botao amarelo" href="/?cadastro">Criar conta</a>
+    </div>
   </div>
 </header>
 
-<main>
-  <div class="capa">
+<main id="conteudo">
+  <section class="abertura" aria-labelledby="titulo">
     <div class="faixa">
-      <h1>Alugue o que você precisa. Ganhe com o que está parado.</h1>
-      <p>O AlugApp conecta quem tem ferramentas, eletrônicos, itens de festa e de esporte guardados em casa a quem precisa deles por poucos dias.</p>
+      <div class="chamada">
+        <div class="chave" role="group" aria-label="O que você quer fazer?">
+          <button type="button" data-escolher="alugar" aria-pressed="true">Quero alugar</button>
+          <button type="button" data-escolher="anunciar" aria-pressed="false">Quero anunciar</button>
+        </div>
+        <h1 id="titulo">
+          <span data-publico="alugar">Use&nbsp;hoje. Não precisa comprar.</span>
+          <span data-publico="anunciar">Está&nbsp;parado? Pode&nbsp;render.</span>
+        </h1>
+        <p class="apoio" data-publico="alugar">Encontre ferramentas, eletrônicos, bicicletas e móveis de pessoas perto de você e alugue só pelos dias em que for usar.</p>
+        <p class="apoio" data-publico="anunciar">Anuncie o que passa o ano no armário, defina o valor e as datas, e escolha quais pedidos aceitar.</p>
+        <div class="acoes">
+          <a class="botao amarelo grande" href="/?cadastro">
+            <span data-publico="alugar">Criar conta e procurar</span>
+            <span data-publico="anunciar">Criar conta e anunciar</span>
+          </a>
+          <a class="botao contorno grande" href="/">Já tenho conta</a>
+        </div>
+        <p class="nota">Funciona no navegador. App Android em teste fechado.</p>
+      </div>
+
+      <ul class="vitrine" aria-label="Exemplos de itens">
+        <li class="peca peca-a">
+          <img src="/conheca/fotos/furadeira.webp" alt="Furadeira sem fio amarela e preta" width="800" height="675" fetchpriority="high" />
+          <p class="etiqueta"><strong>Furadeira</strong>
+            <span data-publico="alugar">Para pendurar os quadros no sábado.</span>
+            <span data-publico="anunciar">Guardada desde a última obra.</span></p>
+        </li>
+        <li class="peca peca-b">
+          <img src="/conheca/fotos/camera.webp" alt="Câmera fotográfica analógica" width="700" height="700" />
+          <p class="etiqueta"><strong>Câmera</strong>
+            <span data-publico="alugar">Para o passeio do fim de semana.</span>
+            <span data-publico="anunciar">Sai da gaveta duas vezes ao ano.</span></p>
+        </li>
+        <li class="peca peca-c">
+          <img src="/conheca/fotos/bicicleta.webp" alt="Bicicleta branca encostada em um muro escuro" width="1000" height="667" />
+          <p class="etiqueta"><strong>Bicicleta</strong>
+            <span data-publico="alugar">Para a visita que chegou sem uma.</span>
+            <span data-publico="anunciar">Ocupa a garagem a semana toda.</span></p>
+        </li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="vantagens faixa" aria-labelledby="t-vantagens">
+    <h2 id="t-vantagens">
+      <span data-publico="alugar">Comprar ou alugar por uns dias?</span>
+      <span data-publico="anunciar">Deixar parado ou anunciar?</span>
+    </h2>
+    <table class="comparativo" data-publico="alugar">
+      <caption class="so-leitor">Comparação entre comprar e alugar</caption>
+      <thead><tr><td></td><th scope="col">Comprando</th><th scope="col">Alugando no AlugApp</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Quanto você gasta</th><td>O preço inteiro, mesmo para usar uma vez</td><td>O valor do período: dia, semana ou mês</td></tr>
+        <tr><th scope="row">Depois do uso</th><td>Mais uma coisa para guardar</td><td>Volta para quem anunciou</td></tr>
+        <tr><th scope="row">Onde conseguir</th><td>Loja ou entrega</td><td>Alguém por perto, com filtro de 1 a 10 km</td></tr>
+      </tbody>
+    </table>
+    <table class="comparativo" data-publico="anunciar">
+      <caption class="so-leitor">Comparação entre deixar o item parado e anunciar</caption>
+      <thead><tr><td></td><th scope="col">Parado em casa</th><th scope="col">Anunciado no AlugApp</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">O que ele rende</th><td>Nada</td><td>Renda extra quando alguém aluga, no valor que você definiu</td></tr>
+        <tr><th scope="row">Quem decide</th><td>Não há o que decidir</td><td>Você marca as datas livres e aceita ou recusa cada pedido</td></tr>
+        <tr><th scope="row">Quem vê</th><td>Só quem mora com você</td><td>Pessoas por perto que procuram justamente isso</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section id="como-funciona" class="passos" aria-labelledby="t-passos">
+    <div class="faixa">
+      <div>
+        <h2 id="t-passos">Como funciona</h2>
+        <ol data-publico="alugar">
+          <li><h3>Procure</h3><p>Busque por nome ou categoria e filtre por preço e distância.</p></li>
+          <li><h3>Peça o período</h3><p>Veja as datas livres e envie o pedido a quem anunciou.</p></li>
+          <li><h3>Combine pelo chat</h3><p>Acertem horário e local de retirada sem sair do app.</p></li>
+          <li><h3>Receba e confira</h3><p>Registre o recebimento com uma foto do item.</p></li>
+          <li><h3>Devolva e avalie</h3><p>Ao terminar, os dois lados podem se avaliar.</p></li>
+        </ol>
+        <ol data-publico="anunciar">
+          <li><h3>Fotografe e publique</h3><p>Informe categoria, estado do item e o valor da diária. Semana e mês são calculados com o desconto que você escolher.</p></li>
+          <li><h3>Marque as datas</h3><p>Bloqueie os dias em que o item não está disponível.</p></li>
+          <li><h3>Escolha os pedidos</h3><p>Aceite ou recuse e combine a entrega pelo chat.</p></li>
+          <li><h3>Registre antes de entregar</h3><p>Fotografe o estado do item antes que ele saia da sua casa.</p></li>
+          <li><h3>Receba de volta e avalie</h3><p>Confirme a devolução e avalie quem alugou.</p></li>
+        </ol>
+      </div>
+      <figure class="aparelho">
+        <img data-publico="alugar" src="/conheca/telas/item.webp" alt="Tela do app com os detalhes de uma furadeira: valores por dia, semana e mês e o botão Alugar" width="600" height="1231" loading="lazy" />
+        <img data-publico="anunciar" src="/conheca/telas/anunciar.webp" alt="Tela do app para criar um anúncio, com fotos, título, categoria e estado do item" width="600" height="1231" loading="lazy" />
+        <figcaption>Tela do aplicativo com dados de exemplo.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section id="categorias" class="categorias faixa" aria-labelledby="t-categorias">
+    <h2 id="t-categorias">Cinco categorias para procurar e anunciar</h2>
+    <ul>
+      <li><img src="/conheca/fotos/furadeira.webp" alt="" width="800" height="675" loading="lazy" /><h3>Ferramentas</h3><p>Furadeira, escada, lixadeira.</p></li>
+      <li><img src="/conheca/fotos/camera.webp" alt="" width="700" height="700" loading="lazy" /><h3>Eletrônicos</h3><p>Câmera, projetor, caixa de som.</p></li>
+      <li><img src="/conheca/fotos/bicicleta.webp" alt="" width="1000" height="667" loading="lazy" /><h3>Esportes</h3><p>Bicicleta, prancha, patins.</p></li>
+      <li><img src="/conheca/fotos/poltrona.webp" alt="" width="800" height="706" loading="lazy" /><h3>Móveis</h3><p>Poltrona, mesa dobrável, cadeiras.</p></li>
+      <li><img src="/conheca/fotos/barraca.webp" alt="" width="900" height="600" loading="lazy" /><h3>Outros</h3><p>Barraca, malas, itens de festa.</p></li>
+    </ul>
+    <p class="observacao">Os itens acima são exemplos do que cabe em cada categoria. A oferta depende do que estiver anunciado perto de você.</p>
+  </section>
+
+  <section class="busca" aria-labelledby="t-busca">
+    <div class="faixa">
+      <div>
+        <h2 id="t-busca">Mostre só o que está perto de você</h2>
+        <p>Ative a localização e filtre os anúncios a até 1, 3, 5 ou 10 km. Menos deslocamento para retirar e devolver.</p>
+        <p>Ordene por mais recentes, menor preço, maior preço ou nome.</p>
+        <a class="botao amarelo grande" href="/?cadastro">Procurar perto de mim</a>
+      </div>
+      <figure class="aparelho">
+        <img src="/conheca/telas/busca.webp" alt="Tela inicial do app com a busca, o botão de filtros e a lista de itens disponíveis" width="600" height="1231" loading="lazy" />
+        <figcaption>Tela do aplicativo com dados de exemplo.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section class="confianca faixa" aria-labelledby="t-confianca">
+    <h2 id="t-confianca">Emprestar pede cuidado. O app ajuda a registrar tudo.</h2>
+    <dl>
+      <div><dt>Foto do estado do item</dt><dd>Antes da entrega e no recebimento. Na devolução, a foto é opcional.</dd></div>
+      <div><dt>Avaliações dos dois lados</dt><dd>Depois do aluguel, quem anunciou e quem alugou se avaliam.</dd></div>
+      <div><dt>Conversa dentro do app</dt><dd>O histórico fica registrado e palavras ofensivas são ocultadas.</dd></div>
+      <div><dt>Verificação em duas etapas</dt><dd>Você pode proteger a conta com um aplicativo autenticador.</dd></div>
+      <div><dt>CPF criptografado</dt><dd>O número fica cifrado no banco de dados.</dd></div>
+    </dl>
+  </section>
+
+  <section id="perguntas" class="perguntas faixa" aria-labelledby="t-perguntas">
+    <h2 id="t-perguntas">Perguntas frequentes</h2>
+    <div>
+      <details><summary>Preciso morar em um condomínio?</summary><p>Não. O AlugApp é para qualquer pessoa que queira alugar ou anunciar para quem está por perto.</p></details>
+      <details><summary>Como entro?</summary><p>Com e-mail e senha ou com sua conta Google. Quem entra com o Google completa o cadastro no primeiro acesso.</p></details>
+      <details><summary>Posso recusar um pedido?</summary><p>Sim. Cada pedido espera a sua resposta, e você também pode bloquear datas no calendário do item.</p></details>
+      <details><summary>Dá para alugar por mais de um dia?</summary><p>Sim. Cada anúncio tem valores por dia, semana e mês.</p></details>
+      <details><summary>Existe aplicativo para celular?</summary><p>Há um app Android em teste fechado na Google Play, disponível para quem participa do teste. No navegador, qualquer celular funciona.</p></details>
+      <details><summary>O que acontece com os meus dados?</summary><p>Está tudo descrito na <a href="/politica-privacidade.html">Política de Privacidade</a>.</p></details>
+    </div>
+  </section>
+
+  <section class="fechamento" aria-labelledby="t-fim">
+    <div class="faixa">
+      <h2 id="t-fim">Alguém perto de você tem. Ou está procurando o que você tem.</h2>
       <div class="acoes">
-        <a class="botao claro" href="/">Usar no navegador</a>
-        <a class="botao vazado" href="https://play.google.com/apps/testing/com.alugapp.app">Android (teste fechado)</a>
+        <a class="botao amarelo grande" href="/?cadastro">Criar conta</a>
+        <a class="botao contorno grande" href="https://play.google.com/apps/testing/com.alugapp.app" rel="noopener">Entrar no teste Android</a>
       </div>
     </div>
-  </div>
-
-  <div class="faixa">
-    <section aria-labelledby="como">
-      <h2 id="como">Como funciona</h2>
-      <div class="grade">
-        <div class="cartao">
-          <h3>Para quem quer alugar</h3>
-          <ol>
-            <li>Busque o item, perto de você se quiser.</li>
-            <li>Escolha o período e envie o pedido.</li>
-            <li>Combine os detalhes pelo chat.</li>
-            <li>Registre o recebimento com uma foto.</li>
-          </ol>
-        </div>
-        <div class="cartao">
-          <h3>Para quem quer anunciar</h3>
-          <ol>
-            <li>Publique o item com fotos e valor da diária.</li>
-            <li>Marque as datas em que ele não está disponível.</li>
-            <li>Aceite ou recuse os pedidos.</li>
-            <li>Acompanhe os aluguéis no seu painel.</li>
-          </ol>
-        </div>
-      </div>
-    </section>
-
-    <section aria-labelledby="confianca">
-      <h2 id="confianca">Feito para dar confiança</h2>
-      <div class="grade">
-        <div class="cartao"><h3>Fotos do item</h3><p>O estado é fotografado antes da entrega e no recebimento. Na devolução, a foto é opcional.</p></div>
-        <div class="cartao"><h3>Avaliações</h3><p>Depois do aluguel, locador e locatário se avaliam.</p></div>
-        <div class="cartao"><h3>Chat com moderação</h3><p>Palavras ofensivas são ocultadas automaticamente.</p></div>
-        <div class="cartao"><h3>Verificação em duas etapas</h3><p>Você pode proteger a conta com um aplicativo autenticador.</p></div>
-      </div>
-    </section>
-
-    <footer>
-      <p>AlugApp é um Projeto Integrador do curso de Ciência da Computação do CEUB.</p>
-      <p><a href="https://www.instagram.com/alugapp.rent/">Instagram</a> · <a href="/politica-privacidade.html">Política de Privacidade</a></p>
-    </footer>
-  </div>
+  </section>
 </main>
+
+<footer class="rodape">
+  <div class="faixa">
+    <p>AlugApp é um Projeto Integrador do curso de Ciência da Computação do CEUB.</p>
+    <ul>
+      <li><a href="https://www.instagram.com/alugapp.rent/" rel="noopener">Instagram</a></li>
+      <li><a href="/politica-privacidade.html">Política de Privacidade</a></li>
+      <li><a href="/conheca/creditos.html">Créditos das fotos</a></li>
+    </ul>
+  </div>
+</footer>
 </body>
 </html>
