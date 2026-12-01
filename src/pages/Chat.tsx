@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useCallback, useRef, useMemo } from 'react';
 import { supabase } from '../lib/supabaseClient';
+import { ouvirSolicitacoes } from '../lib/realtime';
 import { useAuth } from '../contexts/AuthContext';
 import { censurarTexto } from '../lib/censura';
 import {
@@ -211,20 +212,9 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements }: 
   // Realtime para mudanças de status/novas solicitações (M8)
   useEffect(() => {
     if (!profile?.id) return;
-    const solChannel = supabase
-      .channel(`chat-sols-realtime-${profile.id}`)
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'solicitacao_aluguel' },
-        (payload) => {
-          const rec = (payload.new || payload.old) as any;
-          if (!rec) return;
-          if (rec.idlocador === profile.id || rec.idlocatario === profile.id) {
-            load(true);
-          }
-        }
-      )
-      .subscribe();
+    const solChannel = supabase.channel(`chat-sols-realtime-${profile.id}`);
+    ouvirSolicitacoes(solChannel, profile.id, () => load(true));
+    solChannel.subscribe();
 
     return () => {
       supabase.removeChannel(solChannel);

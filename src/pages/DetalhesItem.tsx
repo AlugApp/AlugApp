@@ -10,6 +10,7 @@ import {
   validarPeriodoAluguel,
 } from "../lib/aluguel";
 import { censurarTexto } from "../lib/censura";
+import AvaliacoesUsuario from "../components/AvaliacoesUsuario";
 import { ArrowLeft, Star, MessageSquare, Package, ShoppingBag, ChevronLeft, ChevronRight, CheckCircle, XCircle, Calendar } from "lucide-react";
 
 interface DetalhesProps {
@@ -119,6 +120,7 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat }: DetalhesProps
   const [fotoIndex, setFotoIndex] = useState(0);
   const [owner, setOwner] = useState<any>(null);
   const [ownerRating, setOwnerRating] = useState<number | null>(null);
+  const [ownerRatingCount, setOwnerRatingCount] = useState(0);
   const [reservasAtivas, setReservasAtivas] = useState<ReservaAtiva[]>([]);
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState<"info" | "indisponibilidade" | "regras">("info");
@@ -172,6 +174,7 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat }: DetalhesProps
           if (ratings && ratings.length > 0) {
             const avg = ratings.reduce((s: number, r: any) => s + r.nota, 0) / ratings.length;
             setOwnerRating(Math.round(avg * 10) / 10);
+            setOwnerRatingCount(ratings.length);
           }
         }
       }
@@ -421,6 +424,9 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat }: DetalhesProps
                     <span className="text-gray-800 font-semibold">
                       {ownerRating !== null ? ownerRating : "Sem avaliações"}
                     </span>
+                    {ownerRating !== null && (
+                      <span>({ownerRatingCount} {ownerRatingCount === 1 ? "avaliação" : "avaliações"})</span>
+                    )}
                   </div>
                 </div>
 
@@ -531,6 +537,13 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat }: DetalhesProps
                         </span>
                       ))}
                     </div>
+                  </div>
+                )}
+
+                {/* Avaliações do proprietário */}
+                {owner?.id && (
+                  <div className="flex-shrink-0">
+                    <AvaliacoesUsuario idUsuario={owner.id} />
                   </div>
                 )}
               </div>
