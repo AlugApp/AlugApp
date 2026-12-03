@@ -35,8 +35,8 @@ function lerSessao<T extends string>(chave: string, validos: readonly T[], padra
 
 const VISUAL_GRUPO: Record<GrupoPagamento, { icone: React.ElementType; cls: string; rotulo: string }> = {
   aprovado: { icone: CircleCheck, cls: 'bg-green-100 text-green-700', rotulo: 'Pago' },
-  pendente: { icone: Clock, cls: 'bg-amber-100 text-amber-700', rotulo: 'Pagamento pendente' },
-  recusado: { icone: CircleX, cls: 'bg-red-100 text-red-700', rotulo: 'Pagamento recusado' },
+  pendente: { icone: Clock, cls: 'bg-amber-100 text-amber-700', rotulo: 'Pgto. pendente' },
+  recusado: { icone: CircleX, cls: 'bg-red-100 text-red-700', rotulo: 'Pgto. recusado' },
   estornado: { icone: RotateCcw, cls: 'bg-emerald-100 text-emerald-700', rotulo: 'Estornado' },
 };
 
@@ -300,7 +300,12 @@ export default function Historico({ onGoBack, onAbrirConversa, onOpenItem, onGoH
                   aba === a ? 'border-blue-600 text-blue-600' : 'border-transparent text-gray-500 hover:text-gray-700'
                 }`}
               >
-                {a === 'alugueis' ? 'Aluguéis' : 'Tentativas e pagamentos'}
+                {a === 'alugueis' ? 'Aluguéis' : (
+                  <>
+                    <span className="sm:hidden">Pagamentos</span>
+                    <span className="hidden sm:inline">Tentativas e pagamentos</span>
+                  </>
+                )}
                 <span className="ml-1 text-xs text-gray-400">
                   ({a === 'alugueis' ? alugueisDoPapel.length : pagamentosDoPapel.length})
                 </span>
@@ -350,7 +355,7 @@ export default function Historico({ onGoBack, onAbrirConversa, onOpenItem, onGoH
                   <Kpi rotulo="Tentativas" valor={resumo.tentativas} icone={Receipt} cor="bg-blue-100 text-blue-700"
                     detalhe={`${resumo.pendentes} pendente${resumo.pendentes === 1 ? '' : 's'}`} />
                   <Kpi rotulo="Aprovadas" valor={resumo.aprovadas} icone={CircleCheck} cor="bg-green-100 text-green-700" />
-                  <Kpi rotulo="Recusadas ou canceladas" valor={resumo.recusadas} icone={CircleX} cor="bg-red-100 text-red-700" />
+                  <Kpi rotulo="Recusadas" valor={resumo.recusadas} icone={CircleX} cor="bg-red-100 text-red-700" detalhe="Inclui canceladas e expiradas" />
                   <Kpi rotulo="Estornado" valor={formatarCentavos(resumo.estornadoCentavos)} icone={RotateCcw} cor="bg-emerald-100 text-emerald-700"
                     detalhe={`Líquido: ${formatarCentavos(resumo.liquidoCentavos)}`} />
                 </>
@@ -367,7 +372,7 @@ export default function Historico({ onGoBack, onAbrirConversa, onOpenItem, onGoH
                     type="search"
                     value={busca}
                     onChange={(e) => setBusca(e.target.value)}
-                    placeholder={aba === 'alugueis' ? 'Buscar por item, pessoa ou nº do pedido' : 'Buscar por item, pessoa ou nº no Mercado Pago'}
+                    placeholder={aba === 'alugueis' ? 'Buscar por item, pessoa ou nº do pedido' : 'Buscar por item, pessoa ou nº do pagamento'}
                     className="w-full bg-gray-50 border border-gray-200 rounded-xl pl-9 pr-3 py-2.5 text-sm text-gray-800 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
                   />
                 </label>
@@ -485,17 +490,17 @@ export default function Historico({ onGoBack, onAbrirConversa, onOpenItem, onGoH
                               <p className="text-sm font-semibold text-gray-900 truncate">{s.item_nome}</p>
                               <p className="text-xs text-gray-500 truncate">{outraParte}: {s.outra_parte_nome}</p>
                             </div>
-                            <p className="text-xs text-gray-600 mt-0.5 md:mt-0 flex items-center gap-1 min-w-0">
-                              <CalendarDays className="w-3.5 h-3.5 flex-shrink-0 text-gray-400" aria-hidden="true" />
-                              <span className="truncate">
+                            <p className="text-xs text-gray-600 mt-0.5 md:mt-0 flex items-start gap-1 min-w-0">
+                              <CalendarDays className="w-3.5 h-3.5 flex-shrink-0 text-gray-400 mt-px" aria-hidden="true" />
+                              <span>
                                 {formatarDataCurta(s.data_inicio_prevista)} → {formatarDataCurta(s.data_fim_prevista)}
-                                <span className="text-gray-400"> · {dias} {dias === 1 ? 'dia' : 'dias'}</span>
+                                <span className="text-gray-400 whitespace-nowrap"> · {dias} {dias === 1 ? 'dia' : 'dias'}</span>
                               </span>
                             </p>
                             <div className="mt-0.5 md:mt-0 flex items-center gap-2 md:flex-col md:items-end md:gap-0.5">
                               <span className="text-sm font-bold text-blue-700">{formatarReais(s.valor_total_previsto)}</span>
                               {situacao && IconeSituacao && (
-                                <span className={`inline-flex items-center gap-1 text-[11px] font-medium px-1.5 py-0.5 rounded ${VISUAL_GRUPO[situacao].cls}`}>
+                                <span className={`inline-flex items-center gap-1 text-[11px] font-medium px-1.5 py-0.5 rounded whitespace-nowrap ${VISUAL_GRUPO[situacao].cls}`}>
                                   <IconeSituacao className="w-3 h-3" aria-hidden="true" />
                                   {VISUAL_GRUPO[situacao].rotulo}
                                 </span>
@@ -542,7 +547,7 @@ export default function Historico({ onGoBack, onAbrirConversa, onOpenItem, onGoH
                                       : 'Nenhuma tentativa de pagamento registrada.'}
                                 </p>
                               ) : (
-                                <ol className="divide-y divide-gray-200 bg-white rounded-xl border border-gray-200 px-3">
+                                <ol className="divide-y divide-gray-200 bg-white rounded-xl border border-gray-200 px-3 lg:max-w-3xl">
                                   {tentativas.map((p, i) => <Tentativa key={p.mp_payment_id || `${s.idsolicitacao}-${i}`} p={p} />)}
                                 </ol>
                               )}
@@ -618,7 +623,7 @@ export default function Historico({ onGoBack, onAbrirConversa, onOpenItem, onGoH
                               <p className="text-xs text-gray-500 truncate">{outraParte}: {s?.outra_parte_nome ?? '—'}</p>
                             </div>
                             <div className="min-w-0 mt-0.5 md:mt-0 text-xs text-gray-600 space-y-0.5">
-                              <p className="truncate">
+                              <p>
                                 {formatarFormaPagamentoMP(p.metodo_pagamento, p.tipo_pagamento, p.cartao_ultimos4)} · {formatarDataHora(dataPagamento(p))}
                               </p>
                               {motivo && grupo !== 'aprovado' && (
