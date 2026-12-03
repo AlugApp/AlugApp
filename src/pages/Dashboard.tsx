@@ -1,16 +1,16 @@
-import React, { useEffect, useState, useCallback } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "../lib/supabaseClient";
 import { useAuth } from "../contexts/AuthContext";
+import { ouvirSolicitacoes } from "../lib/realtime";
+import { precisaAcaoUsuario, STATUS_ALUGUEL_CONFIG } from "../lib/aluguel";
 import {
-  diferencaDiasISO,
-  precisaAcaoUsuario,
-  STATUS_ALUGUEL_CONFIG,
-  STATUS_DASHBOARD_ATIVOS,
-} from "../lib/aluguel";
+  AluguelDashboard, FiltroSituacao, FiltrosDashboard, MetricaSerie, PapelDashboard, Periodo, PontoSerie,
+  MESES, ROTULOS_SITUACAO, anosDisponiveis, calcularIndicadores, deslocarPeriodo, filtrarAlugueis,
+  formatarMoeda, formatarMoedaCompacta, formatarPercentual, opcoesDeFiltro, periodoAnterior, periodoPadrao,
+  ranking, resumoPorAno, rotuloPeriodo, serieTemporal, variacao, chaveMes,
+} from "../lib/dashboard";
 import {
-  BarChart2, TrendingUp, TrendingDown,
-  DollarSign, Package, Clock, Star, AlertCircle,
-  CheckCircle, XCircle, Calendar, ArrowUpRight, ArrowDownRight,
+  ChevronLeft, ChevronRight, SlidersHorizontal, X, ArrowUpRight, ArrowDownRight, RefreshCw, CircleAlert,
 } from "lucide-react";
 
 interface DashboardProps {
@@ -18,493 +18,841 @@ interface DashboardProps {
   onGoToPerfil: () => void;
   onGoToMyAnnouncements: () => void;
   onGoToChat: () => void;
+  onAbrirConversa?: (idsolicitacao: number) => void;
 }
 
-interface Solicitacao {
-  idsolicitacao: number;
-  iditem: number | null;
-  idlocador: number;
-  idlocatario: number;
-  data_inicio_prevista: string;
-  data_fim_prevista: string;
-  valor_total_previsto: number;
-  status: string;
-  eh_moderacao?: boolean;
-  item?: { nome: string; idcategoria: number; categoria?: { nome_categoria: string } };
-  locador_user?: { fullName: string };
-  locatario_user?: { fullName: string };
+interface AluguelComPessoa extends AluguelDashboard {
+  outra_parte: string;
 }
 
-const fmtBRL = (v: number) =>
-  new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(v);
+const CHAVE = "dash_";
+const POR_PAGINA = 8;
 
-const fmtDate = (d: string) =>
-  new Date(d + "T12:00:00").toLocaleDateString("pt-BR");
+function lerJSON<T>(chave: string, padrao: T, valido: (v: any) => boolean): T {
+  try {
+    const v = JSON.parse(sessionStorage.getItem(CHAVE + chave) ?? "null");
+    return v !== null && valido(v) ? v : padrao;
+  } catch {
+    return padrao;
+  }
+}
+const periodoValido = (p: any) =>
+  p && ((p.tipo === "mes" && Number.isInteger(p.ano) && p.mes >= 0 && p.mes <= 11) ||
+    (p.tipo === "ano" && Number.isInteger(p.ano)) ||
+    (p.tipo === "intervalo" && /^\d{4}-\d{2}$/.test(p.de) && /^\d{4}-\d{2}$/.test(p.ate)) ||
+    p.tipo === "tudo");
 
-const MESES_ABREV = ["Jan","Fev","Mar","Abr","Mai","Jun","Jul","Ago","Set","Out","Nov","Dez"];
+const fmtData = (d: string) => new Date(d + "T12:00:00").toLocaleDateString("pt-BR");
 
-function BarChart({ data, color = "#3b82f6" }: { data: { label: string; value: number }[]; color?: string }) {
-  const max = Math.max(...data.map(d => d.value), 1);
+const COR_STATUS: Record<string, string> = {
+  pendente: "bg-amber-500", aguardando_pagamento: "bg-amber-500",
+  aprovado: "bg-blue-500", aguardando_entrega: "bg-blue-500", em_andamento: "bg-blue-500", aguardando_devolucao: "bg-blue-500",
+  concluido: "bg-emerald-500", cancelado: "bg-gray-400", rejeitado: "bg-gray-400",
+};
+
+function StatusTag({ status }: { status: string }) {
+  const rotulo = STATUS_ALUGUEL_CONFIG[status]?.label ?? status;
   return (
-    <div className="flex items-end gap-1 h-32 w-full">
-      {data.map((d, i) => (
-        <div key={i} className="flex-1 flex flex-col items-center gap-1 group">
-          <div className="relative w-full flex justify-center">
-            <div
-              className="w-full rounded-t-md transition-all duration-500 relative"
-              style={{ height: `${Math.max((d.value / max) * 112, d.value > 0 ? 4 : 0)}px`, backgroundColor: color, opacity: 0.85 }}
-            >
-              {d.value > 0 && (
-                <div className="absolute -top-6 left-1/2 -translate-x-1/2 bg-gray-800 text-white text-[9px] px-1 py-0.5 rounded whitespace-nowrap opacity-0 group-hover:opacity-100 transition-opacity z-10">
-                  {fmtBRL(d.value)}
-                </div>
-              )}
+    <span className="inline-flex items-center gap-1.5 text-xs text-gray-700 whitespace-nowrap">
+      <span className={`w-1.5 h-1.5 rounded-full ${COR_STATUS[status] ?? "bg-gray-400"}`} aria-hidden="true" />
+      {rotulo}
+    </span>
+  );
+}
+
+const cardCls = "bg-white rounded-xl border border-gray-200";
+const selectCls =
+  "bg-white border border-gray-200 rounded-lg px-2.5 py-2 text-sm text-gray-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 min-w-0";
+
+// ─── Seletor de período ───────────────────────────────────────────────────────
+
+function SeletorPeriodo({ periodo, anos, onChange }: { periodo: Periodo; anos: number[]; onChange: (p: Periodo) => void }) {
+  const hoje = new Date();
+  const tipos: { tipo: Periodo["tipo"]; rotulo: string }[] = [
+    { tipo: "mes", rotulo: "Mês" }, { tipo: "ano", rotulo: "Ano" }, { tipo: "intervalo", rotulo: "Intervalo" }, { tipo: "tudo", rotulo: "Tudo" },
+  ];
+  const listaAnos = useMemo(() => {
+    const extra = periodo.tipo === "mes" || periodo.tipo === "ano" ? [periodo.ano] : [];
+    return Array.from(new Set([...anos, hoje.getFullYear() + 1, ...extra])).sort((a, b) => b - a);
+  }, [anos, periodo]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const seta = (delta: number, rotulo: string) => (
+    <button
+      type="button"
+      aria-label={rotulo}
+      onClick={() => onChange(deslocarPeriodo(periodo, delta))}
+      className="p-2 text-gray-500 hover:text-gray-900 hover:bg-gray-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded-md"
+    >
+      {delta < 0 ? <ChevronLeft className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
+    </button>
+  );
+
+  const mesAno = (chave: string, aoMudar: (c: string) => void, rotulo: string) => {
+    const [a, m] = chave.split("-").map(Number);
+    return (
+      <span className="inline-flex items-center gap-1">
+        <select aria-label={`Mês (${rotulo})`} value={m - 1} onChange={(e) => aoMudar(chaveMes(a, Number(e.target.value)))} className={selectCls}>
+          {MESES.map((nome, i) => <option key={nome} value={i}>{nome.slice(0, 3)}</option>)}
+        </select>
+        <select aria-label={`Ano (${rotulo})`} value={a} onChange={(e) => aoMudar(chaveMes(Number(e.target.value), m - 1))} className={selectCls}>
+          {listaAnos.map((y) => <option key={y} value={y}>{y}</option>)}
+        </select>
+      </span>
+    );
+  };
+
+  const ehAtual =
+    (periodo.tipo === "mes" && periodo.ano === hoje.getFullYear() && periodo.mes === hoje.getMonth()) ||
+    (periodo.tipo === "ano" && periodo.ano === hoje.getFullYear());
+
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <div role="group" aria-label="Tipo de período" className="inline-flex rounded-lg border border-gray-200 bg-white p-0.5">
+        {tipos.map(({ tipo, rotulo }) => (
+          <button
+            key={tipo}
+            type="button"
+            aria-pressed={periodo.tipo === tipo}
+            onClick={() => periodo.tipo !== tipo && onChange(periodoPadrao(hoje, tipo))}
+            className={`px-3 py-1.5 text-sm rounded-md transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+              periodo.tipo === tipo ? "bg-gray-900 text-white" : "text-gray-600 hover:text-gray-900"
+            }`}
+          >
+            {rotulo}
+          </button>
+        ))}
+      </div>
+
+      {periodo.tipo === "mes" && (
+        <div className="inline-flex items-center rounded-lg border border-gray-200 bg-white">
+          {seta(-1, "Mês anterior")}
+          <select aria-label="Mês" value={periodo.mes} onChange={(e) => onChange({ ...periodo, mes: Number(e.target.value) })} className="bg-transparent py-2 text-sm text-gray-900 font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded">
+            {MESES.map((nome, i) => <option key={nome} value={i}>{nome}</option>)}
+          </select>
+          <select aria-label="Ano" value={periodo.ano} onChange={(e) => onChange({ ...periodo, ano: Number(e.target.value) })} className="bg-transparent py-2 pl-1 text-sm text-gray-900 font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded">
+            {listaAnos.map((y) => <option key={y} value={y}>{y}</option>)}
+          </select>
+          {seta(1, "Próximo mês")}
+        </div>
+      )}
+
+      {periodo.tipo === "ano" && (
+        <div className="inline-flex items-center rounded-lg border border-gray-200 bg-white">
+          {seta(-1, "Ano anterior")}
+          <select aria-label="Ano" value={periodo.ano} onChange={(e) => onChange({ tipo: "ano", ano: Number(e.target.value) })} className="bg-transparent px-1 py-2 text-sm text-gray-900 font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded">
+            {listaAnos.map((y) => <option key={y} value={y}>{y}</option>)}
+          </select>
+          {seta(1, "Próximo ano")}
+        </div>
+      )}
+
+      {periodo.tipo === "intervalo" && (
+        <div className="flex flex-wrap items-center gap-2 text-sm text-gray-500">
+          <span>De</span>
+          {mesAno(periodo.de, (de) => onChange({ ...periodo, de }), "início")}
+          <span>até</span>
+          {mesAno(periodo.ate, (ate) => onChange({ ...periodo, ate }), "fim")}
+        </div>
+      )}
+
+      {(periodo.tipo === "mes" || periodo.tipo === "ano") && !ehAtual && (
+        <button
+          type="button"
+          onClick={() => onChange(periodoPadrao(hoje, periodo.tipo))}
+          className="text-sm text-blue-700 hover:underline px-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded"
+        >
+          {periodo.tipo === "mes" ? "Mês atual" : "Ano atual"}
+        </button>
+      )}
+    </div>
+  );
+}
+
+// ─── Indicador ────────────────────────────────────────────────────────────────
+
+function Indicador({ rotulo, valor, detalhe, delta, deltaRotulo, colorirDelta }: {
+  rotulo: string; valor: string; detalhe?: string; delta?: number | null; deltaRotulo?: string; colorirDelta?: boolean;
+}) {
+  const temDelta = delta !== undefined && delta !== null && Number.isFinite(delta);
+  const sobe = temDelta && (delta as number) > 0.05;
+  const desce = temDelta && (delta as number) < -0.05;
+  const cor = !colorirDelta ? "text-gray-500" : sobe ? "text-emerald-700" : desce ? "text-red-600" : "text-gray-500";
+  return (
+    <div className={`${cardCls} p-4 min-w-0`}>
+      <p className="text-xs font-medium text-gray-500 truncate">{rotulo}</p>
+      <p className="mt-1.5 text-xl sm:text-2xl font-semibold text-gray-900 tabular-nums truncate">{valor}</p>
+      {temDelta && (
+        <p className={`mt-1 text-xs flex items-center gap-0.5 ${cor}`}>
+          {sobe ? <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" /> : desce ? <ArrowDownRight className="w-3.5 h-3.5" aria-hidden="true" /> : null}
+          <span className="tabular-nums">{deltaRotulo}</span>
+        </p>
+      )}
+      {detalhe && <p className="mt-1 text-xs text-gray-400 truncate">{detalhe}</p>}
+    </div>
+  );
+}
+
+// ─── Gráfico de barras ────────────────────────────────────────────────────────
+
+function GraficoBarras({ pontos, metrica, onSelecionar }: {
+  pontos: PontoSerie[]; metrica: MetricaSerie; onSelecionar: (p: Periodo) => void;
+}) {
+  const [ativo, setAtivo] = useState<number | null>(null);
+  const valores = pontos.map((p) => (metrica === "valor" ? p.valor : p.quantidade));
+  const max = Math.max(...valores, 0);
+  // Escala "redonda" para as linhas de grade.
+  const passo = (() => {
+    if (max <= 0) return 1;
+    const bruto = max / 4;
+    const mag = Math.pow(10, Math.floor(Math.log10(bruto)));
+    const n = bruto / mag;
+    const base = n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10;
+    return metrica === "quantidade" ? Math.max(1, Math.ceil(base * mag)) : base * mag;
+  })();
+  const topo = Math.max(passo * 4, passo);
+  const linhas = [4, 3, 2, 1, 0].map((i) => i * passo);
+  const fmt = (v: number) => (metrica === "valor" ? formatarMoedaCompacta(v) : v.toLocaleString("pt-BR"));
+  const saltoRotulo = pontos.length > 16 ? Math.ceil(pontos.length / 8) : 1;
+  const pontoAtivo = ativo !== null ? pontos[ativo] : null;
+
+  return (
+    <div>
+      <div className="h-5 text-xs text-gray-600 mb-2" aria-live="polite">
+        {pontoAtivo
+          ? `${pontoAtivo.rotuloLongo}: ${formatarMoeda(pontoAtivo.valor)} · ${pontoAtivo.quantidade} aluguel${pontoAtivo.quantidade === 1 ? "" : "éis"}`
+          : pontos.some((p) => p.periodo) ? "Toque em uma barra para ver o período em detalhe." : ""}
+      </div>
+      <div className="flex gap-2">
+        <div className="flex flex-col justify-between h-44 text-[10px] text-gray-400 text-right tabular-nums w-14 flex-shrink-0 -mt-1.5 pb-4" aria-hidden="true">
+          {linhas.map((v) => <span key={v}>{fmt(v)}</span>)}
+        </div>
+        <div className="flex-1 min-w-0 overflow-x-auto">
+          <div className="relative h-44" style={{ minWidth: `${Math.max(pontos.length * 14, 100)}px` }}>
+            <div className="absolute inset-x-0 top-0 bottom-4 flex flex-col justify-between pointer-events-none" aria-hidden="true">
+              {linhas.map((v) => <div key={v} className={`border-t ${v === 0 ? "border-gray-300" : "border-gray-100"}`} />)}
+            </div>
+            <div className="absolute inset-0 flex items-end gap-[3px]">
+              {pontos.map((p, i) => {
+                const v = valores[i];
+                const altura = topo > 0 ? (v / topo) * 100 : 0;
+                const clicavel = !!p.periodo;
+                const descricao = `${p.rotuloLongo}: ${formatarMoeda(p.valor)}, ${p.quantidade} aluguel${p.quantidade === 1 ? "" : "éis"}`;
+                return (
+                  <div key={p.chave} className="flex-1 h-full flex flex-col justify-end items-center min-w-0">
+                    <button
+                      type="button"
+                      aria-label={clicavel ? `${descricao}. Ver em detalhe` : descricao}
+                      disabled={!clicavel && v === 0}
+                      onMouseEnter={() => setAtivo(i)}
+                      onMouseLeave={() => setAtivo(null)}
+                      onFocus={() => setAtivo(i)}
+                      onBlur={() => setAtivo(null)}
+                      onClick={() => (clicavel ? onSelecionar(p.periodo as Periodo) : setAtivo(i))}
+                      className="w-full flex-1 flex items-end focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded-sm"
+                      style={{ marginBottom: 16 }}
+                    >
+                      <span
+                        className={`block w-full rounded-t-sm transition-colors ${ativo === i ? "bg-blue-700" : "bg-blue-600/80"}`}
+                        style={{ height: `${Math.max(altura, v > 0 ? 1.5 : 0)}%` }}
+                      />
+                    </button>
+                    <span className="absolute bottom-0 text-[10px] text-gray-400 leading-4 whitespace-nowrap" style={{ left: `${((i + 0.5) / pontos.length) * 100}%`, transform: "translateX(-50%)" }}>
+                      {i % saltoRotulo === 0 ? p.rotulo : ""}
+                    </span>
+                  </div>
+                );
+              })}
             </div>
           </div>
-          <span className="text-[9px] text-gray-400 font-medium">{d.label}</span>
         </div>
-      ))}
-    </div>
-  );
-}
-
-function KpiCard({ icon, label, value, sub, color, trend }: {
-  icon: React.ReactNode; label: string; value: string; sub?: string; color: string; trend?: "up" | "down" | "neutral";
-}) {
-  return (
-    <div className="bg-white rounded-2xl p-5 border border-gray-100 shadow-sm hover:shadow-md transition-shadow flex flex-col gap-3">
-      <div className="flex items-center justify-between">
-        <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${color}`}>
-          {icon}
-        </div>
-        {trend === "up" && <ArrowUpRight className="w-4 h-4 text-green-500" />}
-        {trend === "down" && <ArrowDownRight className="w-4 h-4 text-red-400" />}
-      </div>
-      <div>
-        <p className="text-2xl font-bold text-gray-900 leading-tight">{value}</p>
-        <p className="text-sm text-gray-500 mt-0.5">{label}</p>
-        {sub && <p className="text-xs text-gray-400 mt-1">{sub}</p>}
       </div>
     </div>
   );
 }
 
-function StatusBadge({ status }: { status: string }) {
-  const s = STATUS_ALUGUEL_CONFIG[status] ?? { label: status, badgeCls: "bg-gray-100 text-gray-500" };
-  return <span className={`text-xs font-semibold px-2.5 py-1 rounded-full ${s.badgeCls}`}>{s.label}</span>;
-}
+// ─── Tela ─────────────────────────────────────────────────────────────────────
 
-export default function Dashboard({ onGoHome, onGoToPerfil, onGoToMyAnnouncements, onGoToChat }: DashboardProps) {
+export default function Dashboard({ onGoHome, onGoToMyAnnouncements, onGoToChat, onAbrirConversa }: DashboardProps) {
   const { user, profile } = useAuth();
-  const [view, setView] = useState<"locador" | "locatario">("locador");
-  const [year, setYear] = useState(new Date().getFullYear());
-  const [loading, setLoading] = useState(true);
-  const [solicitacoes, setSolicitacoes] = useState<Solicitacao[]>([]);
-  const [totalItens, setTotalItens] = useState(0);
-  const [mediaAvaliacao, setMediaAvaliacao] = useState<number | null>(null);
-  const [locatariosMap, setLocatariosMap] = useState<Record<number, string>>({});
+  const idUsuario = profile?.id as number | undefined;
+  const hoje = useRef(new Date()).current;
 
-  const loadData = useCallback(async () => {
-    if (!profile?.id) return;
-    setLoading(true);
-    try {
-      const coluna = view === "locador" ? "idlocador" : "idlocatario";
-      const { data: sols } = await supabase
-        .from("solicitacao_aluguel")
-        .select("*, item(nome, idcategoria, categoria(nome_categoria))")
-        .eq(coluna, profile.id)
-        .order("idsolicitacao", { ascending: false });
+  const [papel, setPapel] = useState<PapelDashboard>(() => lerJSON("papel", "locador", (v) => v === "locador" || v === "locatario"));
+  const [periodo, setPeriodo] = useState<Periodo>(() => lerJSON("periodo", periodoPadrao(hoje, "ano"), periodoValido));
+  const [categoria, setCategoria] = useState<string | null>(() => lerJSON("categoria", null, (v) => typeof v === "string"));
+  const [iditem, setIditem] = useState<number | null>(() => lerJSON("iditem", null, (v) => Number.isInteger(v)));
+  const [situacao, setSituacao] = useState<FiltroSituacao>(() => lerJSON("situacao", "todas", (v) => v in ROTULOS_SITUACAO));
+  const [metrica, setMetrica] = useState<MetricaSerie>(() => lerJSON("metrica", "valor", (v) => v === "valor" || v === "quantidade"));
+  const [filtrosAbertos, setFiltrosAbertos] = useState(false);
+  const [visiveis, setVisiveis] = useState(POR_PAGINA);
 
-      const filtradas = ((sols as Solicitacao[]) ?? []).filter(
-        (s) => !s.eh_moderacao && s.status !== "moderacao"
-      );
-      setSolicitacoes(filtradas);
-
-      if (view === "locador") {
-        const { count } = await supabase
-          .from("item")
-          .select("iditem", { count: "exact", head: true })
-          .eq("idlocador", user?.id);
-        setTotalItens(count ?? 0);
-
-        const { data: avals } = await supabase
-          .from("avaliacao")
-          .select("nota")
-          .eq("idavaliado", profile.id);
-        if (avals && avals.length > 0) {
-          const avg = avals.reduce((s: number, r: any) => s + r.nota, 0) / avals.length;
-          setMediaAvaliacao(Math.round(avg * 10) / 10);
-        } else {
-          setMediaAvaliacao(null);
-        }
-      } else {
-        setTotalItens(0);
-        setMediaAvaliacao(null);
-      }
-    } finally {
-      setLoading(false);
-    }
-  }, [profile?.id, view, user?.id]);
-
-  useEffect(() => { loadData(); }, [loadData]);
+  const [alugueis, setAlugueis] = useState<AluguelComPessoa[]>([]);
+  const [totalItens, setTotalItens] = useState<number | null>(null);
+  const [mediaAvaliacao, setMediaAvaliacao] = useState<{ media: number; total: number } | null>(null);
+  const [carregando, setCarregando] = useState(true);
+  const [atualizando, setAtualizando] = useState(false);
+  const [erro, setErro] = useState<string | null>(null);
 
   useEffect(() => {
-    if (view !== "locador") return;
-    const pendentes = solicitacoes.filter(s => precisaAcaoUsuario(s.status, "locador"));
-    if (pendentes.length === 0) { setLocatariosMap({}); return; }
-    const ids = Array.from(new Set(pendentes.map(s => s.idlocatario)));
-    supabase.from("perfil_publico").select("id, fullName").in("id", ids).then(({ data }) => {
-      const map: Record<number, string> = {};
-      data?.forEach((u: any) => { map[u.id] = u.fullName; });
-      setLocatariosMap(map);
+    const salvar = { papel, periodo, categoria, iditem, situacao, metrica } as Record<string, unknown>;
+    Object.entries(salvar).forEach(([k, v]) => sessionStorage.setItem(CHAVE + k, JSON.stringify(v)));
+  }, [papel, periodo, categoria, iditem, situacao, metrica]);
+
+  // Carrega os dois papéis de uma vez: trocar Locador/Locatário não volta ao banco.
+  const carregar = useCallback(async (silencioso = false) => {
+    if (!idUsuario) return;
+    if (silencioso) setAtualizando(true); else setCarregando(true);
+    try {
+      const [sols, itens, avals] = await Promise.all([
+        supabase
+          .from("solicitacao_aluguel")
+          .select("idsolicitacao, iditem, idlocador, idlocatario, data_inicio_prevista, data_fim_prevista, valor_total_previsto, status, eh_moderacao, item(nome, categoria(nome_categoria))")
+          .or(`idlocador.eq.${idUsuario},idlocatario.eq.${idUsuario}`)
+          .order("data_inicio_prevista", { ascending: false }),
+        user?.id
+          ? supabase.from("item").select("iditem", { count: "exact", head: true }).eq("idlocador", user.id)
+          : Promise.resolve({ count: 0 } as any),
+        supabase.from("avaliacao").select("nota").eq("idavaliado", idUsuario),
+      ]);
+      if (sols.error) throw new Error(sols.error.message);
+
+      const reais = ((sols.data as any[]) ?? []).filter((s) => !s.eh_moderacao && s.status !== "moderacao");
+      const idsPessoas = Array.from(new Set(reais.map((s) => (s.idlocador === idUsuario ? s.idlocatario : s.idlocador)).filter(Boolean)));
+      const nomes = new Map<number, string>();
+      if (idsPessoas.length) {
+        const { data } = await supabase.from("perfil_publico").select("id, fullName").in("id", idsPessoas);
+        ((data as any[]) ?? []).forEach((u) => nomes.set(u.id, u.fullName));
+      }
+
+      setAlugueis(reais.map((s) => {
+        const item = Array.isArray(s.item) ? s.item[0] : s.item;
+        const cat = Array.isArray(item?.categoria) ? item.categoria[0] : item?.categoria;
+        const outra = s.idlocador === idUsuario ? s.idlocatario : s.idlocador;
+        return {
+          idsolicitacao: s.idsolicitacao,
+          iditem: s.iditem ?? null,
+          idlocador: s.idlocador,
+          idlocatario: s.idlocatario,
+          data_inicio_prevista: s.data_inicio_prevista,
+          data_fim_prevista: s.data_fim_prevista,
+          valor_total_previsto: s.valor_total_previsto,
+          status: s.status,
+          item_nome: item?.nome ?? (s.iditem ? `Item #${s.iditem}` : "Item removido"),
+          categoria: cat?.nome_categoria ?? "Sem categoria",
+          outra_parte: nomes.get(outra) ?? (s.idlocador === idUsuario ? "Locatário" : "Locador"),
+        };
+      }));
+      setTotalItens((itens as any).count ?? 0);
+      const notas = ((avals.data as any[]) ?? []).map((a) => Number(a.nota)).filter((n) => n > 0);
+      setMediaAvaliacao(notas.length ? { media: notas.reduce((a, b) => a + b, 0) / notas.length, total: notas.length } : null);
+      setErro(null);
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : "Não foi possível carregar o dashboard.");
+    } finally {
+      setCarregando(false);
+      setAtualizando(false);
+    }
+  }, [idUsuario, user?.id]);
+
+  useEffect(() => { carregar(); }, [carregar]);
+
+  useEffect(() => {
+    if (!idUsuario) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const canal = supabase.channel(`dashboard-sols-${idUsuario}`);
+    ouvirSolicitacoes(canal, idUsuario, () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => carregar(true), 600);
     });
-  }, [solicitacoes, view]);
+    canal.subscribe();
+    return () => { clearTimeout(timer); supabase.removeChannel(canal); };
+  }, [idUsuario, carregar]);
 
-  // ── Derivações ───────────────────────────────────────────────────────────────
-  const ativasSet = new Set<string>(STATUS_DASHBOARD_ATIVOS);
-  const solAtivas = solicitacoes.filter(s => ativasSet.has(s.status));
-  const solConcluidas = solicitacoes.filter(s => s.status === "concluido");
-  const solEmCurso = solicitacoes.filter(s =>
-    ["aprovado", "aguardando_entrega", "em_andamento", "aguardando_devolucao"].includes(s.status)
+  // ── Derivações ──
+  const doPapel = useMemo(
+    () => alugueis.filter((s) => (papel === "locador" ? s.idlocador === idUsuario : s.idlocatario === idUsuario)),
+    [alugueis, papel, idUsuario]
   );
-  const solDoAno = solAtivas.filter(s => new Date(s.data_inicio_prevista + "T12:00:00").getFullYear() === year);
+  const filtros: FiltrosDashboard = { periodo, categoria, iditem, situacao };
+  const filtrados = useMemo(() => filtrarAlugueis(doPapel, filtros) as AluguelComPessoa[], [doPapel, periodo, categoria, iditem, situacao]); // eslint-disable-line react-hooks/exhaustive-deps
+  const anterior = periodoAnterior(periodo);
+  const filtradosAnt = useMemo(
+    () => (anterior ? filtrarAlugueis(doPapel, { ...filtros, periodo: anterior }) : []),
+    [doPapel, anterior?.tipo, JSON.stringify(anterior), categoria, iditem, situacao] // eslint-disable-line react-hooks/exhaustive-deps
+  );
+  const ind = useMemo(() => calcularIndicadores(filtrados), [filtrados]);
+  const indAnt = useMemo(() => calcularIndicadores(filtradosAnt), [filtradosAnt]);
+  const opcoes = useMemo(() => opcoesDeFiltro(doPapel, filtros), [doPapel, periodo, categoria, iditem, situacao]); // eslint-disable-line react-hooks/exhaustive-deps
+  const serie = useMemo(() => serieTemporal(filtrados, periodo, hoje), [filtrados, periodo, hoje]);
+  const porCategoria = useMemo(() => ranking(filtrados, "categoria"), [filtrados]);
+  const porItem = useMemo(() => ranking(filtrados, "item"), [filtrados]);
+  const porAno = useMemo(() => resumoPorAno(filtrarAlugueis(doPapel, filtros, ["periodo"])), [doPapel, categoria, iditem, situacao]); // eslint-disable-line react-hooks/exhaustive-deps
+  const anos = useMemo(() => anosDisponiveis(doPapel, hoje), [doPapel, hoje]);
+  const pendencias = useMemo(() => doPapel.filter((s) => precisaAcaoUsuario(s.status, papel)), [doPapel, papel]);
+  const lista = useMemo(
+    () => [...filtrados].sort((a, b) => b.data_inicio_prevista.localeCompare(a.data_inicio_prevista) || b.idsolicitacao - a.idsolicitacao),
+    [filtrados]
+  );
 
-  const faturamentoConcluido = solConcluidas.reduce((s, r) => s + Number(r.valor_total_previsto), 0);
-  const faturamentoEmCurso = solEmCurso.reduce((s, r) => s + Number(r.valor_total_previsto), 0);
-  const faturamentoTotal = solAtivas.reduce((s, r) => s + Number(r.valor_total_previsto), 0);
-  const faturamentoAno = solDoAno.reduce((s, r) => s + Number(r.valor_total_previsto), 0);
+  useEffect(() => { setVisiveis(POR_PAGINA); }, [papel, periodo, categoria, iditem, situacao]);
 
-  const diasTotais = solAtivas.reduce((acc, s) => {
-    const d = diferencaDiasISO(s.data_inicio_prevista, s.data_fim_prevista) ?? 0;
-    return acc + (d > 0 ? d : 0);
-  }, 0);
-  const mediaDias = solAtivas.length > 0 ? (diasTotais / solAtivas.length).toFixed(1) : "0";
-  const mediaTicket = solAtivas.length > 0 ? faturamentoTotal / solAtivas.length : 0;
+  // O filtro escolhido continua valendo ao trocar de período, mesmo sem aluguéis nele.
+  const nomesItem = useMemo(() => {
+    const m = new Map<number, string>();
+    doPapel.forEach((s) => { if (s.iditem !== null) m.set(s.iditem, s.item_nome); });
+    return m;
+  }, [doPapel]);
+  const opcoesCategoria = categoria !== null && !opcoes.categorias.some((c) => c.valor === categoria)
+    ? [{ valor: categoria, rotulo: categoria, quantidade: 0 }, ...opcoes.categorias]
+    : opcoes.categorias;
+  const opcoesItem = iditem !== null && !opcoes.itens.some((i) => i.valor === iditem)
+    ? [{ valor: iditem, rotulo: nomesItem.get(iditem) ?? `Item #${iditem}`, quantidade: 0 }, ...opcoes.itens]
+    : opcoes.itens;
 
-  const solPendentesAcao = solicitacoes.filter(s => precisaAcaoUsuario(s.status, view));
-  const pendentes = solicitacoes.filter(s => s.status === "pendente").length;
-  const emAndamento = solEmCurso.length;
-  const rejeitadas = solicitacoes.filter(s => s.status === "rejeitado").length;
-  const concluidas = solConcluidas.length;
-  const taxaAprov = solicitacoes.length > 0
-    ? Math.round((solAtivas.length / solicitacoes.length) * 100)
-    : 0;
+  const trocarPapel = (p: PapelDashboard) => {
+    setPapel(p);
+    setCategoria(null);
+    setIditem(null);
+  };
+  const limparFiltros = () => { setCategoria(null); setIditem(null); setSituacao("todas"); };
+  const qtdFiltros = (categoria !== null ? 1 : 0) + (iditem !== null ? 1 : 0) + (situacao !== "todas" ? 1 : 0);
+  const abrir = (id: number) => (onAbrirConversa ? onAbrirConversa(id) : onGoToChat());
 
-  // Mensal do ano selecionado
-  const porMes = Array.from({ length: 12 }, (_, m) => {
-    const val = solDoAno
-      .filter(s => new Date(s.data_inicio_prevista + "T12:00:00").getMonth() === m)
-      .reduce((acc, s) => acc + Number(s.valor_total_previsto), 0);
-    return { label: MESES_ABREV[m], value: val };
-  });
+  const compara = anterior ? `vs. ${rotuloPeriodo(anterior, true)}` : "";
+  const pct = (a: number, b: number) => {
+    const v = variacao(a, b);
+    return v === null ? null : v;
+  };
+  const rotuloDelta = (v: number | null) => (v === null ? "" : `${v > 0 ? "+" : ""}${formatarPercentual(v)} ${compara}`);
+  const deltaPontos = ind.taxaConfirmacao !== null && indAnt.taxaConfirmacao !== null ? ind.taxaConfirmacao - indAnt.taxaConfirmacao : null;
 
-  // Categorias
-  const catMap: Record<string, number> = {};
-  solAtivas.forEach(s => {
-    const cat = (s.item as any)?.categoria?.nome_categoria ?? "Outros";
-    catMap[cat] = (catMap[cat] ?? 0) + Number(s.valor_total_previsto);
-  });
-  const topCats = Object.entries(catMap).sort((a, b) => b[1] - a[1]).slice(0, 5);
-  const catMax = topCats[0]?.[1] ?? 1;
+  const nomeItem = iditem !== null ? nomesItem.get(iditem) ?? `Item #${iditem}` : null;
+  const ehLocador = papel === "locador";
+  const totalSituacao = Math.max(1, ind.solicitacoes);
+  const distribuicao = [
+    { sit: "concluidos" as FiltroSituacao, rotulo: "Concluídos", qtd: ind.concluidos, cor: "bg-blue-800" },
+    { sit: "em_curso" as FiltroSituacao, rotulo: "Em curso", qtd: ind.emCurso, cor: "bg-blue-500" },
+    { sit: "pendentes" as FiltroSituacao, rotulo: "Aguardando aceite ou pagamento", qtd: ind.pendentes, cor: "bg-blue-200" },
+    { sit: "encerrados" as FiltroSituacao, rotulo: "Cancelados e recusados", qtd: ind.cancelados + ind.rejeitados, cor: "bg-gray-300" },
+  ];
 
-  const anos = Array.from(new Set(solicitacoes.map(s => new Date(s.data_inicio_prevista + "T12:00:00").getFullYear()))).sort((a, b) => b - a);
-  if (!anos.includes(new Date().getFullYear())) anos.unshift(new Date().getFullYear());
-
-  const recentes = [...solicitacoes].slice(0, 6);
-
+  // ── Render ──
   return (
-    <div className="min-h-screen bg-gray-50 pb-20">
-      {/* HEADER */}
-      <header className="bg-white border-b border-gray-100 shadow-sm">
-        <div className="max-w-6xl mx-auto px-4 py-3 flex items-center justify-between">
+    <div className="min-h-screen bg-gray-50 pb-24">
+      <header className="bg-white border-b border-gray-200">
+        <div className="max-w-6xl mx-auto px-4 pt-4 pb-3 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+          <div className="min-w-0">
+            <h1 className="text-xl font-semibold text-gray-900">Dashboard</h1>
+            <p className="text-sm text-gray-500 truncate">
+              {ehLocador ? "Desempenho dos seus anúncios" : "Seus aluguéis e gastos"} · {rotuloPeriodo(periodo)}
+            </p>
+          </div>
           <div className="flex items-center gap-2">
-            <BarChart2 className="w-6 h-6 text-blue-600" />
-            <span className="text-xl font-bold text-gray-900">Dashboard</span>
-          </div>
-          <div className="flex items-center gap-3">
-            <select
-              value={year}
-              onChange={e => setYear(Number(e.target.value))}
-              className="border border-gray-200 rounded-lg px-3 py-1.5 text-sm text-gray-700 bg-gray-50 focus:outline-none focus:ring-2 focus:ring-blue-500"
-            >
-              {anos.map(y => <option key={y} value={y}>{y}</option>)}
-            </select>
-          </div>
-        </div>
-
-        {/* TOGGLE LOCADOR / LOCATÁRIO */}
-        <div className="max-w-6xl mx-auto px-4 pb-3">
-          <div className="flex bg-gray-100 rounded-xl p-1 w-fit">
+            <div role="group" aria-label="Visão" className="grid grid-cols-2 flex-1 sm:flex-none rounded-lg border border-gray-200 bg-gray-50 p-0.5">
+              {(["locador", "locatario"] as const).map((p) => (
+                <button
+                  key={p}
+                  type="button"
+                  aria-pressed={papel === p}
+                  onClick={() => trocarPapel(p)}
+                  className={`px-4 py-1.5 text-sm rounded-md transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+                    papel === p ? "bg-white text-gray-900 font-medium shadow-sm" : "text-gray-500 hover:text-gray-800"
+                  }`}
+                >
+                  {p === "locador" ? "Locador" : "Locatário"}
+                </button>
+              ))}
+            </div>
             <button
-              onClick={() => setView("locador")}
-              className={`px-5 py-2 rounded-lg text-sm font-semibold transition-all ${view === "locador" ? "bg-white text-blue-700 shadow-sm" : "text-gray-500 hover:text-gray-700"}`}
+              type="button"
+              onClick={() => carregar(true)}
+              disabled={carregando || atualizando}
+              aria-label="Atualizar dados"
+              className="p-2 rounded-lg border border-gray-200 text-gray-500 hover:text-gray-900 hover:bg-gray-50 disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
             >
-              🏠 Locador
-            </button>
-            <button
-              onClick={() => setView("locatario")}
-              className={`px-5 py-2 rounded-lg text-sm font-semibold transition-all ${view === "locatario" ? "bg-white text-purple-700 shadow-sm" : "text-gray-500 hover:text-gray-700"}`}
-            >
-              🛒 Locatário
+              <RefreshCw className={`w-4 h-4 ${atualizando ? "animate-spin" : ""}`} />
             </button>
           </div>
         </div>
       </header>
 
-      <div className="max-w-6xl mx-auto px-4 py-6 space-y-6">
-        {loading ? (
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-            {[...Array(8)].map((_, i) => (
-              <div key={i} className="h-28 bg-gray-200 animate-pulse rounded-2xl" />
-            ))}
+      {/* ── Filtros ── */}
+      <div className="bg-gray-50/95 backdrop-blur border-b border-gray-200 md:sticky md:top-0 z-30">
+        <div className="max-w-6xl mx-auto px-4 py-3 space-y-2">
+          <div className="flex flex-col lg:flex-row lg:items-center gap-2 lg:justify-between">
+            <SeletorPeriodo periodo={periodo} anos={anos} onChange={setPeriodo} />
+            <button
+              type="button"
+              onClick={() => setFiltrosAbertos((v) => !v)}
+              aria-expanded={filtrosAbertos}
+              aria-controls="dash-filtros"
+              className="md:hidden self-start inline-flex items-center gap-2 text-sm text-gray-700 border border-gray-200 bg-white rounded-lg px-3 py-2"
+            >
+              <SlidersHorizontal className="w-4 h-4" aria-hidden="true" />
+              Filtros{qtdFiltros > 0 ? ` (${qtdFiltros})` : ""}
+            </button>
+            <div id="dash-filtros" className={`${filtrosAbertos ? "grid" : "hidden"} md:grid grid-cols-1 md:grid-cols-3 gap-2 lg:w-[40rem]`}>
+              <label className="min-w-0">
+                <span className="sr-only">Categoria</span>
+                <select value={categoria ?? ""} onChange={(e) => { setCategoria(e.target.value || null); setIditem(null); }} className={`${selectCls} w-full`}>
+                  <option value="">Todas as categorias</option>
+                  {opcoesCategoria.map((c) => <option key={c.valor} value={c.valor}>{c.rotulo} ({c.quantidade})</option>)}
+                </select>
+              </label>
+              <label className="min-w-0">
+                <span className="sr-only">Item</span>
+                <select value={iditem ?? ""} onChange={(e) => setIditem(e.target.value ? Number(e.target.value) : null)} className={`${selectCls} w-full`}>
+                  <option value="">Todos os itens</option>
+                  {opcoesItem.map((i) => <option key={i.valor} value={i.valor}>{i.rotulo} ({i.quantidade})</option>)}
+                </select>
+              </label>
+              <label className="min-w-0">
+                <span className="sr-only">Situação</span>
+                <select value={situacao} onChange={(e) => setSituacao(e.target.value as FiltroSituacao)} className={`${selectCls} w-full`}>
+                  {opcoes.situacoes.map((s) => <option key={s.valor} value={s.valor}>{s.rotulo} ({s.quantidade})</option>)}
+                </select>
+              </label>
+            </div>
+          </div>
+          {qtdFiltros > 0 && (
+            <div className="flex flex-wrap items-center gap-2" aria-label="Filtros ativos">
+              {categoria !== null && (
+                <button type="button" onClick={() => { setCategoria(null); setIditem(null); }} className="inline-flex items-center gap-1 text-xs bg-white border border-gray-300 text-gray-700 rounded-full pl-2.5 pr-1.5 py-1 hover:border-gray-400">
+                  Categoria: {categoria} <X className="w-3.5 h-3.5" aria-label="Remover filtro" />
+                </button>
+              )}
+              {nomeItem !== null && (
+                <button type="button" onClick={() => setIditem(null)} className="inline-flex items-center gap-1 text-xs bg-white border border-gray-300 text-gray-700 rounded-full pl-2.5 pr-1.5 py-1 hover:border-gray-400 max-w-full">
+                  <span className="truncate">Item: {nomeItem}</span> <X className="w-3.5 h-3.5 flex-shrink-0" aria-label="Remover filtro" />
+                </button>
+              )}
+              {situacao !== "todas" && (
+                <button type="button" onClick={() => setSituacao("todas")} className="inline-flex items-center gap-1 text-xs bg-white border border-gray-300 text-gray-700 rounded-full pl-2.5 pr-1.5 py-1 hover:border-gray-400">
+                  {ROTULOS_SITUACAO[situacao]} <X className="w-3.5 h-3.5" aria-label="Remover filtro" />
+                </button>
+              )}
+              <button type="button" onClick={limparFiltros} className="text-xs text-blue-700 hover:underline">Limpar filtros</button>
+            </div>
+          )}
+        </div>
+      </div>
+
+      <main className="max-w-6xl mx-auto px-4 py-5 space-y-5">
+        {carregando ? (
+          <div className="space-y-4" aria-busy="true" aria-label="Carregando dashboard">
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+              {[0, 1, 2, 3].map((i) => <div key={i} className="h-28 bg-gray-200/70 animate-pulse rounded-xl" />)}
+            </div>
+            <div className="h-64 bg-gray-200/70 animate-pulse rounded-xl" />
+          </div>
+        ) : erro ? (
+          <div role="alert" className={`${cardCls} p-6 text-center space-y-3`}>
+            <CircleAlert className="w-6 h-6 text-gray-400 mx-auto" aria-hidden="true" />
+            <p className="text-sm text-gray-700">Não foi possível carregar o dashboard. {erro}</p>
+            <button type="button" onClick={() => carregar()} className="text-sm font-medium text-white bg-gray-900 hover:bg-gray-800 px-4 py-2 rounded-lg">Tentar novamente</button>
+          </div>
+        ) : doPapel.length === 0 ? (
+          <div className={`${cardCls} p-8 text-center space-y-3`}>
+            <p className="text-sm text-gray-600">
+              {ehLocador ? "Ainda não há solicitações para os seus anúncios." : "Você ainda não alugou nenhum item."}
+            </p>
+            <button
+              type="button"
+              onClick={ehLocador ? onGoToMyAnnouncements : onGoHome}
+              className="text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 px-4 py-2 rounded-lg"
+            >
+              {ehLocador ? "Ver meus anúncios" : "Explorar itens"}
+            </button>
           </div>
         ) : (
           <>
-            {/* ── NOTIFICAÇÕES LOCADOR ─────────────────────────────────── */}
-            {view === "locador" && solPendentesAcao.length > 0 && (
-              <div className="bg-yellow-50 border border-yellow-200 rounded-2xl p-4">
-                <div className="flex items-center justify-between mb-3">
-                  <div className="flex items-center gap-2">
-                    <AlertCircle className="w-5 h-5 text-yellow-600" />
-                    <h3 className="font-bold text-yellow-800 text-sm">
-                      {solPendentesAcao.length} aluguel{solPendentesAcao.length > 1 ? "is" : ""} aguardando sua ação
-                    </h3>
-                  </div>
-                  <button
-                    onClick={onGoToChat}
-                    className="text-xs font-semibold text-yellow-700 bg-yellow-100 hover:bg-yellow-200 px-3 py-1.5 rounded-lg transition"
-                  >
-                    Ver no Chat →
-                  </button>
+            {/* ── Pendências (independem dos filtros) ── */}
+            {pendencias.length > 0 && (
+              <section aria-labelledby="dash-pend" className={`${cardCls} border-l-4 border-l-amber-500`}>
+                <div className="px-4 py-3 flex items-center justify-between gap-3 border-b border-gray-100">
+                  <h2 id="dash-pend" className="text-sm font-semibold text-gray-900">
+                    {pendencias.length} {pendencias.length === 1 ? "aluguel aguarda" : "aluguéis aguardam"} sua ação
+                  </h2>
+                  <button type="button" onClick={onGoToChat} className="text-sm text-blue-700 hover:underline flex-shrink-0">Abrir o Chat</button>
                 </div>
-                <div className="space-y-2">
-                  {solPendentesAcao.map(s => (
-                    <div
-                      key={s.idsolicitacao}
-                      className="bg-white rounded-xl p-3 border border-yellow-100 flex items-center justify-between gap-3"
-                    >
-                      <div className="flex-1 min-w-0">
-                        <p className="text-sm font-semibold text-gray-900 truncate">
-                          {(s.item as any)?.nome ?? `Item #${s.iditem}`}
-                        </p>
-                        <p className="text-xs text-gray-500 mt-0.5">
-                          {locatariosMap[s.idlocatario] ? (
-                            <span className="font-medium text-gray-700">{locatariosMap[s.idlocatario]} · </span>
-                          ) : null}
-                          {fmtDate(s.data_inicio_prevista)} → {fmtDate(s.data_fim_prevista)}
-                        </p>
-                        <p className="text-xs font-bold text-blue-700 mt-0.5">
-                          {fmtBRL(Number(s.valor_total_previsto))}
-                        </p>
-                      </div>
-                      <StatusBadge status={s.status} />
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* ── NOTIFICAÇÕES LOCATÁRIO ───────────────────────────────── */}
-            {view === "locatario" && solPendentesAcao.length > 0 && (
-              <div className="bg-blue-50 border border-blue-200 rounded-2xl p-4 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
-                  <Clock className="w-5 h-5 text-blue-600 flex-shrink-0" />
-                  <p className="text-sm font-semibold text-blue-800">
-                    Você tem {solPendentesAcao.length} aluguel{solPendentesAcao.length > 1 ? "is" : ""} aguardando pagamento ou confirmação no Chat.
-                  </p>
-                </div>
-                <button
-                  onClick={onGoToChat}
-                  className="text-xs font-semibold text-blue-700 bg-blue-100 hover:bg-blue-200 px-3 py-1.5 rounded-lg transition flex-shrink-0"
-                >
-                  Ver no Chat →
-                </button>
-              </div>
-            )}
-
-            {/* ── KPIs LOCADOR ─────────────────────────────────────────── */}
-            {view === "locador" && (
-              <>
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                  <KpiCard
-                    icon={<DollarSign className="w-5 h-5 text-green-700" />}
-                    label="Faturamento Concluído"
-                    value={fmtBRL(faturamentoConcluido)}
-                    sub={faturamentoEmCurso > 0 ? `+ ${fmtBRL(faturamentoEmCurso)} em andamento` : undefined}
-                    color="bg-green-100"
-                    trend="up"
-                  />
-                  <KpiCard icon={<TrendingUp className="w-5 h-5 text-blue-700" />} label={`Total ${year}`} value={fmtBRL(faturamentoAno)} color="bg-blue-100" trend="up" />
-                  <KpiCard icon={<Package className="w-5 h-5 text-indigo-700" />} label="Itens Anunciados" value={String(totalItens)} color="bg-indigo-100" trend="neutral" />
-                  <KpiCard icon={<BarChart2 className="w-5 h-5 text-violet-700" />} label="Total de Solicitações" value={String(solicitacoes.length)} color="bg-violet-100" trend="neutral" />
-                  <KpiCard icon={<Clock className="w-5 h-5 text-orange-600" />} label="Média Dias/Aluguel" value={`${mediaDias} dias`} color="bg-orange-100" trend="neutral" />
-                  <KpiCard icon={<DollarSign className="w-5 h-5 text-teal-700" />} label="Ticket Médio" value={fmtBRL(mediaTicket)} color="bg-teal-100" trend="neutral" />
-                  <KpiCard icon={<Star className="w-5 h-5 text-yellow-600" />} label="Avaliação Média" value={mediaAvaliacao !== null ? `${mediaAvaliacao} ★` : "—"} color="bg-yellow-100" trend="neutral" />
-                  <KpiCard icon={<CheckCircle className="w-5 h-5 text-green-700" />} label="Taxa de Aprovação" value={`${taxaAprov}%`} sub={`${solAtivas.length} de ${solicitacoes.length}`} color="bg-green-100" trend={taxaAprov >= 70 ? "up" : "down"} />
-                </div>
-
-                {/* Status cards */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                  {[
-                    { label: "Pendentes",    count: pendentes,   icon: <AlertCircle className="w-4 h-4" />, cls: "bg-yellow-50 border-yellow-200 text-yellow-700" },
-                    { label: "Em Andamento", count: emAndamento, icon: <Clock className="w-4 h-4" />,       cls: "bg-indigo-50 border-indigo-200 text-indigo-700" },
-                    { label: "Concluídos",   count: concluidas,  icon: <CheckCircle className="w-4 h-4" />, cls: "bg-green-50 border-green-200 text-green-700" },
-                    { label: "Rejeitados",   count: rejeitadas,  icon: <XCircle className="w-4 h-4" />,     cls: "bg-red-50 border-red-200 text-red-600" },
-                  ].map(s => (
-                    <div key={s.label} className={`border rounded-xl p-3 flex items-center gap-3 ${s.cls}`}>
-                      {s.icon}
-                      <div>
-                        <p className="text-lg font-bold leading-none">{s.count}</p>
-                        <p className="text-xs mt-0.5 opacity-80">{s.label}</p>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </>
-            )}
-
-            {/* ── KPIs LOCATÁRIO ─────────────────────────────────────────── */}
-            {view === "locatario" && (
-              <>
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                  <KpiCard
-                    icon={<TrendingDown className="w-5 h-5 text-rose-700" />}
-                    label="Total Gasto (Concluído)"
-                    value={fmtBRL(faturamentoConcluido)}
-                    sub={faturamentoEmCurso > 0 ? `+ ${fmtBRL(faturamentoEmCurso)} em andamento` : undefined}
-                    color="bg-rose-100"
-                    trend="neutral"
-                  />
-                  <KpiCard icon={<Calendar className="w-5 h-5 text-purple-700" />} label={`Gasto em ${year}`} value={fmtBRL(faturamentoAno)} color="bg-purple-100" trend="neutral" />
-                  <KpiCard icon={<BarChart2 className="w-5 h-5 text-blue-700" />} label="Aluguéis Ativos/Concluídos" value={String(solAtivas.length)} color="bg-blue-100" trend="neutral" />
-                  <KpiCard icon={<Clock className="w-5 h-5 text-orange-600" />} label="Média Dias/Aluguel" value={`${mediaDias} dias`} color="bg-orange-100" trend="neutral" />
-                  <KpiCard icon={<DollarSign className="w-5 h-5 text-teal-700" />} label="Gasto Médio/Aluguel" value={fmtBRL(mediaTicket)} color="bg-teal-100" trend="neutral" />
-                  <KpiCard icon={<AlertCircle className="w-5 h-5 text-yellow-600" />} label="Pendentes" value={String(pendentes)} color="bg-yellow-100" trend="neutral" />
-                  <KpiCard icon={<CheckCircle className="w-5 h-5 text-green-700" />} label="Em Andamento" value={String(emAndamento)} color="bg-green-100" trend="neutral" />
-                  <KpiCard icon={<XCircle className="w-5 h-5 text-red-600" />} label="Rejeitados" value={String(rejeitadas)} color="bg-red-100" trend="neutral" />
-                </div>
-              </>
-            )}
-
-            {/* ── GRÁFICO MENSAL ─────────────────────────────────────────── */}
-            <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5">
-              <div className="flex items-center justify-between mb-4">
-                <div>
-                  <h3 className="font-bold text-gray-900">
-                    {view === "locador" ? "Faturamento Mensal" : "Gastos Mensais"} — {year}
-                  </h3>
-                  <p className="text-sm text-gray-400 mt-0.5">
-                    Total: <span className="font-semibold text-gray-700">{fmtBRL(faturamentoAno)}</span>
-                  </p>
-                </div>
-              </div>
-              <BarChart data={porMes} color={view === "locador" ? "#3b82f6" : "#a855f7"} />
-            </div>
-
-            {/* ── CATEGORIAS + RECENTES ─────────────────────────────────── */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              {/* Categorias */}
-              <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5">
-                <h3 className="font-bold text-gray-900 mb-4">
-                  {view === "locador" ? "Faturamento por Categoria" : "Gastos por Categoria"}
-                </h3>
-                {topCats.length === 0 ? (
-                  <p className="text-gray-400 text-sm text-center py-6">Nenhum dado disponível</p>
-                ) : (
-                  <div className="space-y-3">
-                    {topCats.map(([cat, val]) => (
-                      <div key={cat}>
-                        <div className="flex justify-between text-sm mb-1">
-                          <span className="font-medium text-gray-700 truncate">{cat}</span>
-                          <span className="text-gray-500 font-semibold ml-2">{fmtBRL(val)}</span>
-                        </div>
-                        <div className="h-2 bg-gray-100 rounded-full overflow-hidden">
-                          <div
-                            className={`h-full rounded-full transition-all duration-700 ${view === "locador" ? "bg-blue-500" : "bg-purple-500"}`}
-                            style={{ width: `${(val / catMax) * 100}%` }}
-                          />
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {/* Transações recentes */}
-              <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5">
-                <h3 className="font-bold text-gray-900 mb-4">Solicitações Recentes</h3>
-                {recentes.length === 0 ? (
-                  <p className="text-gray-400 text-sm text-center py-6">Nenhuma solicitação encontrada</p>
-                ) : (
-                  <div className="space-y-2.5">
-                    {recentes.map(s => (
-                      <div key={s.idsolicitacao} className="flex items-center gap-3 p-2.5 rounded-xl hover:bg-gray-50 transition">
-                        <div className="w-8 h-8 rounded-lg bg-blue-50 flex items-center justify-center flex-shrink-0">
-                          <Package className="w-4 h-4 text-blue-600" />
-                        </div>
+                <ul className="divide-y divide-gray-100">
+                  {pendencias.slice(0, 4).map((s) => (
+                    <li key={s.idsolicitacao}>
+                      <button type="button" onClick={() => abrir(s.idsolicitacao)} className="w-full text-left px-4 py-2.5 flex items-center gap-3 hover:bg-gray-50 focus:outline-none focus-visible:bg-gray-50">
                         <div className="flex-1 min-w-0">
-                          <p className="text-sm font-semibold text-gray-800 truncate">
-                            {(s.item as any)?.nome ?? `Item #${s.iditem}`}
-                          </p>
-                          <p className="text-xs text-gray-400">
-                            {fmtDate(s.data_inicio_prevista)} → {fmtDate(s.data_fim_prevista)}
-                          </p>
+                          <p className="text-sm text-gray-900 truncate">{s.item_nome}</p>
+                          <p className="text-xs text-gray-500 truncate">{s.outra_parte} · {fmtData(s.data_inicio_prevista)} a {fmtData(s.data_fim_prevista)}</p>
                         </div>
                         <div className="text-right flex-shrink-0">
-                          <p className="text-sm font-bold text-gray-900">{fmtBRL(Number(s.valor_total_previsto))}</p>
-                          <StatusBadge status={s.status} />
+                          <p className="text-sm font-medium text-gray-900 tabular-nums">{formatarMoeda(Number(s.valor_total_previsto))}</p>
+                          <StatusTag status={s.status} />
                         </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+                {pendencias.length > 4 && <p className="px-4 py-2 text-xs text-gray-500 border-t border-gray-100">e mais {pendencias.length - 4} no Chat</p>}
+              </section>
+            )}
+
+            {/* ── Indicadores ── */}
+            <section aria-label="Indicadores" className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+              <Indicador
+                rotulo={ehLocador ? "Receita confirmada" : "Gasto confirmado"}
+                valor={formatarMoeda(ind.valorConfirmado)}
+                delta={pct(ind.valorConfirmado, indAnt.valorConfirmado)}
+                deltaRotulo={rotuloDelta(pct(ind.valorConfirmado, indAnt.valorConfirmado))}
+                colorirDelta={ehLocador}
+                detalhe={`${formatarMoeda(ind.valorConcluido)} concluído`}
+              />
+              <Indicador
+                rotulo="Aluguéis confirmados"
+                valor={ind.confirmados.toLocaleString("pt-BR")}
+                delta={pct(ind.confirmados, indAnt.confirmados)}
+                deltaRotulo={rotuloDelta(pct(ind.confirmados, indAnt.confirmados))}
+                colorirDelta={ehLocador}
+                detalhe={`de ${ind.solicitacoes} solicitaç${ind.solicitacoes === 1 ? "ão" : "ões"}`}
+              />
+              <Indicador
+                rotulo={ehLocador ? "Ticket médio" : "Gasto médio por aluguel"}
+                valor={formatarMoeda(ind.ticketMedio)}
+                delta={pct(ind.ticketMedio, indAnt.ticketMedio)}
+                deltaRotulo={rotuloDelta(pct(ind.ticketMedio, indAnt.ticketMedio))}
+                colorirDelta={ehLocador}
+                detalhe={`${ind.mediaDias.toLocaleString("pt-BR", { maximumFractionDigits: 1 })} diárias em média`}
+              />
+              {ehLocador ? (
+                <Indicador
+                  rotulo="Taxa de confirmação"
+                  valor={formatarPercentual(ind.taxaConfirmacao)}
+                  delta={deltaPontos}
+                  deltaRotulo={deltaPontos === null ? "" : `${deltaPontos > 0 ? "+" : ""}${deltaPontos.toLocaleString("pt-BR", { maximumFractionDigits: 0 })} p.p. ${compara}`}
+                  colorirDelta
+                  detalhe={`${ind.rejeitados} recusad${ind.rejeitados === 1 ? "o" : "os"} · ${ind.cancelados} cancelad${ind.cancelados === 1 ? "o" : "os"}`}
+                />
+              ) : (
+                <Indicador
+                  rotulo="Em curso"
+                  valor={ind.emCurso.toLocaleString("pt-BR")}
+                  detalhe={`${formatarMoeda(ind.valorEmCurso)} em aluguéis ativos`}
+                />
+              )}
+            </section>
+
+            {/* Indicadores secundários */}
+            <section aria-label="Outros indicadores" className="rounded-xl border border-gray-200 overflow-hidden grid grid-cols-2 md:grid-cols-4 gap-px bg-gray-200">
+              {(ehLocador
+                ? [
+                    ["Itens anunciados", totalItens === null ? "—" : String(totalItens)],
+                    ["Avaliação média", mediaAvaliacao ? `${mediaAvaliacao.media.toLocaleString("pt-BR", { maximumFractionDigits: 1 })} de 5` : "—", mediaAvaliacao ? `${mediaAvaliacao.total} avaliaç${mediaAvaliacao.total === 1 ? "ão" : "ões"}` : "Sem avaliações"],
+                    ["Em curso", String(ind.emCurso), formatarMoeda(ind.valorEmCurso)],
+                    ["Pendentes", String(ind.pendentes), "Aguardando aceite ou pagamento"],
+                  ]
+                : [
+                    ["Concluídos", String(ind.concluidos), formatarMoeda(ind.valorConcluido)],
+                    ["Pendentes", String(ind.pendentes), "Aguardando aceite ou pagamento"],
+                    ["Cancelados e recusados", String(ind.cancelados + ind.rejeitados)],
+                    ["Itens diferentes", String(new Set(filtrados.map((s) => s.iditem)).size)],
+                  ]
+              ).map(([rotulo, valor, sub]) => (
+                <div key={rotulo} className="bg-white p-4 min-w-0">
+                  <p className="text-xs text-gray-500 truncate">{rotulo}</p>
+                  <p className="mt-1 text-lg font-semibold text-gray-900 tabular-nums">{valor}</p>
+                  {sub && <p className="text-xs text-gray-400 truncate">{sub}</p>}
+                </div>
+              ))}
+            </section>
+
+            {/* ── Evolução ── */}
+            <section aria-labelledby="dash-serie" className={`${cardCls} p-4 sm:p-5`}>
+              <div className="flex flex-wrap items-start justify-between gap-3 mb-3">
+                <div>
+                  <h2 id="dash-serie" className="text-sm font-semibold text-gray-900">
+                    {ehLocador ? "Receita" : "Gastos"} {periodo.tipo === "mes" ? "por dia" : serie.length && serie[0].chave.length === 4 ? "por ano" : "por mês"}
+                  </h2>
+                  <p className="text-xs text-gray-500 mt-0.5">
+                    Aluguéis confirmados pela data de início · {formatarMoeda(ind.valorConfirmado)} em {ind.confirmados} aluguel{ind.confirmados === 1 ? "" : "éis"}
+                  </p>
+                </div>
+                <div role="group" aria-label="Métrica do gráfico" className="inline-flex rounded-lg border border-gray-200 p-0.5">
+                  {(["valor", "quantidade"] as const).map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      aria-pressed={metrica === m}
+                      onClick={() => setMetrica(m)}
+                      className={`px-3 py-1 text-xs rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${metrica === m ? "bg-gray-900 text-white" : "text-gray-600 hover:text-gray-900"}`}
+                    >
+                      {m === "valor" ? "Valor" : "Quantidade"}
+                    </button>
+                  ))}
+                </div>
               </div>
+              <GraficoBarras pontos={serie} metrica={metrica} onSelecionar={setPeriodo} />
+            </section>
+
+            {/* ── Distribuição e rankings ── */}
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+              <section aria-labelledby="dash-sit" className={`${cardCls} p-4 sm:p-5`}>
+                <h2 id="dash-sit" className="text-sm font-semibold text-gray-900">Situação das solicitações</h2>
+                <p className="text-xs text-gray-500 mt-0.5 mb-3">{ind.solicitacoes} no período</p>
+                <div className="flex h-2.5 rounded-full overflow-hidden bg-gray-100" aria-hidden="true">
+                  {distribuicao.map((d) => d.qtd > 0 && <div key={d.sit} className={d.cor} style={{ width: `${(d.qtd / totalSituacao) * 100}%` }} />)}
+                </div>
+                <ul className="mt-3 space-y-1">
+                  {distribuicao.map((d) => (
+                    <li key={d.sit}>
+                      <button
+                        type="button"
+                        aria-pressed={situacao === d.sit}
+                        onClick={() => setSituacao(situacao === d.sit ? "todas" : d.sit)}
+                        className={`w-full flex items-center gap-2 text-sm rounded-md px-2 py-1.5 -mx-2 text-left hover:bg-gray-50 ${situacao === d.sit ? "bg-gray-100" : ""}`}
+                      >
+                        <span className={`w-2.5 h-2.5 rounded-sm flex-shrink-0 ${d.cor}`} aria-hidden="true" />
+                        <span className="flex-1 text-gray-700 truncate">{d.rotulo}</span>
+                        <span className="tabular-nums text-gray-900">{d.qtd}</span>
+                        <span className="tabular-nums text-gray-400 w-10 text-right">{formatarPercentual((d.qtd / totalSituacao) * 100)}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+
+              {[
+                { id: "cat", titulo: "Por categoria", linhas: porCategoria, ativo: categoria, aoClicar: (chave: string) => { setCategoria(categoria === chave ? null : chave); setIditem(null); } },
+                { id: "item", titulo: ehLocador ? "Itens com maior receita" : "Itens em que mais gastou", linhas: porItem, ativo: iditem !== null ? String(iditem) : null, aoClicar: (chave: string) => setIditem(iditem !== null && String(iditem) === chave ? null : Number(chave)) },
+              ].map((bloco) => (
+                <section key={bloco.id} aria-labelledby={`dash-${bloco.id}`} className={`${cardCls} p-4 sm:p-5`}>
+                  <h2 id={`dash-${bloco.id}`} className="text-sm font-semibold text-gray-900">{bloco.titulo}</h2>
+                  <p className="text-xs text-gray-500 mt-0.5 mb-3">Aluguéis confirmados · toque para filtrar</p>
+                  {bloco.linhas.length === 0 ? (
+                    <p className="text-sm text-gray-400 py-4 text-center">Sem aluguéis confirmados no período.</p>
+                  ) : (
+                    <ol className="space-y-1">
+                      {bloco.linhas.map((l, i) => (
+                        <li key={l.chave}>
+                          <button
+                            type="button"
+                            aria-pressed={bloco.ativo === l.chave}
+                            disabled={bloco.id === "item" && l.chave === "removido"}
+                            onClick={() => bloco.aoClicar(l.chave)}
+                            className={`w-full text-left rounded-md px-2 py-1.5 -mx-2 hover:bg-gray-50 disabled:hover:bg-transparent ${bloco.ativo === l.chave ? "bg-gray-100" : ""}`}
+                          >
+                            <div className="flex items-baseline gap-2 text-sm">
+                              <span className="text-xs text-gray-400 tabular-nums w-4">{i + 1}</span>
+                              <span className="flex-1 text-gray-800 truncate">{l.rotulo}</span>
+                              <span className="tabular-nums text-gray-900">{formatarMoeda(l.valor)}</span>
+                            </div>
+                            <div className="flex items-center gap-2 mt-1 pl-6">
+                              <div className="flex-1 h-1.5 bg-gray-100 rounded-full overflow-hidden" aria-hidden="true">
+                                <div className="h-full bg-blue-600 rounded-full" style={{ width: `${l.participacao}%` }} />
+                              </div>
+                              <span className="text-[11px] text-gray-400 tabular-nums whitespace-nowrap">
+                                {l.quantidade} · {formatarPercentual(l.participacao)}
+                              </span>
+                            </div>
+                          </button>
+                        </li>
+                      ))}
+                    </ol>
+                  )}
+                </section>
+              ))}
             </div>
 
-            {/* ── VISÃO ANUAL ──────────────────────────────────────────────── */}
-            <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5">
-              <h3 className="font-bold text-gray-900 mb-4">Resumo por Ano</h3>
-              {anos.length === 0 ? (
-                <p className="text-gray-400 text-sm text-center py-4">Nenhum dado</p>
+            {/* ── Aluguéis do período ── */}
+            <section aria-labelledby="dash-lista" className={cardCls}>
+              <div className="px-4 sm:px-5 py-3 border-b border-gray-100 flex items-baseline justify-between gap-3">
+                <h2 id="dash-lista" className="text-sm font-semibold text-gray-900">Aluguéis no período</h2>
+                <span className="text-xs text-gray-500">{lista.length} registro{lista.length === 1 ? "" : "s"}</span>
+              </div>
+              {lista.length === 0 ? (
+                <div className="p-6 text-center space-y-2">
+                  <p className="text-sm text-gray-500">Nenhum aluguel com estes filtros.</p>
+                  {(qtdFiltros > 0 || periodo.tipo !== "tudo") && (
+                    <button type="button" onClick={() => { limparFiltros(); setPeriodo({ tipo: "tudo" }); }} className="text-sm text-blue-700 hover:underline">
+                      Ver todo o período sem filtros
+                    </button>
+                  )}
+                </div>
               ) : (
+                <>
+                  <div className="hidden md:grid grid-cols-[minmax(0,2.2fr)_minmax(0,1.4fr)_minmax(0,1.6fr)_minmax(0,1fr)_minmax(0,1.3fr)] gap-4 px-5 py-2 text-[11px] font-medium uppercase tracking-wide text-gray-400 border-b border-gray-100">
+                    <span>Item</span><span>{ehLocador ? "Locatário" : "Locador"}</span><span>Período</span><span className="text-right">Valor</span><span>Situação</span>
+                  </div>
+                  <ul className="divide-y divide-gray-100">
+                    {lista.slice(0, visiveis).map((s) => (
+                      <li key={s.idsolicitacao}>
+                        <button
+                          type="button"
+                          onClick={() => abrir(s.idsolicitacao)}
+                          aria-label={`${s.item_nome}, ${fmtData(s.data_inicio_prevista)} a ${fmtData(s.data_fim_prevista)}. Abrir conversa`}
+                          className="w-full text-left px-4 sm:px-5 py-3 hover:bg-gray-50 focus:outline-none focus-visible:bg-gray-50 grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-0.5 md:grid-cols-[minmax(0,2.2fr)_minmax(0,1.4fr)_minmax(0,1.6fr)_minmax(0,1fr)_minmax(0,1.3fr)] md:gap-4 md:items-center"
+                        >
+                          <span className="text-sm text-gray-900 truncate">{s.item_nome}</span>
+                          <span className="text-sm font-medium text-gray-900 tabular-nums text-right md:hidden">{formatarMoeda(Number(s.valor_total_previsto))}</span>
+                          <span className="text-xs md:text-sm text-gray-500 md:text-gray-700 truncate">{s.outra_parte}<span className="md:hidden"> · {fmtData(s.data_inicio_prevista)} a {fmtData(s.data_fim_prevista)}</span></span>
+                          <span className="md:hidden justify-self-end"><StatusTag status={s.status} /></span>
+                          <span className="hidden md:block text-sm text-gray-700 tabular-nums">{fmtData(s.data_inicio_prevista)} a {fmtData(s.data_fim_prevista)}</span>
+                          <span className="hidden md:block text-sm text-gray-900 tabular-nums text-right">{formatarMoeda(Number(s.valor_total_previsto))}</span>
+                          <span className="hidden md:block"><StatusTag status={s.status} /></span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                  {lista.length > visiveis && (
+                    <div className="px-4 py-3 border-t border-gray-100 text-center">
+                      <button type="button" onClick={() => setVisiveis((v) => v + POR_PAGINA * 2)} className="text-sm text-blue-700 hover:underline">
+                        Mostrar mais ({lista.length - visiveis})
+                      </button>
+                    </div>
+                  )}
+                </>
+              )}
+            </section>
+
+            {/* ── Resumo por ano ── */}
+            {porAno.length > 0 && (
+              <section aria-labelledby="dash-anos" className={cardCls}>
+                <div className="px-4 sm:px-5 py-3 border-b border-gray-100">
+                  <h2 id="dash-anos" className="text-sm font-semibold text-gray-900">Resumo por ano</h2>
+                </div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-sm">
                     <thead>
-                      <tr className="text-left text-gray-400 text-xs font-semibold border-b border-gray-100">
-                        <th className="pb-2 pr-4">Ano</th>
-                        <th className="pb-2 pr-4">Solicitações</th>
-                        <th className="pb-2 pr-4">Aprovadas</th>
-                        <th className="pb-2 pr-4">Valor Total</th>
-                        <th className="pb-2">Ticket Médio</th>
+                      <tr className="text-left text-[11px] font-medium uppercase tracking-wide text-gray-400">
+                        <th scope="col" className="px-4 sm:px-5 py-2 font-medium">Ano</th>
+                        <th scope="col" className="hidden sm:table-cell px-3 py-2 font-medium text-right">Solicitações</th>
+                        <th scope="col" className="px-3 py-2 font-medium text-right">Confirmados</th>
+                        <th scope="col" className="pl-3 pr-4 sm:pr-3 py-2 font-medium text-right">{ehLocador ? "Receita" : "Gasto"}</th>
+                        <th scope="col" className="hidden sm:table-cell px-4 sm:px-5 py-2 font-medium text-right">Ticket médio</th>
                       </tr>
                     </thead>
-                    <tbody>
-                      {anos.map(y => {
-                        const ySols = solicitacoes.filter(s => new Date(s.data_inicio_prevista + "T12:00:00").getFullYear() === y);
-                        const yAtivas = ySols.filter(s => ativasSet.has(s.status));
-                        const yTotal = yAtivas.reduce((acc, s) => acc + Number(s.valor_total_previsto), 0);
-                        const yTicket = yAtivas.length > 0 ? yTotal / yAtivas.length : 0;
+                    <tbody className="divide-y divide-gray-100">
+                      {porAno.map((l) => {
+                        const selecionado = periodo.tipo === "ano" && periodo.ano === l.ano;
                         return (
-                          <tr key={y} className={`border-b border-gray-50 hover:bg-gray-50 transition ${y === year ? "font-semibold" : ""}`}>
-                            <td className="py-2.5 pr-4">
-                              <span className={`${y === year ? "text-blue-600" : "text-gray-700"}`}>{y}</span>
-                              {y === year && <span className="ml-2 text-[10px] bg-blue-100 text-blue-600 px-1.5 py-0.5 rounded-full">atual</span>}
-                            </td>
-                            <td className="py-2.5 pr-4 text-gray-600">{ySols.length}</td>
-                            <td className="py-2.5 pr-4 text-green-600">{yAtivas.length}</td>
-                            <td className="py-2.5 pr-4 text-gray-900">{fmtBRL(yTotal)}</td>
-                            <td className="py-2.5 text-gray-500">{fmtBRL(yTicket)}</td>
+                          <tr key={l.ano} className={selecionado ? "bg-gray-50" : ""}>
+                            <th scope="row" className="px-4 sm:px-5 py-2.5 text-left font-normal">
+                              <button type="button" onClick={() => setPeriodo({ tipo: "ano", ano: l.ano })} className={`hover:underline ${selecionado ? "font-semibold text-gray-900" : "text-blue-700"}`}>
+                                {l.ano}
+                              </button>
+                            </th>
+                            <td className="hidden sm:table-cell px-3 py-2.5 text-right tabular-nums text-gray-700">{l.solicitacoes}</td>
+                            <td className="px-3 py-2.5 text-right tabular-nums text-gray-700">{l.confirmados}</td>
+                            <td className="pl-3 pr-4 sm:pr-3 py-2.5 text-right tabular-nums text-gray-900">{formatarMoeda(l.valor)}</td>
+                            <td className="hidden sm:table-cell px-4 sm:px-5 py-2.5 text-right tabular-nums text-gray-700">{formatarMoeda(l.ticket)}</td>
                           </tr>
                         );
                       })}
                     </tbody>
                   </table>
                 </div>
-              )}
-            </div>
+              </section>
+            )}
           </>
         )}
-      </div>
+      </main>
     </div>
   );
 }

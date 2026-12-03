@@ -1936,6 +1936,62 @@
             "RF028"
           ],
           "file": "src/pages/__tests__/Historico.test.tsx"
+        },
+        {
+          "key": "AUT-074",
+          "title": "calcula intervalo, período anterior, deslocamento e rótulo de mês, ano e intervalo",
+          "rf": [
+            "RF031"
+          ],
+          "file": "src/lib/__tests__/dashboard.test.ts"
+        },
+        {
+          "key": "AUT-075",
+          "title": "filtros dinâmicos só oferecem categorias e itens com aluguéis nos demais filtros",
+          "rf": [
+            "RF031"
+          ],
+          "file": "src/lib/__tests__/dashboard.test.ts"
+        },
+        {
+          "key": "AUT-076",
+          "title": "indicadores somam só aluguéis confirmados e a taxa ignora os ainda pendentes",
+          "rf": [
+            "RF031"
+          ],
+          "file": "src/lib/__tests__/dashboard.test.ts"
+        },
+        {
+          "key": "AUT-077",
+          "title": "série temporal agrupa por dia no mês, por mês no ano e por ano no período todo",
+          "rf": [
+            "RF031"
+          ],
+          "file": "src/lib/__tests__/dashboard.test.ts"
+        },
+        {
+          "key": "AUT-078",
+          "title": "rankings com participação, resumo anual e moeda compacta para os eixos",
+          "rf": [
+            "RF031"
+          ],
+          "file": "src/lib/__tests__/dashboard.test.ts"
+        },
+        {
+          "key": "AUT-079",
+          "title": "mostra os indicadores do ano como locador e troca para a visão de locatário",
+          "rf": [
+            "RF031"
+          ],
+          "file": "src/pages/__tests__/Dashboard.test.tsx"
+        },
+        {
+          "key": "AUT-080",
+          "title": "filtra por categoria pelo ranking, muda para mês e remove o filtro pela etiqueta",
+          "rf": [
+            "RF031"
+          ],
+          "file": "src/pages/__tests__/Dashboard.test.tsx"
         }
       ]
     }

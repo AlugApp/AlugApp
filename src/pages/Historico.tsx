@@ -494,7 +494,7 @@ export default function Historico({ onGoBack, onAbrirConversa, onOpenItem, onGoH
                               <CalendarDays className="w-3.5 h-3.5 flex-shrink-0 text-gray-400 mt-px" aria-hidden="true" />
                               <span>
                                 {formatarDataCurta(s.data_inicio_prevista)} → {formatarDataCurta(s.data_fim_prevista)}
-                                <span className="text-gray-400 whitespace-nowrap"> · {dias} {dias === 1 ? 'dia' : 'dias'}</span>
+                                <span className="text-gray-400 whitespace-nowrap"> · {dias} {dias === 1 ? 'diária' : 'diárias'}</span>
                               </span>
                             </p>
                             <div className="mt-0.5 md:mt-0 flex items-center gap-2 md:flex-col md:items-end md:gap-0.5">

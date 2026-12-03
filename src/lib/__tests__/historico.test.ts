@@ -111,7 +111,7 @@ describe('Histórico de aluguéis e pagamentos (RF024, RF039)', () => {
     expect(situacaoPagamentoAluguel(tentativas)).toBe('aprovado');
     expect(situacaoPagamentoAluguel([...tentativas, pag('refunded', 100)])).toBe('estornado');
 
-    expect(diasDoPeriodo('2026-12-01', '2026-12-03')).toBe(3);
+    expect(diasDoPeriodo('2026-12-01', '2026-12-03')).toBe(2);
     expect(diasDoPeriodo('2026-12-01', '2026-12-01')).toBe(1);
   });
 });

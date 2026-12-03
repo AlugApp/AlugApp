@@ -114,6 +114,7 @@ src/
 │   ├── aluguel.ts
 │   ├── censura.ts
 │   ├── chatMensagens.ts
+│   ├── dashboard.ts
 │   ├── historico.ts
 │   ├── notificacoes.ts
 │   ├── pagamentos.ts
