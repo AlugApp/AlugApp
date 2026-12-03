@@ -16,6 +16,7 @@ interface HomeProps {
   onOpenItem: (id: number) => void;
   onGoToDashboard: () => void;
   onGoToChat: () => void;
+  onGoToPagamentos?: () => void;
 }
 
 interface Item {
@@ -58,7 +59,7 @@ interface Categoria {
 
 const RAIOS_KM = [1, 3, 5, 10] as const;
 
-export default function Home({ onGoToAnnounce, onGoToPerfil, onGoToMyAnnouncements, onOpenItem, onGoToDashboard, onGoToChat }: HomeProps) {
+export default function Home({ onGoToAnnounce, onGoToPerfil, onGoToMyAnnouncements, onOpenItem, onGoToDashboard, onGoToChat, onGoToPagamentos }: HomeProps) {
   const [items, setItems] = useState<Item[]>([]);
   const [categorias, setCategorias] = useState<Categoria[]>([]);
   const [loading, setLoading] = useState(true);
@@ -220,7 +221,7 @@ export default function Home({ onGoToAnnounce, onGoToPerfil, onGoToMyAnnouncemen
           <span className="text-lg md:text-2xl font-bold text-blue-600 ml-1 md:-ml-0">AlugApp</span>
         </div>
         <div className="flex items-center gap-3 md:gap-4">
-          <NotificacoesBell onGoToChat={onGoToChat} onGoToPerfil={onGoToPerfil} />
+          <NotificacoesBell onGoToChat={onGoToChat} onGoToPerfil={onGoToPerfil} onGoToPagamentos={onGoToPagamentos} />
           <button
             onClick={onGoToAnnounce}
             aria-label="Anunciar Item"

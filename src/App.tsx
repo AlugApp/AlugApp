@@ -20,11 +20,12 @@ import CompletarPerfil from './pages/CompletarPerfil';
 import Dashboard from './pages/Dashboard';
 import Chat from './pages/Chat';
 import Admin from './pages/Admin';
+import Historico from './pages/Historico';
 import BottomNav from './components/BottomNav';
 
 // ─── Tipos ────────────────────────────────────────────────────────────────────
 
-type AppMode = 'home' | 'announce' | 'details' | 'perfil' | 'editar-perfil' | 'my-announcements' | 'edit-item' | 'dashboard' | 'chat' | 'admin';
+type AppMode = 'home' | 'announce' | 'details' | 'perfil' | 'editar-perfil' | 'my-announcements' | 'edit-item' | 'dashboard' | 'chat' | 'admin' | 'historico';
 
 interface Toast {
   id: string;
@@ -104,7 +105,7 @@ const MfaChallenge: React.FC<{
 
 // ─── Conteúdo principal ───────────────────────────────────────────────────────
 
-const VALID_MODES: AppMode[] = ['home', 'announce', 'details', 'perfil', 'editar-perfil', 'my-announcements', 'edit-item', 'dashboard', 'chat', 'admin'];
+const VALID_MODES: AppMode[] = ['home', 'announce', 'details', 'perfil', 'editar-perfil', 'my-announcements', 'edit-item', 'dashboard', 'chat', 'admin', 'historico'];
 
 const AppContent: React.FC = () => {
   const { session, loading, signOut, profile, isAdmin } = useAuth();
@@ -222,7 +223,7 @@ const AppContent: React.FC = () => {
                 foiEstornado ? `Estorno de "${item}" confirmado!` : `Aluguel de "${item}" cancelado`,
                 foiEstornado ? 'success' : 'info',
                 foiEstornado
-                  ? 'Reembolso confirmado no Mercado Pago. Confira em Perfil → Pagamentos.'
+                  ? 'Reembolso confirmado no Mercado Pago. Confira em Perfil → Histórico de Aluguéis.'
                   : 'A solicitação foi encerrada.'
               );
             else if (newSol.status === 'concluido')
@@ -455,6 +456,24 @@ const AppContent: React.FC = () => {
           onGoToEditar={() => navigate('editar-perfil')}
           onGoToMyAnnouncements={() => navigate('my-announcements')}
           onGoToAdmin={() => navigate('admin')}
+          onGoToHistorico={(aba) => {
+            sessionStorage.setItem('hist_aba', aba);
+            navigate('historico');
+          }}
+        />
+      );
+    }
+    if (mode === 'historico') {
+      return (
+        <Historico
+          onGoBack={() => navigate('perfil')}
+          onAbrirConversa={(idsolicitacao) => {
+            sessionStorage.setItem('open_chat_sol_id', String(idsolicitacao));
+            navigate('chat');
+          }}
+          onOpenItem={(id) => goToDetails(id)}
+          onGoHome={() => navigate('home')}
+          onGoToAnnounce={() => navigate('announce')}
         />
       );
     }
@@ -528,6 +547,10 @@ const AppContent: React.FC = () => {
         onOpenItem={(id) => goToDetails(id)}
         onGoToDashboard={() => navigate('dashboard')}
         onGoToChat={() => navigate('chat')}
+        onGoToPagamentos={() => {
+          sessionStorage.setItem('hist_aba', 'pagamentos');
+          navigate('historico');
+        }}
       />
     );
   };

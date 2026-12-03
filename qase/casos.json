@@ -1877,6 +1877,65 @@
             "RNF005"
           ],
           "file": "src/components/__tests__/CentralAjuda.test.tsx"
+        },
+        {
+          "key": "AUT-067",
+          "title": "separa os aluguéis por papel e filtra por situação e busca sem acento",
+          "rf": [
+            "RF024"
+          ],
+          "file": "src/lib/__tests__/historico.test.ts"
+        },
+        {
+          "key": "AUT-068",
+          "title": "resumo soma só o que foi pago e desconta estornos totais e parciais",
+          "rf": [
+            "RF039"
+          ],
+          "file": "src/lib/__tests__/historico.test.ts"
+        },
+        {
+          "key": "AUT-069",
+          "title": "traduz motivos de recusa do Mercado Pago e agrupa os status",
+          "rf": [
+            "RF039"
+          ],
+          "file": "src/lib/__tests__/historico.test.ts"
+        },
+        {
+          "key": "AUT-070",
+          "title": "ordena por data e valor e resume a situação do pagamento de cada aluguel",
+          "rf": [
+            "RF024",
+            "RF039"
+          ],
+          "file": "src/lib/__tests__/historico.test.ts"
+        },
+        {
+          "key": "AUT-071",
+          "title": "mostra os aluguéis como locatário e como locador, sem os canais de moderação",
+          "rf": [
+            "RF024"
+          ],
+          "file": "src/pages/__tests__/Historico.test.tsx"
+        },
+        {
+          "key": "AUT-072",
+          "title": "lista tentativas recusadas e aprovadas só dos aluguéis do próprio usuário",
+          "rf": [
+            "RF039",
+            "RNF003"
+          ],
+          "file": "src/pages/__tests__/Historico.test.tsx"
+        },
+        {
+          "key": "AUT-073",
+          "title": "abre o detalhe do aluguel com as tentativas e leva à conversa",
+          "rf": [
+            "RF024",
+            "RF028"
+          ],
+          "file": "src/pages/__tests__/Historico.test.tsx"
         }
       ]
     }

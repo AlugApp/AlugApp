@@ -14,9 +14,11 @@ import {
 interface NotificacoesBellProps {
   onGoToChat: () => void;
   onGoToPerfil: () => void;
+  /** "Ver pagamentos" abre a aba de pagamentos do Histórico (o Perfil é o destino padrão). */
+  onGoToPagamentos?: () => void;
 }
 
-export default function NotificacoesBell({ onGoToChat, onGoToPerfil }: NotificacoesBellProps) {
+export default function NotificacoesBell({ onGoToChat, onGoToPerfil, onGoToPagamentos }: NotificacoesBellProps) {
   const { profile } = useAuth();
   const [notificacoes, setNotificacoes] = useState<NotificacaoApp[]>([]);
   const [aberta, setAberta] = useState(false);
@@ -106,7 +108,7 @@ export default function NotificacoesBell({ onGoToChat, onGoToPerfil }: Notificac
     }
     setAberta(false);
     if (destino === 'perfil') {
-      onGoToPerfil();
+      (onGoToPagamentos ?? onGoToPerfil)();
     } else {
       onGoToChat();
     }

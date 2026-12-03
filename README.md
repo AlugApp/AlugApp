@@ -114,6 +114,7 @@ src/
 │   ├── aluguel.ts
 │   ├── censura.ts
 │   ├── chatMensagens.ts
+│   ├── historico.ts
 │   ├── notificacoes.ts
 │   ├── pagamentos.ts
 │   └── __tests__/
@@ -125,6 +126,7 @@ src/
     ├── DetalhesItem.tsx
     ├── EditarItem.tsx
     ├── EditarPerfil.tsx
+    ├── Historico.tsx
     ├── Home.tsx
     ├── Login.tsx
     ├── MeusAnuncios.tsx

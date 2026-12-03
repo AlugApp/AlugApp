@@ -52,6 +52,7 @@ src/
 │   ├── deepLink.ts               # Tratamento de deep links OAuth/recuperação (Android/Capacitor)
 │   ├── geocoding.ts              # Geocodificação de endereços (Nominatim)
 │   ├── notificacoes.ts           # Mapeamento visual e helpers das notificações persistentes
+│   ├── historico.ts              # Histórico: filtros por papel e situação, resumos e motivos de recusa do MP
 │   ├── pagamentos.ts             # Helpers Mercado Pago (Orders, PCI-DSS ultimos4, invocação Edge)
 │   ├── validacoes.ts             # Validações de CPF, CEP, telefone e senha
 │   └── __tests__/                # Suíte de testes Jest por módulo (admin, aluguel, censura, etc.)
@@ -66,7 +67,8 @@ src/
     ├── CadastrarItem.tsx         # Formulário de criação de anúncio
     ├── EditarItem.tsx            # Formulário de edição de anúncio
     ├── MeusAnuncios.tsx          # Listagem dos anúncios do usuário logado
-    ├── Perfil.tsx                # Perfil: dados, Pagamentos MP, Segurança/MFA, Histórico e Admin
+    ├── Perfil.tsx                # Perfil: dados, Pagamentos MP, Segurança/MFA e atalhos (Histórico, Admin)
+    ├── Historico.tsx             # Histórico de aluguéis e de tentativas e pagamentos (locador / locatário)
     ├── EditarPerfil.tsx          # Edição de dados pessoais e endereço
     ├── Dashboard.tsx             # Estatísticas (locador / locatário)
     ├── Chat.tsx                  # Chat: solicitações, pagamentos, estornos, vistoria e avaliação
@@ -352,9 +354,18 @@ O projeto não usa React Router; a navegação é controlada pelo estado `mode` 
 
 ### 6.10 `Perfil.tsx` e `EditarPerfil.tsx`
 - **Aba Informações:** exibe dados pessoais, CPF descriptografado e KPIs.
-- **Aba Pagamentos:** exibe histórico real de tentativas e pagamentos via Mercado Pago com **título do item**, **nome do locador**, **data/hora**, **forma de pagamento** (com **apenas os 4 últimos dígitos** do cartão conforme PCI-DSS, ex.: `Cartão de crédito Visa •••• 5682`), **valor** e **status em português** (`Aprovado`, `Estornado`, `Pendente`, `Recusado`, `Cancelado`, `Em disputa`, `Contestado`).
+- **Aba Pagamentos:** explica o pagamento pelo Mercado Pago e abre a tela **Histórico** já na aba de tentativas e pagamentos.
 - **Aba Segurança:** alteração de senha, MFA TOTP (`enroll` / `verify` / `unenroll`) e exclusão da própria conta.
-- **Ações Rápidas:** atalho **Painel de Administração** (apenas para `isAdmin`), **Histórico de Aluguéis** funcional com filtros (`Todos`, `Como Locador`, `Como Locatário`) e **Sair da Conta**.
+- **Ações Rápidas:** atalho **Painel de Administração** (apenas para `isAdmin`), **Histórico de Aluguéis** (abre a tela própria `Historico.tsx`) e **Sair da Conta**.
+
+### 6.11 `Historico.tsx` — Histórico de aluguéis, tentativas e pagamentos
+- **Acesso:** pelo Perfil (Ações Rápidas → Histórico de Aluguéis, ou aba Pagamentos) e pelo botão "Ver pagamentos" das notificações financeiras. Não tem ícone na barra inferior; a aba **Perfil** fica destacada enquanto a tela está aberta.
+- **Visões:** **Como locatário** e **Como locador**, cada uma com as abas **Aluguéis** e **Tentativas e pagamentos**. Sem preferência salva, a tela abre no papel em que a pessoa tem aluguéis.
+- **Aluguéis:** card com foto, item, outra parte, período, diárias, valor, situação do pagamento e status. Ao expandir, mostra o nº do pedido, a data da solicitação, todas as tentativas de pagamento daquele aluguel e os botões **Abrir conversa** (abre a conversa certa no Chat) e **Ver anúncio**.
+- **Tentativas e pagamentos:** cada tentativa no Mercado Pago com forma de pagamento (cartão só com os 4 últimos dígitos), data, valor, status, **motivo da recusa em português** (`status_detail`, ex.: saldo ou limite insuficiente) e valor estornado.
+- **Filtros e resumo:** busca sem diferenciar acentos (item, pessoa, nº do pedido ou do Mercado Pago), ordenação (recentes, antigos, maior valor), filtros por situação com contagem e indicadores (aluguéis, em andamento, concluídos, total pago já descontados os estornos). Filtros ficam no `sessionStorage`; a lista mostra 20 itens por vez.
+- **Dados:** `carregarHistorico` (`lib/historico.ts`) busca as solicitações do usuário e, em paralelo, itens, fotos, nomes públicos e os pagamentos **filtrados pelas solicitações do próprio usuário** (a RLS deixa o administrador ler todos os pagamentos; o histórico mostra só os dele). Mudanças de status chegam por Realtime.
+- **Layout:** cards empilhados no celular e colunas alinhadas no computador (`md:grid`); cabeçalho fixo só em telas médias ou maiores.
 
 ### 6.12 `Dashboard.tsx`
 - KPIs de Locador e Locatário considerando todos os status reais (incluindo `aguardando_pagamento` e `aguardando_devolucao`), com gráficos e rankings anuais.
