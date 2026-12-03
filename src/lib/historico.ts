@@ -3,6 +3,7 @@
 // status, busca, ordenação, resumos e tradução dos motivos do Mercado Pago.
 
 import { supabase } from './supabaseClient';
+import { diferencaDiasISO } from './aluguel';
 
 export type PapelHistorico = 'locatario' | 'locador';
 export type AbaHistorico = 'alugueis' | 'pagamentos';
@@ -304,12 +305,9 @@ export function formatarDataHora(iso: string | null | undefined): string {
   return d.toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
 
-/** Quantidade de diárias do período (mínimo 1). */
+/** Quantidade de diárias cobradas, pela mesma regra do preço (fim − início; mínimo 1). */
 export function diasDoPeriodo(inicio: string, fim: string): number {
-  const a = new Date(`${inicio}T12:00:00`).getTime();
-  const b = new Date(`${fim}T12:00:00`).getTime();
-  if (Number.isNaN(a) || Number.isNaN(b)) return 1;
-  return Math.max(1, Math.round((b - a) / 86400000) + 1);
+  return Math.max(1, diferencaDiasISO(inicio, fim) ?? 1);
 }
 
 // ─── Carregamento ─────────────────────────────────────────────────────────────

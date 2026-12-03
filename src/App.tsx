@@ -507,6 +507,10 @@ const AppContent: React.FC = () => {
           onGoToPerfil={() => navigate('perfil')}
           onGoToMyAnnouncements={() => navigate('my-announcements')}
           onGoToChat={() => navigate('chat')}
+          onAbrirConversa={(idsolicitacao) => {
+            sessionStorage.setItem('open_chat_sol_id', String(idsolicitacao));
+            navigate('chat');
+          }}
         />
       );
     }
