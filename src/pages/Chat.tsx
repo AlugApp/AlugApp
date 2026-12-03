@@ -335,6 +335,21 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements }: 
     setMsgInput('');
   };
 
+  // Abre a conversa do aluguel escolhido na tela Histórico ("Abrir conversa").
+  useEffect(() => {
+    const alvo = Number(sessionStorage.getItem('open_chat_sol_id'));
+    if (!alvo || loading || !profile?.id) return;
+    sessionStorage.removeItem('open_chat_sol_id');
+    const sol = solicitacoes.find((s) => s.idsolicitacao === alvo);
+    if (!sol) return;
+    const souLocador = sol.idlocador === profile.id;
+    const outro = souLocador ? sol.idlocatario : sol.idlocador;
+    const grupo = (souLocador ? pedidos : requisicoes).find((g) => g.otherId === outro);
+    if (!grupo) return;
+    setActiveTab(souLocador ? 'pedidos' : 'requisicoes');
+    openConversa(grupo);
+  }, [loading, solicitacoes, pedidos, requisicoes, profile?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // ── Ações de status ─────────────────────────────────────────────────────────
   const applyStatus = (id: number, novoStatus: string, extra?: Partial<Solicitacao>) => {
     setSolicitacoes((prev) =>

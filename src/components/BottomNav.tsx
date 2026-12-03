@@ -7,7 +7,7 @@ import { precisaAcaoUsuario } from '../lib/aluguel';
 
 type AppMode =
   | 'home' | 'announce' | 'details' | 'perfil'
-  | 'editar-perfil' | 'my-announcements' | 'edit-item' | 'dashboard' | 'chat' | 'admin';
+  | 'editar-perfil' | 'my-announcements' | 'edit-item' | 'dashboard' | 'chat' | 'admin' | 'historico';
 
 interface BottomNavProps {
   mode: AppMode;
@@ -64,7 +64,7 @@ export default function BottomNav({ mode, navigate }: BottomNavProps) {
     if (key === 'my-announcements') return ['my-announcements', 'edit-item', 'announce'].includes(mode);
     if (key === 'dashboard')        return mode === 'dashboard';
     if (key === 'chat')             return mode === 'chat';
-    if (key === 'perfil')           return ['perfil', 'editar-perfil'].includes(mode);
+    if (key === 'perfil')           return ['perfil', 'editar-perfil', 'historico'].includes(mode);
     return false;
   };
 
