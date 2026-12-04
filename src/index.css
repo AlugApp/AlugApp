@@ -9,6 +9,6 @@ html {
 /* Foco visível para quem navega pelo teclado (RNF005). O :focus-visible repetido
    só aumenta a especificidade, para valer sobre focus:outline-none. */
 :is(a, button, input[type="checkbox"], [role="button"], [tabindex]):focus-visible:focus-visible {
-  outline: 2px solid #1d4ed8;
+  outline: 2px solid #004AAD;
   outline-offset: 2px;
 }

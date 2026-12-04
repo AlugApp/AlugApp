@@ -7,7 +7,7 @@
 <meta name="description" content="Como o AlugApp coleta, usa, compartilha e protege os dados dos usuários." />
 <link rel="icon" href="/Logo-AlugApp-Azul.ico" />
 <style>
-  :root { --bg:#f7f9fc; --card:#fff; --text:#1f2937; --muted:#6b7280; --brand:#1d4ed8; --line:#e5e7eb; }
+  :root { --bg:#f7f9fc; --card:#fff; --text:#1f2937; --muted:#6b7280; --brand:#004AAD; --line:#e5e7eb; }
   @media (prefers-color-scheme: dark) {
     :root { --bg:#0f172a; --card:#111827; --text:#e5e7eb; --muted:#9ca3af; --brand:#60a5fa; --line:#1f2937; }
   }
@@ -28,10 +28,17 @@
   th, td { text-align:left; vertical-align:top; padding:8px 10px; border-bottom:1px solid var(--line); }
   th { font-weight:600; }
   .table-wrap { overflow-x:auto; }
+  .voltar { display:inline-flex; align-items:center; gap:6px; padding:10px 16px; border-radius:10px; background:var(--brand); color:#fff; font-weight:600; font-size:.95rem; text-decoration:none; }
+  .voltar:hover { opacity:.9; }
+  .voltar:focus-visible { outline:3px solid var(--brand); outline-offset:3px; }
+  .voltar-topo { margin-bottom:16px; }
+  .voltar-fim { margin-top:24px; text-align:center; }
+  @media (prefers-color-scheme: dark) { .voltar { color:#0f172a; } }
 </style>
 </head>
 <body>
 <main>
+<div class="voltar-topo"><a class="voltar" href="/">&larr; Voltar para o login</a></div>
 <div class="card">
 <header>
   <img src="/logo192.png" alt="Logo do AlugApp" />
@@ -127,6 +134,7 @@
 <h2>10. Contato</h2>
 <p>Dúvidas, solicitações ou reclamações sobre privacidade: <a href="mailto:AlugApp.mail@gmail.com">AlugApp.mail@gmail.com</a>.</p>
 </div>
+<div class="voltar-fim"><a class="voltar" href="/">&larr; Voltar para o login</a></div>
 </main>
 </body>
 </html>
