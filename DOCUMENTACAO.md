@@ -37,6 +37,7 @@ src/
 ├── types.ts                      # Tipos globais (mínimo)
 ├── components/
 │   ├── BottomNav.tsx             # Barra de navegação inferior fixa (badge pendentes locador/locatário)
+│   ├── DialogoHost.tsx           # Janelas de confirmação e aviso do app (montado em index.tsx)
 │   └── NotificacoesBell.tsx      # Sino com histórico persistente e Realtime (notificacoes_app)
 ├── config/
 │   └── revoked_admins.json       # Lista estática de administradores revogados via script CLI
@@ -51,6 +52,7 @@ src/
 │   ├── chatMensagens.ts          # Ordenação cronológica determinística e formatação de datas/horas
 │   ├── crypto.ts                 # encrypt / decrypt / hashCPF
 │   ├── deepLink.ts               # Tratamento de deep links OAuth/recuperação (Android/Capacitor)
+│   ├── dialogo.ts                # confirmar() e avisar(): janelas do app no lugar de window.confirm/alert
 │   ├── geocoding.ts              # Geocodificação de endereços (Nominatim)
 │   ├── notificacoes.ts           # Mapeamento visual e helpers das notificações persistentes
 │   ├── dashboard.ts              # Dashboard: períodos (mês, ano, intervalo, tudo), filtros dinâmicos, indicadores, série e rankings
@@ -344,6 +346,11 @@ O projeto não usa React Router; a navegação é controlada pelo estado `mode` 
 ---
 
 ## 6. Telas e Funcionalidades
+
+### Janelas de confirmação e aviso (`lib/dialogo.ts`, `components/DialogoHost.tsx`)
+- O app não usa `window.confirm` nem `window.alert`, que mostram "alugapp.vercel.app diz" com o visual do navegador. Use `await confirmar({ titulo, mensagem, textoConfirmar, tom })` (devolve `true`/`false`) e `await avisar({ titulo, mensagem, tom })`.
+- `tom`: `padrao`, `perigo` (botão vermelho, para excluir, banir e cancelar), `sucesso` ou `erro`. Funciona também fora de componentes (contexto de autenticação, deep links): os pedidos entram numa fila e o `DialogoHost` mostra um de cada vez.
+- Acessível: `role="alertdialog"`/`"dialog"`, foco no botão principal, Esc e clique fora cancelam. No celular, a janela abre na parte de baixo da tela.
 
 ### 6.1–6.5 Autenticação e `Home.tsx`
 - `Login.tsx`, `Cadastro.tsx`, `CompletarPerfil.tsx`, `RecuperarSenha.tsx` e `RedefinirSenha.tsx` mantêm o fluxo completo de autenticação e OAuth Google.

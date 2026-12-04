@@ -2012,6 +2012,24 @@
             "RF021"
           ],
           "file": "src/lib/__tests__/anuncios.test.ts"
+        },
+        {
+          "key": "AUT-083",
+          "title": "confirmar mostra título, texto e botões do app e devolve a escolha do usuário",
+          "rf": [
+            "RNF002",
+            "RNF005"
+          ],
+          "file": "src/components/__tests__/DialogoHost.test.tsx"
+        },
+        {
+          "key": "AUT-084",
+          "title": "avisos aparecem um de cada vez e fecham pelo botão, pela tecla Esc ou com clique fora",
+          "rf": [
+            "RNF002",
+            "RNF005"
+          ],
+          "file": "src/components/__tests__/DialogoHost.test.tsx"
         }
       ]
     }

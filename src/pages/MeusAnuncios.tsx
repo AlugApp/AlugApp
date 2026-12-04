@@ -8,6 +8,7 @@ import {
   MENSAGEM_ANUNCIO_EM_USO,
   SUCESSO_EXCLUIR_ANUNCIO,
 } from "../lib/anuncios";
+import { avisar, confirmar } from "../lib/dialogo";
 import {
   Package,
   PlusCircle,
@@ -83,21 +84,27 @@ export default function MeusAnuncios({ onGoBack, onGoToPerfil, onGoToAnnounce, o
     if (!user) return;
 
     if (await anuncioTemAluguelEmAberto(id)) {
-      alert(MENSAGEM_ANUNCIO_EM_USO);
+      await avisar({ titulo: "Não dá para excluir agora", mensagem: MENSAGEM_ANUNCIO_EM_USO, tom: "erro" });
       return;
     }
 
-    if (!window.confirm(CONFIRMACAO_EXCLUIR_ANUNCIO)) return;
+    const confirmou = await confirmar({
+      titulo: "Excluir este anúncio?",
+      mensagem: CONFIRMACAO_EXCLUIR_ANUNCIO,
+      textoConfirmar: "Excluir",
+      tom: "perigo",
+    });
+    if (!confirmou) return;
 
     // Exclusão lógica: o histórico de aluguéis, o chat e as fotos continuam no banco.
     const resultado = await excluirAnuncio(id, user.id);
     if (!resultado.ok) {
-      alert(resultado.mensagem);
+      await avisar({ titulo: "Não foi possível excluir", mensagem: resultado.mensagem, tom: "erro" });
       return;
     }
 
     setItems((atuais) => atuais.filter((item) => item.iditem !== id));
-    alert(SUCESSO_EXCLUIR_ANUNCIO);
+    await avisar({ titulo: "Anúncio excluído", mensagem: SUCESSO_EXCLUIR_ANUNCIO, tom: "sucesso" });
   };
 
   return (
