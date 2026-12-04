@@ -46,6 +46,7 @@ src/
 │   ├── supabaseClient.ts         # Instância única do cliente Supabase
 │   ├── admin.ts                  # Funções de moderação, RBAC, Edge Function e auditoria server-side
 │   ├── aluguel.ts                # Validação estrita de datas (M1), cálculo M2 e estados M5/M6/M12
+│   ├── anuncios.ts               # Exclusão lógica de anúncio (excluido_em), sem apagar o histórico
 │   ├── censura.ts                # Lista de palavras censuradas e substituição por '*' único (M3)
 │   ├── chatMensagens.ts          # Ordenação cronológica determinística e formatação de datas/horas
 │   ├── crypto.ts                 # encrypt / decrypt / hashCPF
@@ -144,7 +145,8 @@ supabase/
 | `desconto_percentual` | numeric | Desconto promocional (0–99%, gerenciado também no Painel Admin) |
 | `adicionais` | text[] | Ex: `["Entrega incluída"]` |
 | `datas_indisponiveis` | jsonb / text[] | Ex: `["2026-11-30", "REC:0"]` |
-| `disponivel` | boolean | `TRUE` = disponível, `FALSE` = aluguel ativo (gerenciado por trigger `trg_atualiza_disponivel`) |
+| `disponivel` | boolean | `TRUE` = disponível, `FALSE` = aluguel ativo (gerenciado por trigger `trg_atualiza_disponivel`) ou anúncio removido |
+| `excluido_em` | timestamptz | Quando o anunciante excluiu o anúncio. `NULL` = anúncio ativo. O item fica no banco para manter o histórico |
 | `latitude` / `longitude` | float8 | Coordenadas do locador |
 | `created_at` | timestamptz | Data de criação |
 
@@ -281,6 +283,8 @@ supabase/
 | `trg_solicitacao_protege_colunas` | `solicitacao_aluguel` | `BEFORE UPDATE` | Valida máquina de estados por papel, bloqueia aprovação por cliente e garante advisory lock |
 | `trg_atualiza_disponivel` | `solicitacao_aluguel` | `AFTER UPDATE` | Atualiza `item.disponivel` conforme status da solicitação |
 | `trg_item_bloqueia_delete_ativo` / `trg_solicitacao_bloqueia_delete_ativo` | `item` / `solicitacao_aluguel` | `BEFORE DELETE` | Impede locador/locatário apagar item ou solicitação com aluguel ativo (M10) |
+| `trg_item_exclusao_logica` | `item` | `BEFORE UPDATE` | Na exclusão do anúncio (`excluido_em`), recusa se houver pedido pendente ou aluguel ativo, grava a hora do servidor e mantém `disponivel = FALSE`; só admin reativa |
+| `trg_solicitacao_00_item_removido` | `solicitacao_aluguel` | `BEFORE INSERT` | Recusa pedido novo para anúncio removido (roda antes da validação geral) |
 | `trg_mensagem_blindagem_insert` / `trg_mensagem_bloqueia_update` | `mensagem` | `BEFORE INSERT` / `BEFORE UPDATE` | Força `criado_em := now()`, valida remetente/tamanho, censura (`*`) e torna mensagens imutáveis |
 | `trg_notificar_solicitacao_insert` / `_update` / `trg_notificar_transacao_mp` | `solicitacao_aluguel` / `transacao_aluguel` | `AFTER INSERT / UPDATE` | Grava notificações persistentes em `public.notificacoes_app` |
 
@@ -352,6 +356,7 @@ O projeto não usa React Router; a navegação é controlada pelo estado `mode` 
 
 ### 6.7–6.9 Anúncios (`CadastrarItem.tsx`, `EditarItem.tsx`, `MeusAnuncios.tsx`)
 - Upload para `items/`, remoção segura bloqueada no servidor se houver aluguel ativo (`M10`), e suporte a `desconto_percentual`.
+- **Excluir anúncio é exclusão lógica** (`lib/anuncios.ts`, migration `20261204_item_exclusao_logica.sql`): preenche `item.excluido_em` e não apaga solicitações, chat, pagamentos, fotos nem avaliações. O anúncio sai da busca, de Meus Anúncios e das contagens do Perfil e do Dashboard; o Histórico e o chat continuam mostrando o item. Em `DetalhesItem.tsx` o anúncio removido aparece com a etiqueta "Anúncio removido" e sem Solicitar/Alugar. No painel admin aparece como "Removido". A mesma migration retira as políticas `solicitacao_delete_locador` e `mensagem_delete_participante`: só administradores apagam solicitações e mensagens.
 
 ### 6.10 `Perfil.tsx` e `EditarPerfil.tsx`
 - **Aba Informações:** exibe dados pessoais, CPF descriptografado e KPIs.

@@ -80,6 +80,7 @@ export default function Perfil({ onGoBack, onLogout, onGoToEditar, onGoToMyAnnou
       .from("item")
       .select("iditem", { count: "exact", head: true })
       .eq("idlocador", user.id)
+      .is("excluido_em", null)
       .then(({ count }) => setItemCount(count ?? 0));
 
     // Aluguéis: idlocatario é bigint do users

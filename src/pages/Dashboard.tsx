@@ -310,7 +310,7 @@ export default function Dashboard({ onGoHome, onGoToMyAnnouncements, onGoToChat,
           .or(`idlocador.eq.${idUsuario},idlocatario.eq.${idUsuario}`)
           .order("data_inicio_prevista", { ascending: false }),
         user?.id
-          ? supabase.from("item").select("iditem", { count: "exact", head: true }).eq("idlocador", user.id)
+          ? supabase.from("item").select("iditem", { count: "exact", head: true }).eq("idlocador", user.id).is("excluido_em", null)
           : Promise.resolve({ count: 0 } as any),
         supabase.from("avaliacao").select("nota").eq("idavaliado", idUsuario),
       ]);

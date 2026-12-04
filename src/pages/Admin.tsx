@@ -71,6 +71,7 @@ interface ItemRecord {
   valor_aluguel_mensal: number;
   desconto_percentual?: number | null;
   disponivel: boolean;
+  excluido_em?: string | null;
   idlocador: string;
   created_at: string;
   foto_url?: string;
@@ -251,6 +252,7 @@ export default function Admin({
               ? Number(i.desconto_percentual)
               : null,
           disponivel: !!i.disponivel,
+          excluido_em: i.excluido_em ?? null,
           idlocador: i.idlocador,
           created_at: i.created_at,
           foto_url: fotoMap.get(i.iditem),
@@ -788,12 +790,14 @@ export default function Admin({
                             </h3>
                             <span
                               className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
-                                item.disponivel
+                                item.excluido_em
+                                  ? 'bg-gray-200 text-gray-600'
+                                  : item.disponivel
                                   ? 'bg-green-100 text-green-700'
                                   : 'bg-yellow-100 text-yellow-700'
                               }`}
                             >
-                              {item.disponivel ? 'Disponível' : 'Em aluguel'}
+                              {item.excluido_em ? 'Removido' : item.disponivel ? 'Disponível' : 'Em aluguel'}
                             </span>
                           </div>
 

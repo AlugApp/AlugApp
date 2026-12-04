@@ -90,7 +90,11 @@ export default function Home({ onGoToAnnounce, onGoToPerfil, onGoToMyAnnouncemen
   const loadItems = async () => {
     setLoading(true);
 
-    let query = supabase.from("item").select("*, categoria(nome_categoria)").neq("disponivel", false);
+    let query = supabase
+      .from("item")
+      .select("*, categoria(nome_categoria)")
+      .neq("disponivel", false)
+      .is("excluido_em", null);
 
     if (categoryFilter !== "todas") query = query.eq("idcategoria", Number(categoryFilter));
     if (searchText.trim()) query = query.or(`nome.ilike.%${searchText.trim()}%,descricao.ilike.%${searchText.trim()}%`);

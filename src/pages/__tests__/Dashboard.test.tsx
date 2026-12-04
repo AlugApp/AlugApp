@@ -11,6 +11,7 @@ jest.mock('../../lib/supabaseClient', () => ({
         select: () => consulta,
         or: () => consulta,
         eq: () => consulta,
+        is: () => consulta,
         in: () => consulta,
         order: () => consulta,
         then: (ok: any, erro: any) => Promise.resolve(mockTabelas[tabela] ?? { data: [], error: null }).then(ok, erro),

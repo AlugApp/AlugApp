@@ -591,6 +591,10 @@
             {
               "action": "Excluir o anúncio e confirmar",
               "expected_result": "Anúncio some de Meus Anúncios e do catálogo"
+            },
+            {
+              "action": "Excluir um anúncio que já foi alugado (aluguel concluído) e abrir esse aluguel em Histórico",
+              "expected_result": "A exclusão funciona; o aluguel, o chat e os pagamentos continuam no Histórico. Ao abrir o item, a tela mostra \"Anúncio removido\" e não oferece Alugar"
             }
           ]
         }
@@ -1992,6 +1996,22 @@
             "RF031"
           ],
           "file": "src/pages/__tests__/Dashboard.test.tsx"
+        },
+        {
+          "key": "AUT-081",
+          "title": "excluir marca excluido_em no anúncio do próprio locador e não apaga solicitações, chat nem fotos",
+          "rf": [
+            "RF021"
+          ],
+          "file": "src/lib/__tests__/anuncios.test.ts"
+        },
+        {
+          "key": "AUT-082",
+          "title": "bloqueia a exclusão com pedido pendente ou aluguel em andamento e avisa quando o anúncio não é do usuário",
+          "rf": [
+            "RF021"
+          ],
+          "file": "src/lib/__tests__/anuncios.test.ts"
         }
       ]
     }
