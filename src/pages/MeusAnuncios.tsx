@@ -1,7 +1,13 @@
 import React, { useEffect, useState } from "react";
 import { supabase } from "../lib/supabaseClient";
 import { useAuth } from "../contexts/AuthContext";
-import { STATUS_ALUGUEL_ATIVOS_E_PENDENTES } from "../lib/aluguel";
+import {
+  anuncioTemAluguelEmAberto,
+  CONFIRMACAO_EXCLUIR_ANUNCIO,
+  excluirAnuncio,
+  MENSAGEM_ANUNCIO_EM_USO,
+  SUCESSO_EXCLUIR_ANUNCIO,
+} from "../lib/anuncios";
 import {
   Package,
   PlusCircle,
@@ -40,6 +46,7 @@ export default function MeusAnuncios({ onGoBack, onGoToPerfil, onGoToAnnounce, o
       .from("item")
       .select("*, categoria(nome_categoria)")
       .eq("idlocador", user.id)
+      .is("excluido_em", null)
       .order("created_at", { ascending: false });
 
     if (error || !itemsData) {
@@ -75,102 +82,22 @@ export default function MeusAnuncios({ onGoBack, onGoToPerfil, onGoToAnnounce, o
   const handleDelete = async (id: number) => {
     if (!user) return;
 
-    // Verifica se o item possui solicitação ativa ou pendente antes de excluir.
-    const { data: solicitacoes } = await supabase
-      .from("solicitacao_aluguel")
-      .select("idsolicitacao, status")
-      .eq("iditem", id);
-
-    const possuiAtiva = (solicitacoes || []).some((s: any) =>
-      (STATUS_ALUGUEL_ATIVOS_E_PENDENTES as readonly string[]).includes(s.status)
-    );
-    if (possuiAtiva) {
-      alert(
-        "Este anúncio possui uma solicitação pendente ou um aluguel ativo em andamento e não pode ser excluído até ser concluído ou cancelado."
-      );
+    if (await anuncioTemAluguelEmAberto(id)) {
+      alert(MENSAGEM_ANUNCIO_EM_USO);
       return;
     }
 
-    const temHistorico = !!solicitacoes && solicitacoes.length > 0;
+    if (!window.confirm(CONFIRMACAO_EXCLUIR_ANUNCIO)) return;
 
-    const confirmText = temHistorico
-      ? "Este anúncio já tem solicitações de aluguel (e conversas de chat) registradas. " +
-        "Excluir agora vai apagar esse histórico permanentemente, sem volta. Deseja continuar?"
-      : "Tem certeza que deseja excluir este anúncio?";
-
-    if (!window.confirm(confirmText)) return;
-
-    if (temHistorico) {
-      const solicitacaoIds = solicitacoes!.map((s) => s.idsolicitacao);
-
-      // 1️⃣ Apagar as mensagens de chat ligadas às solicitações deste item
-      const { error: msgError } = await supabase
-        .from("mensagem")
-        .delete()
-        .in("idsolicitacao", solicitacaoIds);
-
-      if (msgError) {
-        console.error("Erro ao apagar mensagens:", msgError);
-        alert("Erro ao remover histórico de chat: " + msgError.message);
-        return;
-      }
-
-      // 2️⃣ Apagar as próprias solicitações de aluguel do item
-      const { error: solError } = await supabase
-        .from("solicitacao_aluguel")
-        .delete()
-        .eq("iditem", id);
-
-      if (solError) {
-        console.error("Erro ao apagar solicitações:", solError);
-        alert("Erro ao remover histórico de aluguel: " + solError.message);
-        return;
-      }
-    }
-
-    // 3️⃣ Apagar as referências de fotos (para evitar erro de chave estrangeira)
-    const { error: photoError } = await supabase
-      .from("fotoitem")
-      .delete()
-      .eq("iditem", id);
-
-    if (photoError) {
-      console.error("Erro ao apagar fotos:", photoError);
-      alert("Erro ao remover fotos do item: " + photoError.message);
+    // Exclusão lógica: o histórico de aluguéis, o chat e as fotos continuam no banco.
+    const resultado = await excluirAnuncio(id, user.id);
+    if (!resultado.ok) {
+      alert(resultado.mensagem);
       return;
     }
 
-    // 4️⃣ Agora sim apagamos o item
-    const { data, error } = await supabase
-      .from("item")
-      .delete()
-      .eq("iditem", id)
-      .eq("idlocador", user.id)
-      .select();
-
-    if (error) {
-      console.error("Erro ao excluir:", error);
-      alert("Erro ao excluir item: " + error.message);
-    } else if (!data || data.length === 0) {
-      // O delete pode ter funcionado mesmo sem retornar a linha (comportamento
-      // do PostgREST em certas condições) — confirmamos checando se o item
-      // ainda existe antes de acusar erro de permissão.
-      const { data: aindaExiste } = await supabase
-        .from("item")
-        .select("iditem")
-        .eq("iditem", id)
-        .maybeSingle();
-
-      if (aindaExiste) {
-        alert("Erro: Você não tem permissão para excluir este item.");
-      } else {
-        setItems(items.filter((item) => item.iditem !== id));
-        alert("Item excluído com sucesso!");
-      }
-    } else {
-      setItems(items.filter((item) => item.iditem !== id));
-      alert("Item excluído com sucesso!");
-    }
+    setItems((atuais) => atuais.filter((item) => item.iditem !== id));
+    alert(SUCESSO_EXCLUIR_ANUNCIO);
   };
 
   return (

@@ -315,6 +315,9 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat }: DetalhesProps
   }
 
   const calc = calcularTotal();
+  // Anúncio excluído pelo anunciante: continua acessível pelo Histórico e pelo chat,
+  // mas não aceita pedido novo.
+  const removido = !!item.excluido_em;
   const diario = Number(item.valor_aluguel_diario);
 
   const TABS = [
@@ -414,6 +417,11 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat }: DetalhesProps
                       {item.estado}
                     </span>
                   )}
+                  {removido && (
+                    <span className="bg-red-50 text-red-600 text-xs font-semibold px-2.5 py-0.5 rounded-full">
+                      Anúncio removido
+                    </span>
+                  )}
                 </div>
 
                 {/* Título + Avaliação */}
@@ -497,7 +505,7 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat }: DetalhesProps
                       <p className="text-xs text-gray-500">Proprietário</p>
                     </div>
                   </div>
-                  {user?.id !== item.idlocador && item.disponivel !== false && (
+                  {user?.id !== item.idlocador && item.disponivel !== false && !removido && (
                     <button
                       onClick={() => { setShowAluguel(true); setSendMsg(null); }}
                       title="Solicitar aluguel e conversar com o proprietário"
@@ -585,7 +593,11 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat }: DetalhesProps
           <p className="text-xs text-gray-500">Valor por diária</p>
           <p className="text-xl font-bold text-green-600">R$ {diario.toFixed(2)}</p>
         </div>
-        {user?.id === item.idlocador ? (
+        {removido ? (
+          <span className="text-sm text-gray-500 font-semibold flex items-center gap-1.5">
+            <XCircle className="w-5 h-5" /> Anúncio removido
+          </span>
+        ) : user?.id === item.idlocador ? (
           <span className="text-sm text-gray-400 italic">Você é o proprietário</span>
         ) : item.disponivel === false ? (
           <span className="text-sm text-red-500 font-semibold flex items-center gap-1.5">
