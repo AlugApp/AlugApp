@@ -58,6 +58,14 @@ beforeEach(() => {
     ],
     error: null,
   };
+  mockTabelas.transacao_aluguel = {
+    data: [
+      { idsolicitacao: 1, status_pagamento: 'pago' },
+      { idsolicitacao: 2, status_pagamento: 'pago' },
+      { idsolicitacao: 4, status_pagamento: 'reembolsado_parcial' },
+    ],
+    error: null,
+  };
   mockTabelas.item = { count: 2, data: null, error: null };
   mockTabelas.avaliacao = { data: [{ nota: 5 }, { nota: 4 }], error: null };
   mockTabelas.perfil_publico = { data: [{ id: 7, fullName: 'Bruno Lima' }, { id: 9, fullName: 'Ana Souza' }], error: null };
@@ -102,5 +110,26 @@ describe('Tela Dashboard (RF031)', () => {
     await userEvent.click(screen.getByRole('button', { name: /Categoria: Camping/ }));
     expect(screen.queryByRole('button', { name: /Categoria: Camping/ })).toBeNull();
     expect(within(screen.getByText('Receita confirmada').parentElement as HTMLElement).getByText('R$ 400,00')).toBeInTheDocument();
+  });
+
+  test('[AUT-105] pedido concluído sem pagamento aprovado aparece marcado e não entra na receita', async () => {
+    mockTabelas.solicitacao_aluguel.data.push(
+      sol(5, '04', { valor_total_previsto: 80, item: { nome: 'Caixa de som', categoria: { nome_categoria: 'Eletrônicos' } } })
+    );
+    render(<Dashboard {...props()} />);
+
+    const receita = (await screen.findByText('Receita confirmada')).parentElement as HTMLElement;
+    expect(within(receita).getByText('R$ 400,00')).toBeInTheDocument();
+    expect(screen.getByText('Aluguéis confirmados').parentElement).toHaveTextContent('de 4 solicitações · 1 sem pagamento');
+    expect(screen.getByText('Taxa de confirmação').parentElement).toHaveTextContent('67%');
+
+    const linha = screen.getByRole('button', { name: /Caixa de som.*Abrir conversa/ });
+    expect(within(linha).getAllByText('Sem pagamento').length).toBeGreaterThan(0);
+
+    // A distribuição fecha 100%: 2 concluídos, 1 recusado e 1 sem pagamento.
+    const situacoes = screen.getByRole('heading', { name: 'Situação das solicitações' }).parentElement as HTMLElement;
+    await userEvent.click(within(situacoes).getByRole('button', { name: /Sem pagamento confirmado/ }));
+    expect(screen.getByText('Aluguéis no período').parentElement).toHaveTextContent('1 registro');
+    expect(screen.getByRole('button', { name: /Caixa de som.*Abrir conversa/ })).toBeInTheDocument();
   });
 });

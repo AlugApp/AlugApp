@@ -61,7 +61,7 @@ src/
 │   ├── dialogo.ts                # confirmar() e avisar(): janelas do app no lugar de window.confirm/alert
 │   ├── geocoding.ts              # Geocodificação de endereços (Nominatim)
 │   ├── notificacoes.ts           # Mapeamento visual e helpers das notificações persistentes
-│   ├── dashboard.ts              # Dashboard: períodos (mês, ano, intervalo, tudo), filtros dinâmicos, indicadores, série e rankings
+│   ├── dashboard.ts              # Dashboard: períodos (mês, ano, intervalo, tudo), filtros dinâmicos, indicadores só com pagamento aprovado, série e rankings
 │   ├── historico.ts              # Histórico: filtros por papel e situação, resumos e motivos de recusa do MP
 │   ├── favoritos.ts              # Favoritos: leitura e gravação, filtros, ordem pelo último salvo e preço menor (#191)
 │   ├── pagamentos.ts             # Helpers Mercado Pago (Orders, PCI-DSS ultimos4, invocação Edge)
@@ -470,8 +470,9 @@ Duas telas separadas, com linguagem do dia a dia: uma responde "o que eu aluguei
 - **Pendências:** aluguéis que aguardam ação da pessoa; cada linha abre a conversa certa no Chat.
 - **Gráfico:** barras por dia (mês), por mês (ano ou intervalo de até 36 meses) ou por ano (tudo), alternando Valor/Quantidade. Clicar numa barra abre aquele mês ou ano.
 - **Situação, rankings e lista:** barra empilhada por situação (clique filtra), ranking por categoria e por item com participação (clique filtra), tabela "Aluguéis no período" (8 por página; abre a conversa) e "Resumo por ano" (clique no ano muda o período).
-- **Regras:** só entram no valor os status confirmados (`STATUS_DASHBOARD_ATIVOS`); canais de moderação ficam fora; a taxa de confirmação desconsidera solicitações ainda pendentes. Cálculos em `lib/dashboard.ts`.
-- **Dados e estado:** uma consulta traz as solicitações dos dois papéis com item e categoria, mais a contagem de itens, as avaliações e os nomes públicos; mudanças chegam por Realtime. Papel, período, filtros e métrica ficam no `sessionStorage` (`dash_*`).
+- **Regras:** um aluguel só conta como confirmado (receita ou gasto, aluguéis confirmados, ticket médio, em curso, concluídos, gráfico, rankings e resumo por ano) quando está num status confirmado (`STATUS_DASHBOARD_ATIVOS`) **e** tem pagamento aprovado no Mercado Pago: `transacao_aluguel.status_pagamento` em `pago` ou `reembolsado_parcial`, a mesma regra do gatilho do fluxo de aluguel (#195). Canais de moderação ficam fora; a taxa de confirmação desconsidera solicitações ainda pendentes e as sem pagamento. Cálculos em `lib/dashboard.ts`.
+- **Sem pagamento (#195):** pedido que chegou a aprovado, entrega ou concluído sem pagamento aprovado (teste ou mudança feita fora do app) continua na lista "Aluguéis no período" com a marca **Sem pagamento**, aparece como "Sem pagamento confirmado" na situação e no filtro (só quando existe) e é citado no detalhe de "Aluguéis confirmados". Não entra em nenhum valor.
+- **Dados e estado:** uma consulta traz as solicitações dos dois papéis com item e categoria, mais a contagem de itens, as avaliações, os nomes públicos e a situação do pagamento em `transacao_aluguel` (a RLS só mostra as do próprio usuário); mudanças chegam por Realtime. Papel, período, filtros e métrica ficam no `sessionStorage` (`dash_*`).
 
 ### 6.13 `Chat.tsx`
 - **Ações por etapa do aluguel:** aceite/recusa, botão **"Pagar com Mercado Pago"** (Checkout Pro via Orders API), **"Cancelar e Solicitar Estorno"** (estorno oficial via `mp-estornar-pagamento` com aviso visual de confirmação), foto antes da entrega, confirmação com foto no recebimento, devolução em duas etapas (`em_andamento` → `aguardando_devolucao` → `concluido`) e modal de **Avaliação pós-aluguel (1–5 estrelas)**.
