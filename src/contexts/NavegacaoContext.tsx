@@ -7,6 +7,8 @@ import React, { createContext, useContext } from 'react';
  */
 export interface Navegacao {
   irParaInicio: () => void;
+  /** Abre a tela Favoritos (#191). */
+  irParaFavoritos?: () => void;
 }
 
 const NavegacaoContext = createContext<Navegacao | null>(null);

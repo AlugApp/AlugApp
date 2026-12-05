@@ -10,11 +10,13 @@ import {
 } from "../lib/anuncios";
 import { avisar, confirmar } from "../lib/dialogo";
 import {
+  Heart,
   Package,
   PlusCircle,
   Trash2,
 } from "lucide-react";
 import Cabecalho from "../components/Cabecalho";
+import { contarFavoritosMeusItens } from "../lib/favoritos";
 
 interface MeusAnunciosProps {
   onGoBack: () => void;
@@ -39,6 +41,8 @@ export default function MeusAnuncios({ onGoBack, onGoToPerfil, onGoToAnnounce, o
   const { user } = useAuth();
   const [items, setItems] = useState<Item[]>([]);
   const [loading, setLoading] = useState(true);
+  // Favoritos (#191): quantas pessoas salvaram cada anúncio (só o número).
+  const [salvos, setSalvos] = useState<Map<number, number>>(new Map());
 
   const loadMyItems = async () => {
     if (!user?.id) return;
@@ -72,6 +76,7 @@ export default function MeusAnuncios({ onGoBack, onGoToPerfil, onGoToAnnounce, o
 
     setItems(itemsWithPhotos);
     setLoading(false);
+    contarFavoritosMeusItens().then(setSalvos);
   };
 
   useEffect(() => {
@@ -180,7 +185,15 @@ export default function MeusAnuncios({ onGoBack, onGoToPerfil, onGoToAnnounce, o
                   <p className="text-green-600 font-semibold text-sm mt-0.5">
                     R$ {Number(item.valor_aluguel_diario).toFixed(2)}/dia
                   </p>
-                  
+                  {(salvos.get(item.iditem) ?? 0) > 0 && (
+                    <p className="mt-1 flex items-center gap-1 text-xs text-gray-500">
+                      <Heart className="w-3.5 h-3.5 text-red-500 fill-red-500" aria-hidden="true" />
+                      {salvos.get(item.iditem) === 1
+                        ? "1 pessoa salvou nos favoritos"
+                        : `${salvos.get(item.iditem)} pessoas salvaram nos favoritos`}
+                    </p>
+                  )}
+
                   <div className="mt-auto pt-4 flex gap-2">
                     <button
                       onClick={() => onOpenItem(item.iditem)}

@@ -13,8 +13,11 @@ import { censurarTexto } from "../lib/censura";
 import AvaliacoesUsuario from "../components/AvaliacoesUsuario";
 import { abrirConversaItem, CHAVE_ABRIR_CONVERSA } from "../lib/conversas";
 import { avisar } from "../lib/dialogo";
-import { ArrowLeft, Star, MessageSquare, Package, ShoppingBag, ChevronLeft, ChevronRight, CheckCircle, XCircle, Calendar } from "lucide-react";
+import { ArrowLeft, Star, MessageSquare, Package, ShoppingBag, ChevronLeft, ChevronRight, CheckCircle, XCircle, Calendar, Heart } from "lucide-react";
 import Cabecalho from "../components/Cabecalho";
+import BotaoFavorito from "../components/BotaoFavorito";
+import { useFavoritos } from "../contexts/FavoritosContext";
+import { totalFavoritosItem } from "../lib/favoritos";
 
 interface DetalhesProps {
   id: number;
@@ -132,6 +135,16 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat }: DetalhesProps
   const [sending, setSending] = useState(false);
   const [sendMsg, setSendMsg] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const [abrindoConversa, setAbrindoConversa] = useState(false);
+  // Favoritos (#191): quantas pessoas salvaram o item (só o número).
+  const favoritos = useFavoritos();
+  const salvoPorMim = !!favoritos?.ehFavorito(id);
+  const [totalSalvos, setTotalSalvos] = useState<number | null>(null);
+  useEffect(() => {
+    if (!favoritos?.ativo) return;
+    let vivo = true;
+    totalFavoritosItem(id).then((n) => { if (vivo) setTotalSalvos(n); });
+    return () => { vivo = false; };
+  }, [id, favoritos?.ativo, salvoPorMim]);
 
   // Conversa antes do aluguel (#184): abre (ou reaproveita) e leva ao Chat já nela.
   const handleConversar = async () => {
@@ -356,10 +369,20 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat }: DetalhesProps
         <div className="relative w-full aspect-square md:aspect-auto md:w-5/12 md:h-full md:flex-shrink-0 bg-white">
           <button
             onClick={onGoBack}
+            aria-label="Voltar"
             className="absolute top-4 left-4 z-10 w-10 h-10 bg-white rounded-full shadow-md flex items-center justify-center"
           >
             <ArrowLeft className="w-5 h-5 text-gray-700" />
           </button>
+          <div className="absolute top-4 right-4 z-10">
+            <BotaoFavorito
+              iditem={item.iditem}
+              nome={item.nome}
+              variante="detalhe"
+              ehMeu={!!user?.id && user.id === item.idlocador}
+              podeFavoritar={!removido}
+            />
+          </div>
           {fotos.length > 0 ? (
             <img src={fotos[fotoIndex]} className="w-full h-full object-contain bg-white" alt={item.nome} />
           ) : (
@@ -449,6 +472,12 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat }: DetalhesProps
                     </span>
                     {ownerRating !== null && (
                       <span>({ownerRatingCount} {ownerRatingCount === 1 ? "avaliação" : "avaliações"})</span>
+                    )}
+                    {totalSalvos != null && totalSalvos > 0 && (
+                      <span className="flex items-center gap-1 ml-2 text-gray-500">
+                        <Heart className="w-3.5 h-3.5 text-red-500 fill-red-500" aria-hidden="true" />
+                        {totalSalvos === 1 ? "1 pessoa salvou" : `${totalSalvos} pessoas salvaram`}
+                      </span>
                     )}
                   </div>
                 </div>

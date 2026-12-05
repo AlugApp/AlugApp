@@ -8,9 +8,10 @@ import {
   Star, Edit2, Package, HelpCircle, LogOut,
   ShieldCheck, Bell, Shield, CreditCard,
   User, ChevronRight,
-  Eye, EyeOff, X, Trash2, Receipt,
+  Eye, EyeOff, X, Trash2, Receipt, Heart,
 } from "lucide-react";
 import Cabecalho from "../components/Cabecalho";
+import { useFavoritos } from "../contexts/FavoritosContext";
 
 type Tab = "informacoes" | "seguranca" | "pagamentos";
 type MessageState = { type: "success" | "error"; text: string } | null;
@@ -23,9 +24,11 @@ interface PerfilProps {
   onGoToAdmin?: () => void;
   onGoToHistorico: () => void;
   onGoToPagamentos: () => void;
+  onGoToFavoritos: () => void;
 }
 
-export default function Perfil({ onGoBack, onLogout, onGoToEditar, onGoToMyAnnouncements, onGoToAdmin, onGoToHistorico, onGoToPagamentos }: PerfilProps) {
+export default function Perfil({ onGoBack, onLogout, onGoToEditar, onGoToMyAnnouncements, onGoToAdmin, onGoToHistorico, onGoToPagamentos, onGoToFavoritos }: PerfilProps) {
+  const favoritos = useFavoritos();
   const { user, profile, signOut, isAdmin } = useAuth();
   const [tab, setTab] = useState<Tab>("informacoes");
 
@@ -551,6 +554,22 @@ export default function Perfil({ onGoBack, onLogout, onGoToEditar, onGoToMyAnnou
                   <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-blue-600 text-white font-bold tracking-wide">
                     ADMIN
                   </span>
+                </button>
+              )}
+              {favoritos?.ativo && (
+                <button
+                  onClick={onGoToFavoritos}
+                  className="w-full flex items-center justify-between px-5 py-4 text-sm text-gray-700 hover:bg-gray-50 transition"
+                >
+                  <span className="flex items-center gap-3">
+                    <Heart className="w-5 h-5 text-red-500" />
+                    Favoritos
+                  </span>
+                  {favoritos.total > 0 && (
+                    <span className="text-xs font-semibold text-gray-500 bg-gray-100 px-2 py-0.5 rounded-full">
+                      {favoritos.total}
+                    </span>
+                  )}
                 </button>
               )}
               <button

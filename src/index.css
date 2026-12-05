@@ -12,3 +12,16 @@ html {
   outline: 2px solid #004AAD;
   outline-offset: 2px;
 }
+
+/* Coração dos Favoritos (#191): pulso curto ao favoritar. */
+@keyframes coracao-pop {
+  0% { transform: scale(1); }
+  40% { transform: scale(1.35); }
+  100% { transform: scale(1); }
+}
+.animate-coracao {
+  animation: coracao-pop 0.35s ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .animate-coracao { animation: none; }
+}

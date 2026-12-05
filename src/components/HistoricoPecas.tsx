@@ -8,7 +8,8 @@ import {
 } from '../lib/historico';
 
 /**
- * Peças comuns às telas Histórico de aluguéis e Histórico de pagamentos (#190).
+ * Peças comuns às telas Histórico de aluguéis e Histórico de pagamentos (#190),
+ * também usadas na tela Favoritos (#191).
  */
 
 export function lerSessao<T extends string>(chave: string, validos: readonly T[], padrao: T): T {
@@ -73,11 +74,14 @@ export function LinhaPagamento({ p }: { p: PagamentoHistorico }) {
 }
 
 /** Barra com voltar, ícone, título, subtítulo e botão Atualizar. */
-export function BarraTitulo({ titulo, subtitulo, icone: Icone, onVoltar, onAtualizar, atualizando, desabilitado, children }: {
+export function BarraTitulo({
+  titulo, subtitulo, icone: Icone, onVoltar, rotuloVoltar = 'Voltar ao perfil', onAtualizar, atualizando, desabilitado, children,
+}: {
   titulo: string;
   subtitulo?: React.ReactNode;
   icone: React.ElementType;
   onVoltar: () => void;
+  rotuloVoltar?: string;
   onAtualizar: () => void;
   atualizando: boolean;
   desabilitado: boolean;
@@ -90,7 +94,7 @@ export function BarraTitulo({ titulo, subtitulo, icone: Icone, onVoltar, onAtual
           <button
             type="button"
             onClick={onVoltar}
-            aria-label="Voltar ao perfil"
+            aria-label={rotuloVoltar}
             className="p-2 -ml-2 rounded-lg text-gray-600 hover:bg-gray-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
           >
             <ArrowLeft className="w-5 h-5" />
