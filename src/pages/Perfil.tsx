@@ -8,8 +8,10 @@ import {
   Star, Edit2, Package, HelpCircle, LogOut,
   ShieldCheck, Bell, Shield, CreditCard,
   User, ChevronRight,
-  Eye, EyeOff, X, Trash2,
+  Eye, EyeOff, X, Trash2, Receipt, Heart,
 } from "lucide-react";
+import Cabecalho from "../components/Cabecalho";
+import { useFavoritos } from "../contexts/FavoritosContext";
 
 type Tab = "informacoes" | "seguranca" | "pagamentos";
 type MessageState = { type: "success" | "error"; text: string } | null;
@@ -20,10 +22,13 @@ interface PerfilProps {
   onGoToEditar: () => void;
   onGoToMyAnnouncements: () => void;
   onGoToAdmin?: () => void;
-  onGoToHistorico: (aba: "alugueis" | "pagamentos") => void;
+  onGoToHistorico: () => void;
+  onGoToPagamentos: () => void;
+  onGoToFavoritos: () => void;
 }
 
-export default function Perfil({ onGoBack, onLogout, onGoToEditar, onGoToMyAnnouncements, onGoToAdmin, onGoToHistorico }: PerfilProps) {
+export default function Perfil({ onGoBack, onLogout, onGoToEditar, onGoToMyAnnouncements, onGoToAdmin, onGoToHistorico, onGoToPagamentos, onGoToFavoritos }: PerfilProps) {
+  const favoritos = useFavoritos();
   const { user, profile, signOut, isAdmin } = useAuth();
   const [tab, setTab] = useState<Tab>("informacoes");
 
@@ -292,10 +297,7 @@ export default function Perfil({ onGoBack, onLogout, onGoToEditar, onGoToMyAnnou
     <div className="min-h-screen bg-gray-100 flex flex-col">
 
       {/* HEADER */}
-      <header className="bg-white px-4 py-3 md:px-0 md:py-0 flex items-center shadow-sm flex-shrink-0">
-        <img src="/AlugApp-Azul.png" alt="AlugApp" className="w-10 h-10 md:w-20 md:h-20" />
-        <span className="text-lg md:text-2xl font-bold text-blue-600 ml-1 md:-ml-0">AlugApp</span>
-      </header>
+      <Cabecalho />
 
       {/* SCROLLABLE CONTENT */}
       <div className="flex-1 overflow-y-auto pb-24 px-4 py-6">
@@ -458,14 +460,14 @@ export default function Perfil({ onGoBack, onLogout, onGoToEditar, onGoToMyAnnou
 
                   <button
                     type="button"
-                    onClick={() => onGoToHistorico("pagamentos")}
+                    onClick={onGoToPagamentos}
                     className="w-full flex items-center justify-between gap-3 border rounded-xl px-4 py-3 text-sm text-gray-700 hover:bg-gray-50 transition"
                   >
                     <span className="flex items-center gap-3 text-left">
                       <Package className="w-5 h-5 text-gray-500 flex-shrink-0" />
                       <span>
-                        <span className="block font-semibold text-gray-900">Histórico de tentativas e pagamentos</span>
-                        <span className="block text-xs text-gray-500">Pagamentos que você fez e os feitos nos seus anúncios</span>
+                        <span className="block font-semibold text-gray-900">Histórico de pagamentos</span>
+                        <span className="block text-xs text-gray-500">O que você pagou e o que recebeu pelos seus itens</span>
                       </span>
                     </span>
                     <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0" />
@@ -554,12 +556,35 @@ export default function Perfil({ onGoBack, onLogout, onGoToEditar, onGoToMyAnnou
                   </span>
                 </button>
               )}
+              {favoritos?.ativo && (
+                <button
+                  onClick={onGoToFavoritos}
+                  className="w-full flex items-center justify-between px-5 py-4 text-sm text-gray-700 hover:bg-gray-50 transition"
+                >
+                  <span className="flex items-center gap-3">
+                    <Heart className="w-5 h-5 text-red-500" />
+                    Favoritos
+                  </span>
+                  {favoritos.total > 0 && (
+                    <span className="text-xs font-semibold text-gray-500 bg-gray-100 px-2 py-0.5 rounded-full">
+                      {favoritos.total}
+                    </span>
+                  )}
+                </button>
+              )}
               <button
-                onClick={() => onGoToHistorico("alugueis")}
+                onClick={onGoToHistorico}
                 className="w-full flex items-center gap-3 px-5 py-4 text-sm text-gray-700 hover:bg-gray-50 transition"
               >
                 <Package className="w-5 h-5 text-gray-500" />
-                Histórico de Aluguéis
+                Histórico de aluguéis
+              </button>
+              <button
+                onClick={onGoToPagamentos}
+                className="w-full flex items-center gap-3 px-5 py-4 text-sm text-gray-700 hover:bg-gray-50 transition"
+              >
+                <Receipt className="w-5 h-5 text-gray-500" />
+                Histórico de pagamentos
               </button>
               <button
                 onClick={() => setShowAjuda(true)}

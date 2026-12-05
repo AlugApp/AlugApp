@@ -6,7 +6,6 @@ import { supabase } from './supabaseClient';
 import { diferencaDiasISO } from './aluguel';
 
 export type PapelHistorico = 'locatario' | 'locador';
-export type AbaHistorico = 'alugueis' | 'pagamentos';
 export type FiltroAluguel = 'todos' | 'pendentes' | 'andamento' | 'concluidos' | 'encerrados';
 export type FiltroPagamento = 'todos' | 'aprovados' | 'pendentes' | 'recusados' | 'estornados';
 export type OrdemHistorico = 'recentes' | 'antigos' | 'maior_valor';
@@ -57,12 +56,15 @@ export const ROTULOS_FILTRO_ALUGUEL: Record<FiltroAluguel, string> = {
 };
 
 export const ROTULOS_FILTRO_PAGAMENTO: Record<FiltroPagamento, string> = {
-  todos: 'Todas',
-  aprovados: 'Aprovadas',
+  todos: 'Todos',
+  aprovados: 'Aprovados',
   pendentes: 'Pendentes',
-  recusados: 'Recusadas',
+  recusados: 'Recusados ou cancelados',
   estornados: 'Estornos e disputas',
 };
+
+/** sessionStorage: aluguel que o Histórico de aluguéis abre ao carregar (vindo do Histórico de pagamentos). */
+export const CHAVE_ABRIR_ALUGUEL = 'hist_abrir';
 
 /** Normaliza texto para busca sem diferenciar maiúsculas nem acentos. */
 export function normalizarBusca(texto: string | null | undefined): string {

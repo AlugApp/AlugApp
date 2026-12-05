@@ -1,6 +1,6 @@
 # AlugApp — Documentação Técnica
 
-> Última atualização: 26/11/2026  
+> Última atualização: 05/12/2026  
 > Plataforma: React 19 + TypeScript + TailwindCSS + Supabase (PostgreSQL + Auth + Storage + Realtime + Edge Functions) + Mercado Pago (API de Orders)
 
 ---
@@ -36,13 +36,18 @@ src/
 ├── index.tsx                     # Entry point React
 ├── types.ts                      # Tipos globais (mínimo)
 ├── components/
+│   ├── BotaoFavorito.tsx         # Coração de favoritar (cards do Início, tela do item e Favoritos) (#191)
 │   ├── BottomNav.tsx             # Barra de navegação inferior fixa (badge pendentes locador/locatário)
+│   ├── Cabecalho.tsx             # Cabeçalho padrão: logo e nome levam ao Início; ações da tela à direita (#189)
 │   ├── DialogoHost.tsx           # Janelas de confirmação e aviso do app (montado em index.tsx)
+│   ├── HistoricoPecas.tsx        # Peças comuns aos dois históricos: barra de título, seletor de papel, KPIs e filtros (#190)
 │   └── NotificacoesBell.tsx      # Sino com histórico persistente e Realtime (notificacoes_app)
 ├── config/
 │   └── revoked_admins.json       # Lista estática de administradores revogados via script CLI
 ├── contexts/
-│   └── AuthContext.tsx           # Sessão, perfil, isAdmin (RPC no banco), is_banned, signOut
+│   ├── AuthContext.tsx           # Sessão, perfil, isAdmin (RPC no banco), is_banned, signOut
+│   ├── FavoritosContext.tsx      # Favoritos do usuário: troca otimista e aviso "Salvo nos Favoritos" / "Desfazer" (#191)
+│   └── NavegacaoContext.tsx      # Atalhos de navegação (Início e Favoritos) usados pelo cabeçalho e pelos avisos
 ├── lib/
 │   ├── supabaseClient.ts         # Instância única do cliente Supabase
 │   ├── admin.ts                  # Funções de moderação, RBAC, Edge Function e auditoria server-side
@@ -58,6 +63,7 @@ src/
 │   ├── notificacoes.ts           # Mapeamento visual e helpers das notificações persistentes
 │   ├── dashboard.ts              # Dashboard: períodos (mês, ano, intervalo, tudo), filtros dinâmicos, indicadores, série e rankings
 │   ├── historico.ts              # Histórico: filtros por papel e situação, resumos e motivos de recusa do MP
+│   ├── favoritos.ts              # Favoritos: leitura e gravação, filtros, ordenação e preço menor (#191)
 │   ├── pagamentos.ts             # Helpers Mercado Pago (Orders, PCI-DSS ultimos4, invocação Edge)
 │   ├── validacoes.ts             # Validações de CPF, CEP, telefone e senha
 │   └── __tests__/                # Suíte de testes Jest por módulo (admin, aluguel, censura, etc.)
@@ -72,8 +78,10 @@ src/
     ├── CadastrarItem.tsx         # Formulário de criação de anúncio
     ├── EditarItem.tsx            # Formulário de edição de anúncio
     ├── MeusAnuncios.tsx          # Listagem dos anúncios do usuário logado
-    ├── Perfil.tsx                # Perfil: dados, Pagamentos MP, Segurança/MFA e atalhos (Histórico, Admin)
-    ├── Historico.tsx             # Histórico de aluguéis e de tentativas e pagamentos (locador / locatário)
+    ├── Perfil.tsx                # Perfil: dados, Pagamentos MP, Segurança/MFA e atalhos (históricos, Admin)
+    ├── Historico.tsx             # Histórico de aluguéis (itens que aluguei / meus itens alugados)
+    ├── HistoricoPagamentos.tsx   # Histórico de pagamentos (pagamentos que fiz / pagamentos recebidos) (#190)
+    ├── Favoritos.tsx             # Anúncios salvos: categoria, busca, ordem por data ou preço e preço menor (#191)
     ├── EditarPerfil.tsx          # Edição de dados pessoais e endereço
     ├── Dashboard.tsx             # Indicadores, gráfico, rankings e resumo anual com filtros (locador / locatário)
     ├── Chat.tsx                  # Chat: conversas antes do aluguel, solicitações, pagamentos, estornos, vistoria e avaliação
@@ -99,7 +107,8 @@ supabase/
     ├── 20261126_mensagem_moderacao.sql         # Canal Direto de Moderação dedicado (#96)
     ├── 20261126_admin_blindagem.sql            # RPCs de admin, banimento server-side, admin_audit_logs e blindagem moderação
     ├── 20261205_conversa_antes_do_aluguel.sql  # conversa_item + mensagem_conversa, RPC abrir_conversa_item e fechamento automático (#184)
-    └── 20261206_gatilhos_security_invoker.sql  # Religa as regras do aluguel e do chat que não rodavam por security definer (#187)
+    ├── 20261206_gatilhos_security_invoker.sql  # Religa as regras do aluguel e do chat que não rodavam por security definer (#187)
+    └── 20261207_favoritos.sql                  # Tabela favorito, RLS, totais sem nomes e aviso de preço menor (#191)
 ```
 
 ---
@@ -215,7 +224,7 @@ supabase/
 | `id` | bigserial PK | ID da notificação |
 | `idusuario` | bigint FK → users.id | Destinatário |
 | `idsolicitacao` | integer | Referência à solicitação (opcional) |
-| `tipo` | text | `solicitacao_nova`, `solicitacao_aceita`, `pagamento_aprovado`, `estorno_confirmado`, `estorno_parcial`, `pagamento_em_disputa`, `pagamento_expirado`, `entrega_pronta`, `entrega_confirmada`, `devolucao_informada`, `aluguel_concluido`, `aluguel_cancelado`, etc. |
+| `tipo` | text | `solicitacao_nova`, `solicitacao_aceita`, `pagamento_aprovado`, `estorno_confirmado`, `estorno_parcial`, `pagamento_em_disputa`, `pagamento_expirado`, `entrega_pronta`, `entrega_confirmada`, `devolucao_informada`, `aluguel_concluido`, `aluguel_cancelado`, `conversa_nova`, `favorito_preco`, etc. |
 | `titulo` / `mensagem` | text | Texto formatado no servidor (inclui valor em BRL quando aplicável) |
 | `mp_payment_id` / `valor_centavos` | text / bigint | Metadados financeiros |
 | `lida` | boolean | Única coluna atualizável pelo próprio usuário (`fn_notificacoes_app_protege_colunas`) |
@@ -266,6 +275,16 @@ supabase/
 
 > RLS: só os dois participantes e administradores leem; só participantes escrevem, e apenas em conversa aberta (`trg_mensagem_conversa_blindagem`). Sem `UPDATE`; só administradores apagam. Na primeira mensagem do interessado, o anunciante recebe a notificação `conversa_nova` ("Fulano perguntou sobre …"). As duas tabelas estão na publicação Realtime.
 
+#### `favorito` — Anúncios salvos (#191)
+| Coluna | Tipo | Descrição |
+|--------|------|-----------|
+| `idusuario` | bigint FK → users.id | Quem salvou. **Forçado no servidor** (`meu_usuario_id()`) |
+| `iditem` | integer FK → item | Anúncio salvo. PK `(idusuario, iditem)`: salvar de novo não duplica |
+| `criado_em` | timestamptz | Quando salvou. O servidor aceita data no passado (o "Desfazer" devolve a original), nunca no futuro |
+| `valor_diario_ao_favoritar` | numeric | Diária quando salvou; a tela Favoritos compara com a atual para mostrar "Baixou R$ X" |
+
+> RLS: cada pessoa só lê, cria e apaga os próprios favoritos; não há `UPDATE`. O gatilho `trg_favorito_blindagem` (security invoker) recusa favoritar o próprio anúncio ou anúncio removido. Quem anuncia nunca vê quem salvou, só o total (RPCs abaixo). Quando a diária de um item baixa, cada pessoa que o salvou recebe a notificação `favorito_preco`; tocar nela abre os Favoritos.
+
 #### `avaliacao` — Avaliações pós-aluguel (M11)
 | Coluna | Tipo | Descrição |
 |--------|------|-----------|
@@ -301,6 +320,8 @@ supabase/
 | `admin_definir_admin` | `p_email text`, `p_admin boolean` | Bloqueada para clientes (`REVOKE`); uso exclusivo `service_role` |
 | `mp_processar_pagamento_server` | 12 parâmetros do pedido/pagamento | Processa pagamento/estorno idempotentemente no servidor (`service_role`) |
 | `mp_expirar_pagamentos_pendentes` | — | Cancela solicitações vencidas com `pagamento_expira_em < now()` |
+| `total_favoritos_item` | `p_iditem integer` | Quantas pessoas salvaram o item, sem dizer quem (tela do item: "N pessoas salvaram") (#191) |
+| `contar_favoritos_meus_itens` | — | Para o anunciante: total de pessoas que salvaram cada anúncio dele (Meus Anúncios) (#191) |
 
 ### 3.4 Triggers Principais
 
@@ -316,6 +337,8 @@ supabase/
 | `trg_solicitacao_00_item_removido` | `solicitacao_aluguel` | `BEFORE INSERT` | Recusa pedido novo para anúncio removido (roda antes da validação geral) |
 | `trg_mensagem_blindagem_insert` / `trg_mensagem_bloqueia_update` | `mensagem` | `BEFORE INSERT` / `BEFORE UPDATE` | Força `criado_em := now()`, valida remetente/tamanho, censura (`*`) e torna mensagens imutáveis |
 | `trg_notificar_solicitacao_insert` / `_update` / `trg_notificar_transacao_mp` | `solicitacao_aluguel` / `transacao_aluguel` | `AFTER INSERT / UPDATE` | Grava notificações persistentes em `public.notificacoes_app` |
+| `trg_favorito_blindagem` | `favorito` | `BEFORE INSERT` | Security invoker: dono do favorito é o usuário da sessão, data não futura, recusa o próprio anúncio e anúncio removido; guarda a diária do momento (#191) |
+| `trg_favorito_avisa_preco` | `item` | `AFTER UPDATE OF valor_aluguel_diario` | Quando a diária baixa, avisa quem salvou o item (`favorito_preco`) (#191) |
 
 > **Regra para gatilhos que checam quem chamou (#187):** um gatilho que usa `current_user in ('anon', 'authenticated')` para aplicar regras do usuário do app precisa ser `security invoker` (o padrão, sem `security definer`). Numa função `security definer`, `current_user` é o dono da função e a checagem nunca vale. Se o gatilho também precisa ler dados de outros usuários (como a checagem de conflito do pedido novo), separe: a parte do usuário num gatilho invoker e a leitura ampla numa função definer. A migration `20261206_gatilhos_security_invoker.sql` corrigiu `trg_solicitacao_protege_colunas`, `trg_mensagem_blindagem_insert` e `trg_mensagem_moderacao_blindagem_insert`, que estavam como definer.
 
@@ -369,13 +392,18 @@ Contexto global que expõe `{ session, user, profile, loading, isAdmin, refreshP
 
 O projeto não usa React Router; a navegação é controlada pelo estado `mode` em `src/App.tsx` e persistida em `sessionStorage`.
 
-- **Modos:** `home`, `details`, `announce`, `edit-item`, `my-announcements`, `perfil`, `editar-perfil`, `dashboard`, `chat`, `admin`.
+- **Modos:** `home`, `details`, `announce`, `edit-item`, `my-announcements`, `perfil`, `editar-perfil`, `dashboard`, `chat`, `admin`, `historico`, `pagamentos`, `favoritos`. Os três últimos abrem pelo Perfil (Favoritos também pelo coração do Início) e não têm ícone na barra inferior (a aba **Perfil** fica destacada).
 - **Notificações globais em tempo real (`App.tsx`):**
   - Escuta `public.notificacoes_app` (fonte primária persistente via triggers) com deduplicação contra os canais de `solicitacao_aluguel` e `mensagem`, exibindo toasts em `top-4 right-4` e evitando duplicidade visual.
 
 ---
 
 ## 6. Telas e Funcionalidades
+
+### Cabeçalho padrão (`components/Cabecalho.tsx`, #189)
+- Todas as telas do app usam o mesmo cabeçalho branco com o logo e o nome do AlugApp no canto superior esquerdo: Início, Meus Anúncios, Dashboard, Chat (lista, conversa e canal de moderação), Perfil, Editar Perfil, Histórico de aluguéis, Histórico de pagamentos, Favoritos, Detalhes do item, Criar e Editar Anúncio e Painel Admin.
+- Logo e nome formam um único botão ("AlugApp: ir para o Início"): leva ao Início e, se a pessoa já estiver nele, volta ao topo. O App fornece a ação pelo `NavegacaoContext`, sem repassar callbacks por página.
+- As ações de cada tela (sino de notificações, Anunciar Item) entram como filhos do componente e ficam à direita. O título e os controles próprios de cada tela continuam logo abaixo do cabeçalho.
 
 ### Janelas de confirmação e aviso (`lib/dialogo.ts`, `components/DialogoHost.tsx`)
 - O app não usa `window.confirm` nem `window.alert`, que mostram "alugapp.vercel.app diz" com o visual do navegador. Use `await confirmar({ titulo, mensagem, textoConfirmar, tom })` (devolve `true`/`false`) e `await avisar({ titulo, mensagem, tom })`.
@@ -384,32 +412,54 @@ O projeto não usa React Router; a navegação é controlada pelo estado `mode` 
 
 ### 6.1–6.5 Autenticação e `Home.tsx`
 - `Login.tsx`, `Cadastro.tsx`, `CompletarPerfil.tsx`, `RecuperarSenha.tsx` e `RedefinirSenha.tsx` mantêm o fluxo completo de autenticação e OAuth Google.
-- `Home.tsx` integra filtros, geolocalização por raio e o componente **`NotificacoesBell.tsx`**, com sino de badge não lido, histórico persistente de eventos (pagamentos aprovados, estornos, solicitações, entregas e devoluções), marcação individual/em lote como lida e navegação direta para Chat ou Pagamentos.
+- `Home.tsx` integra filtros, geolocalização por raio e o componente **`NotificacoesBell.tsx`**, com sino de badge não lido, histórico persistente de eventos (pagamentos aprovados, estornos, solicitações, entregas e devoluções), marcação individual/em lote como lida e navegação direta para Chat, Pagamentos ou Favoritos.
+- **Favoritos no Início (#191):** cada card tem um coração no canto superior direito da foto (a categoria fica no esquerdo e a distância embaixo, à esquerda). No computador o coração aparece ao passar o mouse; no celular fica sempre visível; item já salvo mostra o coração vermelho sempre. Não aparece nos anúncios da própria pessoa. O cabeçalho do Início tem um coração que abre os Favoritos (vermelho quando há itens salvos).
 
 ### 6.6 `DetalhesItem.tsx`
 - Carrega janelas ocupadas via `listar_periodos_reservados_item` (sem expor dados pessoais).
 - Exibe cálculo com economia semanal/mensal e valida datas contra fuso local e regras recorrentes `REC:<0-6>`.
 - Persiste `observacoes` no `INSERT` e cria mensagem inicial censurada no chat quando preenchido.
 - **Conversar com o anunciante (#184):** ao lado de **Solicitar**, o botão **Conversar** abre (ou reaproveita) a conversa sobre o item pela RPC `abrir_conversa_item` e leva direto ao Chat, sem pedir aluguel nem escolher datas. Não aparece para o dono do anúncio, para quem não entrou na conta nem em anúncio removido. Se o banco recusar, o motivo aparece numa janela do app.
+- **Favoritar (#191):** coração no canto superior direito da foto e, ao lado da avaliação, "N pessoas salvaram" (só o número, pela RPC `total_favoritos_item`). Em anúncio removido o coração só aparece para quem já tinha salvo, para poder tirar.
 
 ### 6.7–6.9 Anúncios (`CadastrarItem.tsx`, `EditarItem.tsx`, `MeusAnuncios.tsx`)
 - Upload para `items/`, remoção segura bloqueada no servidor se houver aluguel ativo (`M10`), e suporte a `desconto_percentual`.
 - **Excluir anúncio é exclusão lógica** (`lib/anuncios.ts`, migration `20261204_item_exclusao_logica.sql`): preenche `item.excluido_em` e não apaga solicitações, chat, pagamentos, fotos nem avaliações. O anúncio sai da busca, de Meus Anúncios e das contagens do Perfil e do Dashboard; o Histórico e o chat continuam mostrando o item. Em `DetalhesItem.tsx` o anúncio removido aparece com a etiqueta "Anúncio removido" e sem Solicitar/Alugar. No painel admin aparece como "Removido". A mesma migration retira as políticas `solicitacao_delete_locador` e `mensagem_delete_participante`: só administradores apagam solicitações e mensagens.
+- **Meus Anúncios** mostra em cada card quantas pessoas salvaram o anúncio nos favoritos (RPC `contar_favoritos_meus_itens`, sem nomes) (#191).
 
 ### 6.10 `Perfil.tsx` e `EditarPerfil.tsx`
 - **Aba Informações:** exibe dados pessoais, CPF descriptografado e KPIs.
-- **Aba Pagamentos:** explica o pagamento pelo Mercado Pago e abre a tela **Histórico** já na aba de tentativas e pagamentos.
+- **Aba Pagamentos:** explica o pagamento pelo Mercado Pago e tem o botão **Histórico de pagamentos**.
 - **Aba Segurança:** alteração de senha, MFA TOTP (`enroll` / `verify` / `unenroll`) e exclusão da própria conta.
-- **Ações Rápidas:** atalho **Painel de Administração** (apenas para `isAdmin`), **Histórico de Aluguéis** (abre a tela própria `Historico.tsx`) e **Sair da Conta**.
+- **Ações Rápidas:** atalho **Painel de Administração** (apenas para `isAdmin`), **Favoritos** (com o total salvo), **Histórico de aluguéis** (`Historico.tsx`), **Histórico de pagamentos** (`HistoricoPagamentos.tsx`) e **Sair da Conta**.
 
-### 6.11 `Historico.tsx` — Histórico de aluguéis, tentativas e pagamentos
-- **Acesso:** pelo Perfil (Ações Rápidas → Histórico de Aluguéis, ou aba Pagamentos) e pelo botão "Ver pagamentos" das notificações financeiras. Não tem ícone na barra inferior; a aba **Perfil** fica destacada enquanto a tela está aberta.
-- **Visões:** **Como locatário** e **Como locador**, cada uma com as abas **Aluguéis** e **Tentativas e pagamentos**. Sem preferência salva, a tela abre no papel em que a pessoa tem aluguéis.
-- **Aluguéis:** card com foto, item, outra parte, período, diárias, valor, situação do pagamento e status. Ao expandir, mostra o nº do pedido, a data da solicitação, todas as tentativas de pagamento daquele aluguel e os botões **Abrir conversa** (abre a conversa certa no Chat) e **Ver anúncio**.
-- **Tentativas e pagamentos:** cada tentativa no Mercado Pago com forma de pagamento (cartão só com os 4 últimos dígitos), data, valor, status, **motivo da recusa em português** (`status_detail`, ex.: saldo ou limite insuficiente) e valor estornado.
-- **Filtros e resumo:** busca sem diferenciar acentos (item, pessoa, nº do pedido ou do Mercado Pago), ordenação (recentes, antigos, maior valor), filtros por situação com contagem e indicadores (aluguéis, em andamento, concluídos, total pago já descontados os estornos). Filtros ficam no `sessionStorage`; a lista mostra 20 itens por vez.
-- **Dados:** `carregarHistorico` (`lib/historico.ts`) busca as solicitações do usuário e, em paralelo, itens, fotos, nomes públicos e os pagamentos **filtrados pelas solicitações do próprio usuário** (a RLS deixa o administrador ler todos os pagamentos; o histórico mostra só os dele). Mudanças de status chegam por Realtime.
-- **Layout:** cards empilhados no celular e colunas alinhadas no computador (`md:grid`); cabeçalho fixo só em telas médias ou maiores.
+### 6.11 Históricos de aluguéis e de pagamentos (`Historico.tsx`, `HistoricoPagamentos.tsx`, #190)
+Duas telas separadas, com linguagem do dia a dia: uma responde "o que eu aluguei?" e a outra "o que eu paguei ou recebi?". Nenhuma tem ícone na barra inferior; a aba **Perfil** fica destacada enquanto estão abertas. As peças comuns (barra de título com voltar e Atualizar, seletor de papel, indicadores, chips de filtro) ficam em `components/HistoricoPecas.tsx`.
+
+- **Histórico de aluguéis** (modo `historico`):
+  - **Acesso:** Perfil → Ações Rápidas → Histórico de aluguéis, ou "Ver aluguel" no Histórico de pagamentos.
+  - **Visões:** **Itens que aluguei** e **Meus itens alugados**. Sem preferência salva, abre no lado em que a pessoa tem aluguéis.
+  - **Card:** foto, item, outra parte, período, diárias, valor, situação do pagamento e status. Ao expandir mostra o nº do pedido, a data da solicitação, os **Pagamentos (n)** daquele aluguel e os botões **Abrir conversa** e **Ver anúncio**.
+  - **Filtros e resumo:** busca sem diferenciar acentos (item, pessoa ou nº do pedido), ordenação (recentes, antigos, maior valor), filtros com contagem (Todos, Pendentes, Em andamento, Concluídos, Cancelados e recusados) e indicadores (aluguéis, em andamento, concluídos, total pago ou recebido já descontados os estornos).
+  - **Ligação:** o card "Procurando um pagamento ou estorno?" leva ao Histórico de pagamentos. Vindo de "Ver aluguel", a tela abre no papel certo, com o aluguel expandido e rolado até ele (chave `hist_abrir` no `sessionStorage`, apagada depois de usada).
+- **Histórico de pagamentos** (modo `pagamentos`):
+  - **Acesso:** Perfil → Ações Rápidas → Histórico de pagamentos, aba Pagamentos do Perfil e botão "Ver pagamentos" das notificações financeiras.
+  - **Visões:** **Pagamentos que fiz** e **Pagamentos recebidos**. Sem preferência salva, abre no lado em que a pessoa tem pagamentos.
+  - **Linha:** item, para quem pagou ou de quem recebeu, forma de pagamento (cartão só com os 4 últimos dígitos), data, **motivo da recusa em português** (`status_detail`, ex.: saldo ou limite insuficiente), nº do pedido e do Mercado Pago, valor, situação e valor estornado. Botões **Ver aluguel** e **Abrir conversa**.
+  - **Filtros e resumo:** busca (item, pessoa, nº do pedido ou do Mercado Pago), ordenação, filtros com contagem (Todos, Aprovados, Pendentes, Recusados ou cancelados, Estornos e disputas) e indicadores (total pago ou recebido, aprovados, pendentes, recusados ou cancelados).
+  - **Ligação:** o card "Procurando um aluguel?" leva ao Histórico de aluguéis.
+- **Preferências:** papel, filtro e ordenação de cada tela ficam no `sessionStorage` (`hist_*` e `pag_*`); as listas mostram 20 itens por vez.
+- **Dados:** as duas telas usam `carregarHistorico` (`lib/historico.ts`), que busca as solicitações do usuário e, em paralelo, itens, fotos, nomes públicos e os pagamentos **filtrados pelas solicitações do próprio usuário** (a RLS deixa o administrador ler todos os pagamentos; o histórico mostra só os dele). Mudanças de status chegam por Realtime.
+- **Layout:** cards empilhados no celular e colunas alinhadas no computador (`md:grid`); barra de título fixa só em telas médias ou maiores.
+
+### Favoritos (`Favoritos.tsx`, `FavoritosContext.tsx`, `BotaoFavorito.tsx`, #191)
+- **Acesso:** Perfil → Ações Rápidas → Favoritos, coração do cabeçalho do Início e o botão **Ver lista** do aviso que aparece ao salvar. Sem ícone na barra inferior. O voltar devolve para onde a pessoa estava (Perfil ou Início).
+- **Salvar e tirar:** o coração muda na hora (`FavoritosContext`, troca otimista) e volta se o banco recusar, com o motivo no aviso. Ao salvar aparece "Salvo nos Favoritos · Ver lista"; ao tirar, "Removido dos Favoritos · Desfazer", que devolve o item com a data e o preço originais. O aviso some sozinho em 5 segundos.
+- **Lista:** cards com foto, categoria, diária, "Salvo em dd/mm/aaaa" e a situação: **Alugado no momento**, **Anúncio removido** (foto em cinza) ou, se a diária baixou desde que salvou, **Baixou R$ X** com o preço antigo riscado. Um aviso no topo conta quantos itens baixaram de preço.
+- **Filtros:** busca sem diferenciar acentos, chips de categoria com contagem (só as categorias que a pessoa salvou), "Mostrar só os disponíveis para alugar agora" e ordenação: favoritados recentemente (padrão), há mais tempo, menor preço, maior preço e nome. Filtros ficam no `sessionStorage` (`fav_*`).
+- **Abrir:** tocar no card abre o anúncio (`DetalhesItem`), onde a pessoa pede o aluguel ou conversa com o anunciante; o voltar do anúncio retorna aos Favoritos.
+- **Sem favoritos:** explica como salvar e tem o botão **Explorar anúncios**.
+- **Banco:** tabela `favorito` (seção 3.1). Se a migration `20261207_favoritos.sql` ainda não foi aplicada, os corações não aparecem e o resto do app segue normal.
 
 ### 6.12 `Dashboard.tsx` — Dashboard do locador e do locatário
 - **Visual:** sóbrio, sem emojis: cards brancos com borda cinza, um único tom de azul para dados e destaque, controles segmentados em cinza-escuro. Cores de alerta só nas variações (verde/vermelho, apenas na visão de locador) e na faixa de pendências.
@@ -519,7 +569,8 @@ Admin (e-mail/senha ou Google OAuth) clica "Tornar Admin" ou "Revogar Admin"
 | Funcionalidade | Status |
 |----------------|--------|
 | Pagamentos e Estornos (Mercado Pago Orders) | **Implementado** (Checkout Pro, Webhooks 2 Zonas, Estorno e aba Pagamentos no Perfil) |
-| Histórico de Aluguéis | **Implementado** (modal em `Perfil → Ações Rápidas` com filtros por papel) |
+| Históricos de aluguéis e de pagamentos | **Implementado** (duas telas abertas pelo Perfil, com filtros por papel e situação) |
+| Favoritos | **Implementado** (coração nos cards e na tela do item, tela Favoritos e aviso de preço menor) |
 | Avaliação pós-aluguel | **Implementado** (modal M11 no Chat + moderação no Admin) |
 | Notificações persistentes na plataforma (in-app) | **Implementado** (`notificacoes_app` + `NotificacoesBell` + Realtime) |
 | Envio automático de e-mail transacional / Web Push externo | Pendente (requer provedor SMTP/Resend e tokens de push externos) |

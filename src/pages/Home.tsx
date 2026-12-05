@@ -5,8 +5,12 @@ import { haversineKm } from "../lib/geocoding";
 import NotificacoesBell from "../components/NotificacoesBell";
 import {
   Package, Search, SlidersHorizontal, X, CirclePlus,
-  MapPin, LocateFixed, Loader2,
+  MapPin, LocateFixed, Loader2, Heart,
 } from "lucide-react";
+import Cabecalho from "../components/Cabecalho";
+import BotaoFavorito from "../components/BotaoFavorito";
+import { useAuth } from "../contexts/AuthContext";
+import { useFavoritos } from "../contexts/FavoritosContext";
 
 
 interface HomeProps {
@@ -17,6 +21,7 @@ interface HomeProps {
   onGoToDashboard: () => void;
   onGoToChat: () => void;
   onGoToPagamentos?: () => void;
+  onGoToFavoritos?: () => void;
 }
 
 interface Item {
@@ -27,6 +32,7 @@ interface Item {
   valor_aluguel_semana: number;
   valor_aluguel_mensal: number;
   idcategoria: number;
+  idlocador?: string | null;
   foto_url?: string | null;
   nome_categoria?: string;
   created_at?: string;
@@ -59,7 +65,9 @@ interface Categoria {
 
 const RAIOS_KM = [1, 3, 5, 10] as const;
 
-export default function Home({ onGoToAnnounce, onGoToPerfil, onGoToMyAnnouncements, onOpenItem, onGoToDashboard, onGoToChat, onGoToPagamentos }: HomeProps) {
+export default function Home({ onGoToAnnounce, onGoToPerfil, onGoToMyAnnouncements, onOpenItem, onGoToDashboard, onGoToChat, onGoToPagamentos, onGoToFavoritos }: HomeProps) {
+  const { user } = useAuth();
+  const favoritos = useFavoritos();
   const [items, setItems] = useState<Item[]>([]);
   const [categorias, setCategorias] = useState<Categoria[]>([]);
   const [loading, setLoading] = useState(true);
@@ -219,23 +227,28 @@ export default function Home({ onGoToAnnounce, onGoToPerfil, onGoToMyAnnouncemen
     <div className="min-h-screen bg-gray-100 pb-20">
 
       {/* HEADER */}
-      <header className="bg-white px-4 py-3 md:px-0 md:py-0 flex justify-between items-center shadow-sm md:pr-4">
-        <div className="flex items-center">
-          <img src="/AlugApp-Azul.png" alt="AlugApp" className="w-10 h-10 md:w-20 md:h-20" />
-          <span className="text-lg md:text-2xl font-bold text-blue-600 ml-1 md:-ml-0">AlugApp</span>
-        </div>
-        <div className="flex items-center gap-3 md:gap-4">
-          <NotificacoesBell onGoToChat={onGoToChat} onGoToPerfil={onGoToPerfil} onGoToPagamentos={onGoToPagamentos} />
+      <Cabecalho>
+        {favoritos?.ativo && onGoToFavoritos && (
           <button
-            onClick={onGoToAnnounce}
-            aria-label="Anunciar Item"
-            className="flex items-center gap-2 bg-blue-700 text-white p-2.5 sm:px-5 sm:py-2.5 rounded-full font-semibold text-sm hover:bg-blue-800 active:bg-blue-900 transition"
+            type="button"
+            onClick={onGoToFavoritos}
+            aria-label={favoritos.total > 0 ? `Favoritos (${favoritos.total})` : "Favoritos"}
+            title="Favoritos"
+            className="text-gray-400 hover:text-red-500 transition p-1 -m-1"
           >
-            <CirclePlus className="w-5 h-5" />
-            <span className="hidden sm:inline">Anunciar Item</span>
+            <Heart className={`w-6 h-6 ${favoritos.total > 0 ? "fill-red-500 text-red-500" : ""}`} />
           </button>
-        </div>
-      </header>
+        )}
+        <NotificacoesBell onGoToChat={onGoToChat} onGoToPerfil={onGoToPerfil} onGoToPagamentos={onGoToPagamentos} />
+        <button
+          onClick={onGoToAnnounce}
+          aria-label="Anunciar Item"
+          className="flex items-center gap-2 bg-blue-700 text-white p-2.5 sm:px-5 sm:py-2.5 rounded-full font-semibold text-sm hover:bg-blue-800 active:bg-blue-900 transition"
+        >
+          <CirclePlus className="w-5 h-5" />
+          <span className="hidden sm:inline">Anunciar Item</span>
+        </button>
+      </Cabecalho>
 
       <div className="max-w-6xl mx-auto px-4 py-6">
 
@@ -564,7 +577,7 @@ export default function Home({ onGoToAnnounce, onGoToPerfil, onGoToMyAnnouncemen
                 ? haversineKm(userLat, userLon, item.latitude, item.longitude)
                 : null;
               return (
-                <div key={item.iditem} className="bg-white rounded-2xl border border-gray-200 overflow-hidden hover:shadow-lg transition">
+                <div key={item.iditem} className="group bg-white rounded-2xl border border-gray-200 overflow-hidden hover:shadow-lg transition">
                   <div className="aspect-[16/10] sm:aspect-square w-full overflow-hidden bg-gray-100 relative">
                     {item.foto_url ? (
                       <img
@@ -582,8 +595,11 @@ export default function Home({ onGoToAnnounce, onGoToPerfil, onGoToMyAnnouncemen
                         {item.nome_categoria}
                       </span>
                     )}
+                    <div className="absolute top-2 right-2">
+                      <BotaoFavorito iditem={item.iditem} nome={item.nome} ehMeu={!!user?.id && user.id === item.idlocador} />
+                    </div>
                     {distancia != null && (
-                      <span className="absolute top-2 right-2 bg-white/90 text-gray-600 text-xs font-semibold px-2 py-0.5 rounded-full shadow-sm flex items-center gap-0.5">
+                      <span className="absolute bottom-2 left-2 bg-white/90 text-gray-600 text-xs font-semibold px-2 py-0.5 rounded-full shadow-sm flex items-center gap-0.5">
                         <MapPin className="w-3 h-3 text-blue-500" />
                         {distancia < 1 ? `${Math.round(distancia * 1000)} m` : `${distancia.toFixed(1)} km`}
                       </span>

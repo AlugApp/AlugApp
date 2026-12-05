@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Bell, Check, CheckCheck } from 'lucide-react';
 import { supabase } from '../lib/supabaseClient';
 import { useAuth } from '../contexts/AuthContext';
+import { useNavegacao } from '../contexts/NavegacaoContext';
 import {
   contarNaoLidas,
   ehNotificacaoFinanceira,
@@ -14,12 +15,13 @@ import {
 interface NotificacoesBellProps {
   onGoToChat: () => void;
   onGoToPerfil: () => void;
-  /** "Ver pagamentos" abre a aba de pagamentos do Histórico (o Perfil é o destino padrão). */
+  /** "Ver pagamentos" abre a tela Histórico de pagamentos (o Perfil é o destino padrão). */
   onGoToPagamentos?: () => void;
 }
 
 export default function NotificacoesBell({ onGoToChat, onGoToPerfil, onGoToPagamentos }: NotificacoesBellProps) {
   const { profile } = useAuth();
+  const navegacao = useNavegacao();
   const [notificacoes, setNotificacoes] = useState<NotificacaoApp[]>([]);
   const [aberta, setAberta] = useState(false);
   const [carregando, setCarregando] = useState(false);
@@ -107,7 +109,9 @@ export default function NotificacoesBell({ onGoToChat, onGoToPerfil, onGoToPagam
       await marcarComoLida(n.id);
     }
     setAberta(false);
-    if (destino === 'perfil') {
+    if (n.tipo === 'favorito_preco' && navegacao?.irParaFavoritos) {
+      navegacao.irParaFavoritos();
+    } else if (destino === 'perfil') {
       (onGoToPagamentos ?? onGoToPerfil)();
     } else {
       onGoToChat();

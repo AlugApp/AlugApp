@@ -70,6 +70,14 @@ export const NOTIFICACAO_VISUAL_CONFIG: Record<string, NotificacaoVisualConfig> 
     label: 'Pergunta',
     toastType: 'info',
   },
+  // Favoritos (#191): a diária de um item favoritado baixou.
+  favorito_preco: {
+    badgeBg: 'bg-rose-100',
+    badgeText: 'text-rose-700',
+    dotColor: 'bg-rose-500',
+    label: 'Favorito',
+    toastType: 'success',
+  },
   solicitacao_aceita: {
     badgeBg: 'bg-blue-100',
     badgeText: 'text-blue-700',

@@ -5,6 +5,7 @@ import { useGeolocation } from "../hooks/useGeolocation";
 import { geocodeAddress, buildAddressQuery } from "../lib/geocoding";
 import { calcularPrecosPeriodo, limparDatasPassadas } from "../lib/aluguel";
 import { ArrowLeft, Plus, X, Loader2, ChevronLeft, ChevronRight, MapPin } from "lucide-react";
+import Cabecalho from "../components/Cabecalho";
 
 const MESES = ["Janeiro","Fevereiro","Março","Abril","Maio","Junho","Julho","Agosto","Setembro","Outubro","Novembro","Dezembro"];
 const DIAS_SEMANA = ["Dom","Seg","Ter","Qua","Qui","Sex","Sáb"];
@@ -336,6 +337,7 @@ export default function EditarItem({ id, onGoBack }: EditarItemProps) {
 
   return (
     <div className="min-h-screen bg-gray-100 flex flex-col">
+      <Cabecalho />
 
       <header className="bg-white shadow-sm flex items-center gap-3 px-6 py-4 flex-shrink-0">
         <button onClick={onGoBack} className="w-9 h-9 rounded-full bg-gray-100 flex items-center justify-center hover:bg-gray-200 transition">

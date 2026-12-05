@@ -21,12 +21,17 @@ import Dashboard from './pages/Dashboard';
 import Chat from './pages/Chat';
 import Admin from './pages/Admin';
 import Historico from './pages/Historico';
+import HistoricoPagamentos from './pages/HistoricoPagamentos';
+import Favoritos from './pages/Favoritos';
+import { CHAVE_ABRIR_ALUGUEL } from './lib/historico';
 import BottomNav from './components/BottomNav';
+import { NavegacaoProvider } from './contexts/NavegacaoContext';
+import { FavoritosProvider } from './contexts/FavoritosContext';
 import { avisar } from './lib/dialogo';
 
 // ─── Tipos ────────────────────────────────────────────────────────────────────
 
-type AppMode = 'home' | 'announce' | 'details' | 'perfil' | 'editar-perfil' | 'my-announcements' | 'edit-item' | 'dashboard' | 'chat' | 'admin' | 'historico';
+type AppMode = 'home' | 'announce' | 'details' | 'perfil' | 'editar-perfil' | 'my-announcements' | 'edit-item' | 'dashboard' | 'chat' | 'admin' | 'historico' | 'pagamentos' | 'favoritos';
 
 interface Toast {
   id: string;
@@ -106,7 +111,7 @@ const MfaChallenge: React.FC<{
 
 // ─── Conteúdo principal ───────────────────────────────────────────────────────
 
-const VALID_MODES: AppMode[] = ['home', 'announce', 'details', 'perfil', 'editar-perfil', 'my-announcements', 'edit-item', 'dashboard', 'chat', 'admin', 'historico'];
+const VALID_MODES: AppMode[] = ['home', 'announce', 'details', 'perfil', 'editar-perfil', 'my-announcements', 'edit-item', 'dashboard', 'chat', 'admin', 'historico', 'pagamentos', 'favoritos'];
 
 const AppContent: React.FC = () => {
   const { session, loading, signOut, profile, isAdmin } = useAuth();
@@ -294,6 +299,10 @@ const AppContent: React.FC = () => {
     return saved && VALID_MODES.includes(saved) ? saved : 'home';
   });
   const [prevMode, setPrevMode] = useState<AppMode>('home');
+  // Favoritos abre pelo Perfil ou pelo Início; o voltar devolve para onde a pessoa estava.
+  const [origemFavoritos, setOrigemFavoritos] = useState<'home' | 'perfil'>(
+    () => (sessionStorage.getItem('fav_origem') === 'home' ? 'home' : 'perfil')
+  );
   const [selectedItemId, setSelectedItemId] = useState<number | null>(() => {
     const saved = sessionStorage.getItem('app_item_id');
     return saved ? Number(saved) : null;
@@ -457,10 +466,19 @@ const AppContent: React.FC = () => {
           onGoToEditar={() => navigate('editar-perfil')}
           onGoToMyAnnouncements={() => navigate('my-announcements')}
           onGoToAdmin={() => navigate('admin')}
-          onGoToHistorico={(aba) => {
-            sessionStorage.setItem('hist_aba', aba);
-            navigate('historico');
-          }}
+          onGoToHistorico={() => navigate('historico')}
+          onGoToPagamentos={() => navigate('pagamentos')}
+          onGoToFavoritos={irParaFavoritos}
+        />
+      );
+    }
+    if (mode === 'favoritos') {
+      return (
+        <Favoritos
+          onGoBack={() => navigate(origemFavoritos)}
+          rotuloVoltar={origemFavoritos === 'home' ? 'Voltar ao Início' : 'Voltar ao perfil'}
+          onOpenItem={(id) => goToDetails(id)}
+          onGoHome={() => navigate('home')}
         />
       );
     }
@@ -475,6 +493,23 @@ const AppContent: React.FC = () => {
           onOpenItem={(id) => goToDetails(id)}
           onGoHome={() => navigate('home')}
           onGoToAnnounce={() => navigate('announce')}
+          onVerPagamentos={() => navigate('pagamentos')}
+        />
+      );
+    }
+    if (mode === 'pagamentos') {
+      return (
+        <HistoricoPagamentos
+          onGoBack={() => navigate('perfil')}
+          onAbrirConversa={(idsolicitacao) => {
+            sessionStorage.setItem('open_chat_sol_id', String(idsolicitacao));
+            navigate('chat');
+          }}
+          onVerAluguel={(idsolicitacao) => {
+            sessionStorage.setItem(CHAVE_ABRIR_ALUGUEL, String(idsolicitacao));
+            navigate('historico');
+          }}
+          onVerAlugueis={() => navigate('historico')}
         />
       );
     }
@@ -552,57 +587,74 @@ const AppContent: React.FC = () => {
         onOpenItem={(id) => goToDetails(id)}
         onGoToDashboard={() => navigate('dashboard')}
         onGoToChat={() => navigate('chat')}
-        onGoToPagamentos={() => {
-          sessionStorage.setItem('hist_aba', 'pagamentos');
-          navigate('historico');
-        }}
+        onGoToPagamentos={() => navigate('pagamentos')}
+        onGoToFavoritos={irParaFavoritos}
       />
     );
   };
 
-  return (
-    <>
-      {renderContent()}
-      <BottomNav mode={mode} navigate={navigate} />
+  // Favoritos (#191): pelo Perfil, pelo coração do Início ou pelo aviso "Ver lista".
+  function irParaFavoritos() {
+    if (mode !== 'favoritos') {
+      const origem = mode === 'perfil' ? 'perfil' : 'home';
+      sessionStorage.setItem('fav_origem', origem);
+      setOrigemFavoritos(origem);
+    }
+    navigate('favoritos');
+    window.scrollTo({ top: 0 });
+  }
 
-      {/* Toast notifications */}
-      <div className="fixed top-4 right-4 z-[200] flex flex-col gap-2 pointer-events-none">
-        {toasts.map(t => (
-          <div
-            key={t.id}
-            className={`bg-white border shadow-lg rounded-2xl px-4 py-3 max-w-sm flex items-start gap-3 pointer-events-auto ${
-              t.type === 'success'
-                ? 'border-green-200'
-                : t.type === 'warning'
-                  ? 'border-amber-200'
-                  : 'border-blue-200'
-            }`}
-          >
-            <span
-              className={`mt-1 w-2 h-2 rounded-full flex-shrink-0 ${
+  // Logo do cabeçalho (#189): leva ao Início; já no Início, volta ao topo.
+  const irParaInicio = () => {
+    navigate('home');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  return (
+    <NavegacaoProvider value={{ irParaInicio, irParaFavoritos }}>
+      <FavoritosProvider idusuario={profile?.id ?? null}>
+        {renderContent()}
+        <BottomNav mode={mode} navigate={navigate} />
+
+        {/* Toast notifications */}
+        <div className="fixed top-4 right-4 z-[200] flex flex-col gap-2 pointer-events-none">
+          {toasts.map(t => (
+            <div
+              key={t.id}
+              className={`bg-white border shadow-lg rounded-2xl px-4 py-3 max-w-sm flex items-start gap-3 pointer-events-auto ${
                 t.type === 'success'
-                  ? 'bg-green-500'
+                  ? 'border-green-200'
                   : t.type === 'warning'
-                    ? 'bg-amber-500'
-                    : 'bg-blue-500'
+                    ? 'border-amber-200'
+                    : 'border-blue-200'
               }`}
-            />
-            <div className="flex-1 min-w-0">
-              <p className="text-sm font-semibold text-gray-800 leading-snug">{t.message}</p>
-              {t.subtitle && (
-                <p className="text-xs text-gray-500 mt-0.5 leading-snug">{t.subtitle}</p>
-              )}
-            </div>
-            <button
-              onClick={() => setToasts(prev => prev.filter(x => x.id !== t.id))}
-              className="text-gray-300 hover:text-gray-500 flex-shrink-0 text-base leading-none"
             >
-              ✕
-            </button>
-          </div>
-        ))}
-      </div>
-    </>
+              <span
+                className={`mt-1 w-2 h-2 rounded-full flex-shrink-0 ${
+                  t.type === 'success'
+                    ? 'bg-green-500'
+                    : t.type === 'warning'
+                      ? 'bg-amber-500'
+                      : 'bg-blue-500'
+                }`}
+              />
+              <div className="flex-1 min-w-0">
+                <p className="text-sm font-semibold text-gray-800 leading-snug">{t.message}</p>
+                {t.subtitle && (
+                  <p className="text-xs text-gray-500 mt-0.5 leading-snug">{t.subtitle}</p>
+                )}
+              </div>
+              <button
+                onClick={() => setToasts(prev => prev.filter(x => x.id !== t.id))}
+                className="text-gray-300 hover:text-gray-500 flex-shrink-0 text-base leading-none"
+              >
+                ✕
+              </button>
+            </div>
+          ))}
+        </div>
+      </FavoritosProvider>
+    </NavegacaoProvider>
   );
 };
 
