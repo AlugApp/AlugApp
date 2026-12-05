@@ -22,6 +22,7 @@ import Chat from './pages/Chat';
 import Admin from './pages/Admin';
 import Historico from './pages/Historico';
 import BottomNav from './components/BottomNav';
+import { avisar } from './lib/dialogo';
 
 // ─── Tipos ────────────────────────────────────────────────────────────────────
 
@@ -332,7 +333,7 @@ const AppContent: React.FC = () => {
       onRecovery: () => setAuthMode('update-password'),
       onError: (message) => {
         setAuthMode('login');
-        alert(message);
+        void avisar({ mensagem: message, tom: 'erro' });
       },
       // Volta do checkout do Mercado Pago (navegador do sistema → app).
       // O status real chega pelo webhook/Realtime; aqui só levamos o usuário ao Chat.

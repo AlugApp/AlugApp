@@ -2,6 +2,7 @@ import React, { createContext, useContext, useEffect, useRef, useState } from 'r
 import { Session, User } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabaseClient';
 import { maskCPF } from '../lib/validacoes';
+import { avisar } from '../lib/dialogo';
 
 export interface UserProfile {
   id?: number;
@@ -73,7 +74,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // Verificação de banimento exclusivamente no banco (users.is_banned)
       const banned = Boolean(data.is_banned);
       if (banned) {
-        alert('Sua conta foi suspensa por decisão da moderação do AlugApp.');
+        void avisar({
+          titulo: 'Conta suspensa',
+          mensagem: 'Sua conta foi suspensa por decisão da moderação do AlugApp.',
+          tom: 'erro',
+        });
         await supabase.auth.signOut();
         setSession(null);
         setUser(null);

@@ -17,6 +17,7 @@ import {
   AdminAuditLog,
 } from '../lib/admin';
 import { STATUS_ALUGUEL_CONFIG } from '../lib/aluguel';
+import { avisar, confirmar } from '../lib/dialogo';
 import {
   Shield,
   ShieldAlert,
@@ -369,26 +370,35 @@ export default function Admin({
   const handleBanToggle = async (targetUser: UserItem) => {
     const isTargetAdmin = isUserEmailAdmin(targetUser.email);
     if (isTargetAdmin) {
-      alert('Operação proibida: Administradores do sistema não podem ser banidos.');
+      await avisar({
+        titulo: 'Operação proibida',
+        mensagem: 'Administradores do sistema não podem ser banidos.',
+        tom: 'erro',
+      });
       return;
     }
 
     const currentlyBanned = Boolean(targetUser.is_banned);
     if (currentlyBanned) {
-      if (!window.confirm(`Deseja revogar o banimento de ${targetUser.fullName}?`)) return;
+      const revogar = await confirmar({
+        titulo: 'Revogar banimento?',
+        mensagem: `${targetUser.fullName} volta a ter acesso à plataforma.`,
+        textoConfirmar: 'Revogar banimento',
+      });
+      if (!revogar) return;
       setActionInProgress(true);
       const res = await unbanUser({ id: targetUser.id, auth_id: targetUser.auth_id, email: targetUser.email });
       setActionInProgress(false);
       setFeedback({ type: res.success ? 'success' : 'error', text: res.message });
       loadData();
     } else {
-      if (
-        !window.confirm(
-          `Tem certeza que deseja BANIR o usuário ${targetUser.fullName}? Ele perderá o acesso imediato à plataforma.`
-        )
-      ) {
-        return;
-      }
+      const banir = await confirmar({
+        titulo: `Banir ${targetUser.fullName}?`,
+        mensagem: 'O usuário perde o acesso à plataforma na hora.',
+        textoConfirmar: 'Banir usuário',
+        tom: 'perigo',
+      });
+      if (!banir) return;
       setActionInProgress(true);
       const res = await banUser({
         id: targetUser.id,

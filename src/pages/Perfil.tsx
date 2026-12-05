@@ -3,6 +3,7 @@ import { supabase } from "../lib/supabaseClient";
 import { useAuth } from "../contexts/AuthContext";
 import AvaliacoesUsuario from "../components/AvaliacoesUsuario";
 import CentralAjuda from "../components/CentralAjuda";
+import { confirmar } from "../lib/dialogo";
 import {
   Star, Edit2, Package, HelpCircle, LogOut,
   ShieldCheck, Bell, Shield, CreditCard,
@@ -267,7 +268,14 @@ export default function Perfil({ onGoBack, onLogout, onGoToEditar, onGoToMyAnnou
 
   // ─── MFA: Desativar ───────────────────────────────────────────────────────
   const handleMfaUnenroll = async () => {
-    if (!mfaFactors[0] || !window.confirm("Deseja desativar a verificação em duas etapas?")) return;
+    if (!mfaFactors[0]) return;
+    const desativar = await confirmar({
+      titulo: "Desativar a verificação em duas etapas?",
+      mensagem: "Sua conta volta a pedir só a senha para entrar.",
+      textoConfirmar: "Desativar",
+      tom: "perigo",
+    });
+    if (!desativar) return;
     setMfaLoading(true);
     const { error } = await supabase.auth.mfa.unenroll({ factorId: mfaFactors[0].id });
     if (!error) setMfaFactors([]);

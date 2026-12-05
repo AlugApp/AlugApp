@@ -32,6 +32,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import ModeracaoChat, { CanalModeracao } from './ModeracaoChat';
+import { confirmar } from '../lib/dialogo';
 
 interface Solicitacao {
   idsolicitacao: number;
@@ -402,11 +403,24 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements }: 
     if (responding !== null) return;
 
     const jaPago = sol.status === 'aprovado' || sol.status === 'aguardando_entrega';
-    const confirmMsg = jaPago
-      ? 'Este aluguel já pode estar pago. Deseja cancelar e solicitar o estorno oficial no Mercado Pago?'
-      : 'Tem certeza que deseja cancelar esta solicitação de aluguel?';
-
-    if (!window.confirm(confirmMsg)) return;
+    const cancelar = await confirmar(
+      jaPago
+        ? {
+            titulo: 'Cancelar e pedir estorno?',
+            mensagem: 'Este aluguel já pode estar pago. O cancelamento pede o estorno oficial no Mercado Pago.',
+            textoConfirmar: 'Cancelar e estornar',
+            textoCancelar: 'Voltar',
+            tom: 'perigo',
+          }
+        : {
+            titulo: 'Cancelar esta solicitação?',
+            mensagem: 'O pedido de aluguel é encerrado e não pode ser reaberto.',
+            textoConfirmar: 'Cancelar solicitação',
+            textoCancelar: 'Voltar',
+            tom: 'perigo',
+          }
+    );
+    if (!cancelar) return;
 
     setResponding(sol.idsolicitacao);
     setActionError(null);
@@ -466,9 +480,12 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements }: 
 
   const handleConfirmarDevolucao = async (id: number) => {
     if (responding !== null) return;
-    if (!window.confirm('Confirma que o item foi devolvido e vistoriado nas condições combinadas?')) {
-      return;
-    }
+    const devolvido = await confirmar({
+      titulo: 'Confirmar a devolução?',
+      mensagem: 'Confirme só depois de receber o item e conferir que ele está nas condições combinadas. O aluguel será concluído.',
+      textoConfirmar: 'Confirmar devolução',
+    });
+    if (!devolvido) return;
     setResponding(id);
     setActionError(null);
 

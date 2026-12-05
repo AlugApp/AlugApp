@@ -15,11 +15,11 @@ export const MENSAGEM_ANUNCIO_EM_USO =
   'Este anúncio possui uma solicitação pendente ou um aluguel ativo em andamento e não pode ser excluído até ser concluído ou cancelado.';
 
 export const CONFIRMACAO_EXCLUIR_ANUNCIO =
-  'Excluir este anúncio? Ele deixa de aparecer na busca e em Meus Anúncios. ' +
+  'Ele deixa de aparecer na busca e em Meus Anúncios. ' +
   'O histórico de aluguéis, as conversas e os pagamentos continuam guardados.';
 
 export const SUCESSO_EXCLUIR_ANUNCIO =
-  'Anúncio excluído. Os aluguéis feitos com ele continuam no seu Histórico.';
+  'Os aluguéis feitos com ele continuam no seu Histórico.';
 
 export type ResultadoExclusao = { ok: true } | { ok: false; mensagem: string };
 
