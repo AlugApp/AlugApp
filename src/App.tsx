@@ -21,13 +21,15 @@ import Dashboard from './pages/Dashboard';
 import Chat from './pages/Chat';
 import Admin from './pages/Admin';
 import Historico from './pages/Historico';
+import HistoricoPagamentos from './pages/HistoricoPagamentos';
+import { CHAVE_ABRIR_ALUGUEL } from './lib/historico';
 import BottomNav from './components/BottomNav';
 import { NavegacaoProvider } from './contexts/NavegacaoContext';
 import { avisar } from './lib/dialogo';
 
 // ─── Tipos ────────────────────────────────────────────────────────────────────
 
-type AppMode = 'home' | 'announce' | 'details' | 'perfil' | 'editar-perfil' | 'my-announcements' | 'edit-item' | 'dashboard' | 'chat' | 'admin' | 'historico';
+type AppMode = 'home' | 'announce' | 'details' | 'perfil' | 'editar-perfil' | 'my-announcements' | 'edit-item' | 'dashboard' | 'chat' | 'admin' | 'historico' | 'pagamentos';
 
 interface Toast {
   id: string;
@@ -107,7 +109,7 @@ const MfaChallenge: React.FC<{
 
 // ─── Conteúdo principal ───────────────────────────────────────────────────────
 
-const VALID_MODES: AppMode[] = ['home', 'announce', 'details', 'perfil', 'editar-perfil', 'my-announcements', 'edit-item', 'dashboard', 'chat', 'admin', 'historico'];
+const VALID_MODES: AppMode[] = ['home', 'announce', 'details', 'perfil', 'editar-perfil', 'my-announcements', 'edit-item', 'dashboard', 'chat', 'admin', 'historico', 'pagamentos'];
 
 const AppContent: React.FC = () => {
   const { session, loading, signOut, profile, isAdmin } = useAuth();
@@ -458,10 +460,8 @@ const AppContent: React.FC = () => {
           onGoToEditar={() => navigate('editar-perfil')}
           onGoToMyAnnouncements={() => navigate('my-announcements')}
           onGoToAdmin={() => navigate('admin')}
-          onGoToHistorico={(aba) => {
-            sessionStorage.setItem('hist_aba', aba);
-            navigate('historico');
-          }}
+          onGoToHistorico={() => navigate('historico')}
+          onGoToPagamentos={() => navigate('pagamentos')}
         />
       );
     }
@@ -476,6 +476,23 @@ const AppContent: React.FC = () => {
           onOpenItem={(id) => goToDetails(id)}
           onGoHome={() => navigate('home')}
           onGoToAnnounce={() => navigate('announce')}
+          onVerPagamentos={() => navigate('pagamentos')}
+        />
+      );
+    }
+    if (mode === 'pagamentos') {
+      return (
+        <HistoricoPagamentos
+          onGoBack={() => navigate('perfil')}
+          onAbrirConversa={(idsolicitacao) => {
+            sessionStorage.setItem('open_chat_sol_id', String(idsolicitacao));
+            navigate('chat');
+          }}
+          onVerAluguel={(idsolicitacao) => {
+            sessionStorage.setItem(CHAVE_ABRIR_ALUGUEL, String(idsolicitacao));
+            navigate('historico');
+          }}
+          onVerAlugueis={() => navigate('historico')}
         />
       );
     }
@@ -553,10 +570,7 @@ const AppContent: React.FC = () => {
         onOpenItem={(id) => goToDetails(id)}
         onGoToDashboard={() => navigate('dashboard')}
         onGoToChat={() => navigate('chat')}
-        onGoToPagamentos={() => {
-          sessionStorage.setItem('hist_aba', 'pagamentos');
-          navigate('historico');
-        }}
+        onGoToPagamentos={() => navigate('pagamentos')}
       />
     );
   };

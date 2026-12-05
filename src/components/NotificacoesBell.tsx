@@ -14,7 +14,7 @@ import {
 interface NotificacoesBellProps {
   onGoToChat: () => void;
   onGoToPerfil: () => void;
-  /** "Ver pagamentos" abre a aba de pagamentos do Histórico (o Perfil é o destino padrão). */
+  /** "Ver pagamentos" abre a tela Histórico de pagamentos (o Perfil é o destino padrão). */
   onGoToPagamentos?: () => void;
 }
 

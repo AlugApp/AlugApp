@@ -1,6 +1,6 @@
 # AlugApp — Documentação Técnica
 
-> Última atualização: 26/11/2026  
+> Última atualização: 05/12/2026  
 > Plataforma: React 19 + TypeScript + TailwindCSS + Supabase (PostgreSQL + Auth + Storage + Realtime + Edge Functions) + Mercado Pago (API de Orders)
 
 ---
@@ -39,6 +39,7 @@ src/
 │   ├── BottomNav.tsx             # Barra de navegação inferior fixa (badge pendentes locador/locatário)
 │   ├── Cabecalho.tsx             # Cabeçalho padrão: logo e nome levam ao Início; ações da tela à direita (#189)
 │   ├── DialogoHost.tsx           # Janelas de confirmação e aviso do app (montado em index.tsx)
+│   ├── HistoricoPecas.tsx        # Peças comuns aos dois históricos: barra de título, seletor de papel, KPIs e filtros (#190)
 │   └── NotificacoesBell.tsx      # Sino com histórico persistente e Realtime (notificacoes_app)
 ├── config/
 │   └── revoked_admins.json       # Lista estática de administradores revogados via script CLI
@@ -74,8 +75,9 @@ src/
     ├── CadastrarItem.tsx         # Formulário de criação de anúncio
     ├── EditarItem.tsx            # Formulário de edição de anúncio
     ├── MeusAnuncios.tsx          # Listagem dos anúncios do usuário logado
-    ├── Perfil.tsx                # Perfil: dados, Pagamentos MP, Segurança/MFA e atalhos (Histórico, Admin)
-    ├── Historico.tsx             # Histórico de aluguéis e de tentativas e pagamentos (locador / locatário)
+    ├── Perfil.tsx                # Perfil: dados, Pagamentos MP, Segurança/MFA e atalhos (históricos, Admin)
+    ├── Historico.tsx             # Histórico de aluguéis (itens que aluguei / meus itens alugados)
+    ├── HistoricoPagamentos.tsx   # Histórico de pagamentos (pagamentos que fiz / pagamentos recebidos) (#190)
     ├── EditarPerfil.tsx          # Edição de dados pessoais e endereço
     ├── Dashboard.tsx             # Indicadores, gráfico, rankings e resumo anual com filtros (locador / locatário)
     ├── Chat.tsx                  # Chat: conversas antes do aluguel, solicitações, pagamentos, estornos, vistoria e avaliação
@@ -371,7 +373,7 @@ Contexto global que expõe `{ session, user, profile, loading, isAdmin, refreshP
 
 O projeto não usa React Router; a navegação é controlada pelo estado `mode` em `src/App.tsx` e persistida em `sessionStorage`.
 
-- **Modos:** `home`, `details`, `announce`, `edit-item`, `my-announcements`, `perfil`, `editar-perfil`, `dashboard`, `chat`, `admin`.
+- **Modos:** `home`, `details`, `announce`, `edit-item`, `my-announcements`, `perfil`, `editar-perfil`, `dashboard`, `chat`, `admin`, `historico`, `pagamentos`. Os dois últimos abrem pelo Perfil e não têm ícone na barra inferior (a aba **Perfil** fica destacada).
 - **Notificações globais em tempo real (`App.tsx`):**
   - Escuta `public.notificacoes_app` (fonte primária persistente via triggers) com deduplicação contra os canais de `solicitacao_aluguel` e `mensagem`, exibindo toasts em `top-4 right-4` e evitando duplicidade visual.
 
@@ -380,7 +382,7 @@ O projeto não usa React Router; a navegação é controlada pelo estado `mode` 
 ## 6. Telas e Funcionalidades
 
 ### Cabeçalho padrão (`components/Cabecalho.tsx`, #189)
-- Todas as telas do app usam o mesmo cabeçalho branco com o logo e o nome do AlugApp no canto superior esquerdo: Início, Meus Anúncios, Dashboard, Chat (lista, conversa e canal de moderação), Perfil, Editar Perfil, Histórico, Detalhes do item, Criar e Editar Anúncio e Painel Admin.
+- Todas as telas do app usam o mesmo cabeçalho branco com o logo e o nome do AlugApp no canto superior esquerdo: Início, Meus Anúncios, Dashboard, Chat (lista, conversa e canal de moderação), Perfil, Editar Perfil, Histórico de aluguéis, Histórico de pagamentos, Detalhes do item, Criar e Editar Anúncio e Painel Admin.
 - Logo e nome formam um único botão ("AlugApp: ir para o Início"): leva ao Início e, se a pessoa já estiver nele, volta ao topo. O App fornece a ação pelo `NavegacaoContext`, sem repassar callbacks por página.
 - As ações de cada tela (sino de notificações, Anunciar Item) entram como filhos do componente e ficam à direita. O título e os controles próprios de cada tela continuam logo abaixo do cabeçalho.
 
@@ -405,18 +407,28 @@ O projeto não usa React Router; a navegação é controlada pelo estado `mode` 
 
 ### 6.10 `Perfil.tsx` e `EditarPerfil.tsx`
 - **Aba Informações:** exibe dados pessoais, CPF descriptografado e KPIs.
-- **Aba Pagamentos:** explica o pagamento pelo Mercado Pago e abre a tela **Histórico** já na aba de tentativas e pagamentos.
+- **Aba Pagamentos:** explica o pagamento pelo Mercado Pago e tem o botão **Histórico de pagamentos**.
 - **Aba Segurança:** alteração de senha, MFA TOTP (`enroll` / `verify` / `unenroll`) e exclusão da própria conta.
-- **Ações Rápidas:** atalho **Painel de Administração** (apenas para `isAdmin`), **Histórico de Aluguéis** (abre a tela própria `Historico.tsx`) e **Sair da Conta**.
+- **Ações Rápidas:** atalho **Painel de Administração** (apenas para `isAdmin`), **Histórico de aluguéis** (`Historico.tsx`), **Histórico de pagamentos** (`HistoricoPagamentos.tsx`) e **Sair da Conta**.
 
-### 6.11 `Historico.tsx` — Histórico de aluguéis, tentativas e pagamentos
-- **Acesso:** pelo Perfil (Ações Rápidas → Histórico de Aluguéis, ou aba Pagamentos) e pelo botão "Ver pagamentos" das notificações financeiras. Não tem ícone na barra inferior; a aba **Perfil** fica destacada enquanto a tela está aberta.
-- **Visões:** **Como locatário** e **Como locador**, cada uma com as abas **Aluguéis** e **Tentativas e pagamentos**. Sem preferência salva, a tela abre no papel em que a pessoa tem aluguéis.
-- **Aluguéis:** card com foto, item, outra parte, período, diárias, valor, situação do pagamento e status. Ao expandir, mostra o nº do pedido, a data da solicitação, todas as tentativas de pagamento daquele aluguel e os botões **Abrir conversa** (abre a conversa certa no Chat) e **Ver anúncio**.
-- **Tentativas e pagamentos:** cada tentativa no Mercado Pago com forma de pagamento (cartão só com os 4 últimos dígitos), data, valor, status, **motivo da recusa em português** (`status_detail`, ex.: saldo ou limite insuficiente) e valor estornado.
-- **Filtros e resumo:** busca sem diferenciar acentos (item, pessoa, nº do pedido ou do Mercado Pago), ordenação (recentes, antigos, maior valor), filtros por situação com contagem e indicadores (aluguéis, em andamento, concluídos, total pago já descontados os estornos). Filtros ficam no `sessionStorage`; a lista mostra 20 itens por vez.
-- **Dados:** `carregarHistorico` (`lib/historico.ts`) busca as solicitações do usuário e, em paralelo, itens, fotos, nomes públicos e os pagamentos **filtrados pelas solicitações do próprio usuário** (a RLS deixa o administrador ler todos os pagamentos; o histórico mostra só os dele). Mudanças de status chegam por Realtime.
-- **Layout:** cards empilhados no celular e colunas alinhadas no computador (`md:grid`); cabeçalho fixo só em telas médias ou maiores.
+### 6.11 Históricos de aluguéis e de pagamentos (`Historico.tsx`, `HistoricoPagamentos.tsx`, #190)
+Duas telas separadas, com linguagem do dia a dia: uma responde "o que eu aluguei?" e a outra "o que eu paguei ou recebi?". Nenhuma tem ícone na barra inferior; a aba **Perfil** fica destacada enquanto estão abertas. As peças comuns (barra de título com voltar e Atualizar, seletor de papel, indicadores, chips de filtro) ficam em `components/HistoricoPecas.tsx`.
+
+- **Histórico de aluguéis** (modo `historico`):
+  - **Acesso:** Perfil → Ações Rápidas → Histórico de aluguéis, ou "Ver aluguel" no Histórico de pagamentos.
+  - **Visões:** **Itens que aluguei** e **Meus itens alugados**. Sem preferência salva, abre no lado em que a pessoa tem aluguéis.
+  - **Card:** foto, item, outra parte, período, diárias, valor, situação do pagamento e status. Ao expandir mostra o nº do pedido, a data da solicitação, os **Pagamentos (n)** daquele aluguel e os botões **Abrir conversa** e **Ver anúncio**.
+  - **Filtros e resumo:** busca sem diferenciar acentos (item, pessoa ou nº do pedido), ordenação (recentes, antigos, maior valor), filtros com contagem (Todos, Pendentes, Em andamento, Concluídos, Cancelados e recusados) e indicadores (aluguéis, em andamento, concluídos, total pago ou recebido já descontados os estornos).
+  - **Ligação:** o card "Procurando um pagamento ou estorno?" leva ao Histórico de pagamentos. Vindo de "Ver aluguel", a tela abre no papel certo, com o aluguel expandido e rolado até ele (chave `hist_abrir` no `sessionStorage`, apagada depois de usada).
+- **Histórico de pagamentos** (modo `pagamentos`):
+  - **Acesso:** Perfil → Ações Rápidas → Histórico de pagamentos, aba Pagamentos do Perfil e botão "Ver pagamentos" das notificações financeiras.
+  - **Visões:** **Pagamentos que fiz** e **Pagamentos recebidos**. Sem preferência salva, abre no lado em que a pessoa tem pagamentos.
+  - **Linha:** item, para quem pagou ou de quem recebeu, forma de pagamento (cartão só com os 4 últimos dígitos), data, **motivo da recusa em português** (`status_detail`, ex.: saldo ou limite insuficiente), nº do pedido e do Mercado Pago, valor, situação e valor estornado. Botões **Ver aluguel** e **Abrir conversa**.
+  - **Filtros e resumo:** busca (item, pessoa, nº do pedido ou do Mercado Pago), ordenação, filtros com contagem (Todos, Aprovados, Pendentes, Recusados ou cancelados, Estornos e disputas) e indicadores (total pago ou recebido, aprovados, pendentes, recusados ou cancelados).
+  - **Ligação:** o card "Procurando um aluguel?" leva ao Histórico de aluguéis.
+- **Preferências:** papel, filtro e ordenação de cada tela ficam no `sessionStorage` (`hist_*` e `pag_*`); as listas mostram 20 itens por vez.
+- **Dados:** as duas telas usam `carregarHistorico` (`lib/historico.ts`), que busca as solicitações do usuário e, em paralelo, itens, fotos, nomes públicos e os pagamentos **filtrados pelas solicitações do próprio usuário** (a RLS deixa o administrador ler todos os pagamentos; o histórico mostra só os dele). Mudanças de status chegam por Realtime.
+- **Layout:** cards empilhados no celular e colunas alinhadas no computador (`md:grid`); barra de título fixa só em telas médias ou maiores.
 
 ### 6.12 `Dashboard.tsx` — Dashboard do locador e do locatário
 - **Visual:** sóbrio, sem emojis: cards brancos com borda cinza, um único tom de azul para dados e destaque, controles segmentados em cinza-escuro. Cores de alerta só nas variações (verde/vermelho, apenas na visão de locador) e na faixa de pendências.
@@ -526,7 +538,7 @@ Admin (e-mail/senha ou Google OAuth) clica "Tornar Admin" ou "Revogar Admin"
 | Funcionalidade | Status |
 |----------------|--------|
 | Pagamentos e Estornos (Mercado Pago Orders) | **Implementado** (Checkout Pro, Webhooks 2 Zonas, Estorno e aba Pagamentos no Perfil) |
-| Histórico de Aluguéis | **Implementado** (modal em `Perfil → Ações Rápidas` com filtros por papel) |
+| Históricos de aluguéis e de pagamentos | **Implementado** (duas telas abertas pelo Perfil, com filtros por papel e situação) |
 | Avaliação pós-aluguel | **Implementado** (modal M11 no Chat + moderação no Admin) |
 | Notificações persistentes na plataforma (in-app) | **Implementado** (`notificacoes_app` + `NotificacoesBell` + Realtime) |
 | Envio automático de e-mail transacional / Web Push externo | Pendente (requer provedor SMTP/Resend e tokens de push externos) |

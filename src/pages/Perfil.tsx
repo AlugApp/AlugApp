@@ -8,7 +8,7 @@ import {
   Star, Edit2, Package, HelpCircle, LogOut,
   ShieldCheck, Bell, Shield, CreditCard,
   User, ChevronRight,
-  Eye, EyeOff, X, Trash2,
+  Eye, EyeOff, X, Trash2, Receipt,
 } from "lucide-react";
 import Cabecalho from "../components/Cabecalho";
 
@@ -21,10 +21,11 @@ interface PerfilProps {
   onGoToEditar: () => void;
   onGoToMyAnnouncements: () => void;
   onGoToAdmin?: () => void;
-  onGoToHistorico: (aba: "alugueis" | "pagamentos") => void;
+  onGoToHistorico: () => void;
+  onGoToPagamentos: () => void;
 }
 
-export default function Perfil({ onGoBack, onLogout, onGoToEditar, onGoToMyAnnouncements, onGoToAdmin, onGoToHistorico }: PerfilProps) {
+export default function Perfil({ onGoBack, onLogout, onGoToEditar, onGoToMyAnnouncements, onGoToAdmin, onGoToHistorico, onGoToPagamentos }: PerfilProps) {
   const { user, profile, signOut, isAdmin } = useAuth();
   const [tab, setTab] = useState<Tab>("informacoes");
 
@@ -456,14 +457,14 @@ export default function Perfil({ onGoBack, onLogout, onGoToEditar, onGoToMyAnnou
 
                   <button
                     type="button"
-                    onClick={() => onGoToHistorico("pagamentos")}
+                    onClick={onGoToPagamentos}
                     className="w-full flex items-center justify-between gap-3 border rounded-xl px-4 py-3 text-sm text-gray-700 hover:bg-gray-50 transition"
                   >
                     <span className="flex items-center gap-3 text-left">
                       <Package className="w-5 h-5 text-gray-500 flex-shrink-0" />
                       <span>
-                        <span className="block font-semibold text-gray-900">Histórico de tentativas e pagamentos</span>
-                        <span className="block text-xs text-gray-500">Pagamentos que você fez e os feitos nos seus anúncios</span>
+                        <span className="block font-semibold text-gray-900">Histórico de pagamentos</span>
+                        <span className="block text-xs text-gray-500">O que você pagou e o que recebeu pelos seus itens</span>
                       </span>
                     </span>
                     <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0" />
@@ -553,11 +554,18 @@ export default function Perfil({ onGoBack, onLogout, onGoToEditar, onGoToMyAnnou
                 </button>
               )}
               <button
-                onClick={() => onGoToHistorico("alugueis")}
+                onClick={onGoToHistorico}
                 className="w-full flex items-center gap-3 px-5 py-4 text-sm text-gray-700 hover:bg-gray-50 transition"
               >
                 <Package className="w-5 h-5 text-gray-500" />
-                Histórico de Aluguéis
+                Histórico de aluguéis
+              </button>
+              <button
+                onClick={onGoToPagamentos}
+                className="w-full flex items-center gap-3 px-5 py-4 text-sm text-gray-700 hover:bg-gray-50 transition"
+              >
+                <Receipt className="w-5 h-5 text-gray-500" />
+                Histórico de pagamentos
               </button>
               <button
                 onClick={() => setShowAjuda(true)}

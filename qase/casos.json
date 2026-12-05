@@ -1980,7 +1980,7 @@
         },
         {
           "key": "AUT-071",
-          "title": "mostra os aluguéis como locatário e como locador, sem os canais de moderação",
+          "title": "mostra os itens que aluguei e os meus itens alugados, sem os canais de moderação",
           "rf": [
             "RF024"
           ],
@@ -1988,16 +1988,16 @@
         },
         {
           "key": "AUT-072",
-          "title": "lista tentativas recusadas e aprovadas só dos aluguéis do próprio usuário",
+          "title": "lista pagamentos recusados e aprovados só dos aluguéis do próprio usuário",
           "rf": [
             "RF039",
             "RNF003"
           ],
-          "file": "src/pages/__tests__/Historico.test.tsx"
+          "file": "src/pages/__tests__/HistoricoPagamentos.test.tsx"
         },
         {
           "key": "AUT-073",
-          "title": "abre o detalhe do aluguel com as tentativas e leva à conversa",
+          "title": "abre o detalhe do aluguel com os pagamentos e leva à conversa",
           "rf": [
             "RF024",
             "RF028"
@@ -2141,6 +2141,31 @@
             "RNF002"
           ],
           "file": "src/components/__tests__/Cabecalho.test.tsx"
+        },
+        {
+          "key": "AUT-091",
+          "title": "cada pagamento leva ao aluguel e à conversa",
+          "rf": [
+            "RF039",
+            "RF024"
+          ],
+          "file": "src/pages/__tests__/HistoricoPagamentos.test.tsx"
+        },
+        {
+          "key": "AUT-092",
+          "title": "vindo do Histórico de pagamentos, abre o aluguel pedido no papel certo",
+          "rf": [
+            "RF024"
+          ],
+          "file": "src/pages/__tests__/Historico.test.tsx"
+        },
+        {
+          "key": "AUT-093",
+          "title": "quem só recebeu pagamentos abre direto em \"Pagamentos recebidos\"",
+          "rf": [
+            "RF039"
+          ],
+          "file": "src/pages/__tests__/HistoricoPagamentos.test.tsx"
         }
       ]
     }
