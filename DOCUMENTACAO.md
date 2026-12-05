@@ -40,6 +40,7 @@ src/
 │   ├── BottomNav.tsx             # Barra de navegação inferior fixa (badge pendentes locador/locatário)
 │   ├── Cabecalho.tsx             # Cabeçalho padrão: logo e nome levam ao Início; ações da tela à direita (#189)
 │   ├── DialogoHost.tsx           # Janelas de confirmação e aviso do app (montado em index.tsx)
+│   ├── FormAnuncio.tsx           # Peças do Anunciar e do Editar: valor da diária, cartões de desconto, contador e calendário de indisponibilidade (#197)
 │   ├── HistoricoPecas.tsx        # Peças comuns aos dois históricos: barra de título, seletor de papel, KPIs e filtros (#190)
 │   └── NotificacoesBell.tsx      # Sino com histórico persistente e Realtime (notificacoes_app)
 ├── config/
@@ -64,6 +65,7 @@ src/
 │   ├── dashboard.ts              # Dashboard: períodos (mês, ano, intervalo, tudo), filtros dinâmicos, indicadores só com pagamento aprovado, série e rankings
 │   ├── historico.ts              # Histórico: filtros por papel e situação, resumos e motivos de recusa do MP
 │   ├── favoritos.ts              # Favoritos: leitura e gravação, filtros, ordem pelo último salvo e preço menor (#191)
+│   ├── limites.ts                # Limites dos campos (#197): tamanho dos textos, faixa de valores e desconto, filtro de preço e regra dos dias livres
 │   ├── pagamentos.ts             # Helpers Mercado Pago (Orders, PCI-DSS ultimos4, invocação Edge)
 │   ├── validacoes.ts             # Validações de CPF, CEP, telefone e senha
 │   └── __tests__/                # Suíte de testes Jest por módulo (admin, aluguel, censura, etc.)
@@ -163,6 +165,8 @@ supabase/
 | `excluido_em` | timestamptz | Quando o anunciante excluiu o anúncio. `NULL` = anúncio ativo. O item fica no banco para manter o histórico |
 | `latitude` / `longitude` | float8 | Coordenadas do locador |
 | `created_at` | timestamptz | Data de criação |
+
+> **Limites (#197):** título até 60 caracteres e descrição até 500 (600 no banco, por causa do prefixo `[subtipo]`); diária maior que R$ 0,00 e menor que R$ 1.000.000; semanal e mensal sem negativos e até 7 e 30 diárias; desconto de 0 a 99; não pode bloquear os 7 dias da semana. O banco confere pelo gatilho `trg_item_limites`. A regra de "pelo menos um dia livre por mês" é conferida na tela (`verificarIndisponibilidade` em `lib/limites.ts`).
 
 > **Sentinelas de indisponibilidade recorrente:** strings no formato `"REC:<dia_da_semana>"` (0=Domingo a 6=Sábado), validadas tanto no front-end quanto pela sobrecarga `periodo_contem_indisponivel(jsonb/text[], date, date)` no PostgreSQL.
 
@@ -339,6 +343,7 @@ supabase/
 | `trg_notificar_solicitacao_insert` / `_update` / `trg_notificar_transacao_mp` | `solicitacao_aluguel` / `transacao_aluguel` | `AFTER INSERT / UPDATE` | Grava notificações persistentes em `public.notificacoes_app` |
 | `trg_favorito_blindagem` | `favorito` | `BEFORE INSERT` | Security invoker: dono do favorito é o usuário da sessão, data não futura, recusa o próprio anúncio e anúncio removido; guarda a diária do momento (#191) |
 | `trg_favorito_avisa_preco` | `item` | `AFTER UPDATE OF valor_aluguel_diario` | Quando a diária baixa, avisa quem salvou o item (`favorito_preco`) (#191) |
+| `trg_item_limites` / `trg_avaliacao_limites` / `trg_solicitacao_limites` / `trg_users_limites` | `item` / `avaliacao` / `solicitacao_aluguel` / `users` | `BEFORE INSERT OR UPDATE` | Security invoker: confere só o campo que mudou (anúncio antigo fora do limite continua editável nos outros campos): título, descrição, valores, desconto e os 7 dias da semana; comentário até 300; observações até 500; nome até 80 e bio até 300 quando a própria pessoa grava (#197) |
 
 > **Regra para gatilhos que checam quem chamou (#187):** um gatilho que usa `current_user in ('anon', 'authenticated')` para aplicar regras do usuário do app precisa ser `security invoker` (o padrão, sem `security definer`). Numa função `security definer`, `current_user` é o dono da função e a checagem nunca vale. Se o gatilho também precisa ler dados de outros usuários (como a checagem de conflito do pedido novo), separe: a parte do usuário num gatilho invoker e a leitura ampla numa função definer. A migration `20261206_gatilhos_security_invoker.sql` corrigiu `trg_solicitacao_protege_colunas`, `trg_mensagem_blindagem_insert` e `trg_mensagem_moderacao_blindagem_insert`, que estavam como definer.
 
@@ -413,6 +418,7 @@ O projeto não usa React Router; a navegação é controlada pelo estado `mode` 
 ### 6.1–6.5 Autenticação e `Home.tsx`
 - `Login.tsx`, `Cadastro.tsx`, `CompletarPerfil.tsx`, `RecuperarSenha.tsx` e `RedefinirSenha.tsx` mantêm o fluxo completo de autenticação e OAuth Google.
 - `Home.tsx` integra filtros, geolocalização por raio e o componente **`NotificacoesBell.tsx`**, com sino de badge não lido, histórico persistente de eventos (pagamentos aprovados, estornos, solicitações, entregas e devoluções), marcação individual/em lote como lida e navegação direta para Chat, Pagamentos ou Favoritos.
+- **Filtro de preço (#197):** mínimo e máximo de R$ 0 a R$ 1.000.000, só dígitos e vírgula; com o mínimo acima do máximo o app avisa e não aplica a faixa. A busca vai até 100 caracteres. Os campos de cadastro, login, senha e perfil têm `maxLength` pelos valores de `LIMITES_TEXTO`.
 - **Favoritos no Início (#191):** cada card tem um coração no canto superior direito da foto (a categoria fica no esquerdo e a distância embaixo, à esquerda). No computador o coração aparece ao passar o mouse; no celular fica sempre visível; item já salvo mostra o coração vermelho sempre. Não aparece nos anúncios da própria pessoa. O cabeçalho do Início tem um coração cinza, ao lado do sino, que abre os Favoritos; o rótulo de acessibilidade diz quantos itens estão salvos.
 
 ### 6.6 `DetalhesItem.tsx`
@@ -426,6 +432,7 @@ O projeto não usa React Router; a navegação é controlada pelo estado `mode` 
 - Upload para `items/`, remoção segura bloqueada no servidor se houver aluguel ativo (`M10`), e suporte a `desconto_percentual`.
 - **Excluir anúncio é exclusão lógica** (`lib/anuncios.ts`, migration `20261204_item_exclusao_logica.sql`): preenche `item.excluido_em` e não apaga solicitações, chat, pagamentos, fotos nem avaliações. O anúncio sai da busca, de Meus Anúncios e das contagens do Perfil e do Dashboard; o Histórico e o chat continuam mostrando o item. Em `DetalhesItem.tsx` o anúncio removido aparece com a etiqueta "Anúncio removido" e sem Solicitar/Alugar. No painel admin aparece como "Removido". A mesma migration retira as políticas `solicitacao_delete_locador` e `mensagem_delete_participante`: só administradores apagam solicitações e mensagens.
 - **Meus Anúncios** mostra em cada card quantas pessoas salvaram o anúncio nos favoritos (RPC `contar_favoritos_meus_itens`, sem nomes) (#191).
+- **Limites no Anunciar e no Editar (#197, `components/FormAnuncio.tsx`):** título até 60 e descrição até 500 caracteres, com contador; valor por diária só com dígitos e vírgula, de R$ 0,01 a R$ 999.999,99; cada cartão (Semanal e Mensal) tem o próprio campo de desconto, inteiro de 0 a 99, com o preço final e o valor sem desconto riscado. No calendário, o app recusa bloquear os 7 dias da semana ou deixar um mês sem nenhum dia livre até o fim do anúncio, e explica o motivo; liberar um dia sempre pode. Anúncio antigo com descrição maior pode ser editado, mas só salva depois de encurtar.
 
 ### 6.10 `Perfil.tsx` e `EditarPerfil.tsx`
 - **Aba Informações:** exibe dados pessoais, CPF descriptografado e KPIs.
@@ -482,7 +489,7 @@ Duas telas separadas, com linguagem do dia a dia: uma responde "o que eu aluguei
 
 ### 6.16 `Admin.tsx` — Painel de Administração Zero Trust
 1. **Acesso e Dados Reais (`RBAC`):** o estado `isAdmin` é validado no PostgreSQL e recarregado junto do perfil no `AuthContext`; a aba Usuários consulta `admin_listar_admins()` para exibir o selo **Admin** real a todos os promovidos no banco.
-2. **Moderação de Anúncios:** busca, edição forçada de preços e `desconto_percentual` (`admin_atualizar_precos_item`), e exclusão em cascata (`admin_delete_item`).
+2. **Moderação de Anúncios:** busca, edição forçada de preços e `desconto_percentual` (`admin_atualizar_precos_item`), e exclusão em cascata (`admin_delete_item`). O modal de preços confere as mesmas faixas do anúncio (#197): diária de R$ 0,01 a R$ 999.999,99, semanal até R$ 6.999.999,99, mensal até R$ 29.999.999,99 e desconto de 0 a 99.
 3. **Moderação de Usuários:**
    - **Tornar Admin / Revogar Admin:** aciona a Edge Function `admin-promover-usuario` exigindo a **Senha de Segurança de Administrador** (comparada em tempo constante no servidor via Supabase Secret — compatível com logins via e-mail/senha **e Google OAuth**, sem nenhum segredo ou hash no navegador).
    - **Banir / Desbanir e Excluir Conta:** executados via RPCs `admin_definir_banimento` e `admin_delete_user`, com proteção estrita tanto no front-end quanto no servidor contra banimento, autoexclusão ou remoção de administradores.

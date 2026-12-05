@@ -41,6 +41,7 @@ import {
 import ModeracaoChat, { CanalModeracao } from './ModeracaoChat';
 import { confirmar } from '../lib/dialogo';
 import Cabecalho from '../components/Cabecalho';
+import { LIMITES_TEXTO } from '../lib/limites';
 
 interface Solicitacao {
   idsolicitacao: number;
@@ -1379,7 +1380,7 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements }: 
 
         {/* Barra de input */}
         <div className="flex-shrink-0 bg-white border-t border-gray-200 px-3 py-2.5 flex gap-2 items-center">
-          <input
+          <input maxLength={LIMITES_TEXTO.mensagemChat}
             type="text"
             placeholder={
               canChat
@@ -1519,7 +1520,7 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements }: 
                   value={reviewComentario}
                   onChange={(e) => setReviewComentario(e.target.value)}
                   placeholder="Conte como foi o atendimento e o estado do item..."
-                  maxLength={300}
+                  maxLength={LIMITES_TEXTO.comentarioAvaliacao}
                   className="w-full border border-gray-200 rounded-xl p-3 text-sm min-h-24 focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
               </div>

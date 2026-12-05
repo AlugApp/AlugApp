@@ -4,6 +4,7 @@ import AceitePrivacidade from '../components/AceitePrivacidade';
 import { maskCPF, maskPhone, maskDate, maskCEP, validateCPF } from '../lib/validacoes';
 import { useAuth } from '../contexts/AuthContext';
 import { Loader2, LogOut } from 'lucide-react';
+import { LIMITES_TEXTO } from '../lib/limites';
 
 const UFS = ['AC','AL','AP','AM','BA','CE','DF','ES','GO','MA','MT','MS','MG','PA','PB','PR','PE','PI','RJ','RN','RS','RO','RR','SC','SP','SE','TO'];
 
@@ -235,7 +236,7 @@ export default function CompletarPerfil() {
           <form onSubmit={handleSubmit} className="space-y-3">
 
             {/* Nome */}
-            <input
+            <input maxLength={LIMITES_TEXTO.nomeCompleto}
               type="text" name="fullName" value={formData.fullName} onChange={handleChange}
               placeholder="Nome Completo*" className={inputClass} required disabled={loading}
             />
@@ -288,29 +289,29 @@ export default function CompletarPerfil() {
                   />
                   {cepLoading && <Loader2 className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-blue-500 animate-spin" />}
                 </div>
-                <input
+                <input maxLength={LIMITES_TEXTO.rua}
                   type="text" name="rua" value={formData.rua} onChange={handleChange}
                   placeholder="Rua / Logradouro*" className={`${inputClass} sm:col-span-2`} required disabled={loading}
                 />
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 mb-3">
-                <input
+                <input maxLength={LIMITES_TEXTO.numero}
                   type="text" name="numero" value={formData.numero} onChange={handleChange}
                   placeholder="Número*" className={inputClass} required disabled={loading}
                 />
-                <input
+                <input maxLength={LIMITES_TEXTO.complemento}
                   type="text" name="complemento" value={formData.complemento} onChange={handleChange}
                   placeholder="Complemento" className={inputClass} disabled={loading}
                 />
-                <input
+                <input maxLength={LIMITES_TEXTO.bairro}
                   type="text" name="bairro" value={formData.bairro} onChange={handleChange}
                   placeholder="Bairro*" className={`${inputClass} col-span-2 sm:col-span-1`} required disabled={loading}
                 />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
-                <input
+                <input maxLength={LIMITES_TEXTO.cidade}
                   type="text" name="cidade" value={formData.cidade} onChange={handleChange}
                   placeholder="Cidade*" className={inputClass} required disabled={loading}
                 />

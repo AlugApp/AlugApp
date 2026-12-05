@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { supabase } from '../lib/supabaseClient';
 import { Lock, Eye, EyeOff, ArrowLeft } from 'lucide-react';
+import { LIMITES_TEXTO } from '../lib/limites';
 
 interface RedefinirSenhaProps {
   onSuccess: () => void;
@@ -61,7 +62,7 @@ const RedefinirSenha: React.FC<RedefinirSenhaProps> = ({ onSuccess, onGoBack }) 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="relative">
             <Lock className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 w-5 h-5" />
-            <input
+            <input maxLength={LIMITES_TEXTO.senha}
               type={showPassword ? 'text' : 'password'}
               placeholder="Nova Senha"
               value={password}
@@ -82,7 +83,7 @@ const RedefinirSenha: React.FC<RedefinirSenhaProps> = ({ onSuccess, onGoBack }) 
 
           <div className="relative">
             <Lock className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 w-5 h-5" />
-            <input
+            <input maxLength={LIMITES_TEXTO.senha}
               type={showPassword ? 'text' : 'password'}
               placeholder="Confirmar Nova Senha"
               value={confirmPassword}

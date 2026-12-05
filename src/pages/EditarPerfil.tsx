@@ -9,6 +9,7 @@ import {
   X,
 } from "lucide-react";
 import Cabecalho from "../components/Cabecalho";
+import { LIMITES_TEXTO } from "../lib/limites";
 
 interface EditarPerfilProps {
   onGoBack: () => void;
@@ -300,7 +301,7 @@ return (
                   <label className="text-xs font-semibold text-gray-700 mb-1 block">
                     Nome Completo <span className="text-red-500">*</span>
                   </label>
-                  <input
+                  <input maxLength={LIMITES_TEXTO.nomeCompleto}
                     type="text"
                     name="fullName"
                     value={form.fullName}
@@ -337,7 +338,7 @@ return (
                       {showEmailChange ? "Cancelar" : "Alterar"}
                     </button>
                   </label>
-                  <input
+                  <input maxLength={LIMITES_TEXTO.email}
                     type="email"
                     value={form.email}
                     readOnly
@@ -429,7 +430,7 @@ return (
                     <label className="text-xs font-semibold text-gray-700 mb-1 block">
                       Rua / Logradouro <span className="text-red-500">*</span>
                     </label>
-                    <input
+                    <input maxLength={LIMITES_TEXTO.rua}
                       type="text"
                       name="rua"
                       value={form.rua}
@@ -447,7 +448,7 @@ return (
                     <label className="text-xs font-semibold text-gray-700 mb-1 block">
                       Número <span className="text-red-500">*</span>
                     </label>
-                    <input
+                    <input maxLength={LIMITES_TEXTO.numero}
                       type="text"
                       name="numero"
                       value={form.numero}
@@ -459,7 +460,7 @@ return (
                   </div>
                   <div>
                     <label className="text-xs font-semibold text-gray-700 mb-1 block">Complemento</label>
-                    <input
+                    <input maxLength={LIMITES_TEXTO.complemento}
                       type="text"
                       name="complemento"
                       value={form.complemento}
@@ -472,7 +473,7 @@ return (
                     <label className="text-xs font-semibold text-gray-700 mb-1 block">
                       Bairro <span className="text-red-500">*</span>
                     </label>
-                    <input
+                    <input maxLength={LIMITES_TEXTO.bairro}
                       type="text"
                       name="bairro"
                       value={form.bairro}
@@ -490,7 +491,7 @@ return (
                     <label className="text-xs font-semibold text-gray-700 mb-1 block">
                       Cidade <span className="text-red-500">*</span>
                     </label>
-                    <input
+                    <input maxLength={LIMITES_TEXTO.cidade}
                       type="text"
                       name="cidade"
                       value={form.cidade}
@@ -530,7 +531,7 @@ return (
               {/* Biografia */}
               <div>
                 <label className="text-xs font-semibold text-gray-700 mb-1 block">Biografia</label>
-                <textarea
+                <textarea maxLength={LIMITES_TEXTO.bio}
                   name="bio"
                   value={form.bio}
                   onChange={handleChange}
@@ -555,7 +556,7 @@ return (
                 </div>
               )}
               <form onSubmit={handleEmailChange} className="flex gap-2">
-                <input
+                <input maxLength={LIMITES_TEXTO.email}
                   type="email"
                   value={newEmail}
                   onChange={(e) => { setNewEmail(e.target.value); setEmailMsg(null); }}

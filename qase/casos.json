@@ -597,6 +597,56 @@
               "expected_result": "A exclusão funciona; o aluguel, o chat e os pagamentos continuam no Histórico. Ao abrir o item, a tela mostra \"Anúncio removido\" e não oferece Alugar"
             }
           ]
+        },
+        {
+          "key": "CT-052",
+          "title": "Limites dos campos do anúncio, dos filtros e do perfil",
+          "rf": [
+            "RF042"
+          ],
+          "severity": "normal",
+          "priority": "medium",
+          "type": "functional",
+          "behavior": "negative",
+          "preconditions": "Migration 20261208_limites_campos.sql aplicada; conta com perfil completo.",
+          "steps": [
+            {
+              "action": "Em Anunciar, digitar no valor por diária \"-50\", depois \"0\" e enviar",
+              "expected_result": "O sinal de menos não entra; com 0 aparece \"O valor por diária deve ser maior que R$ 0,00.\" e o anúncio não é criado"
+            },
+            {
+              "action": "Digitar 1234567 no valor por diária",
+              "expected_result": "O campo para em 123456 (até R$ 999.999,99); a ajuda mostra \"De R$ 0,01 a R$ 999.999,99.\""
+            },
+            {
+              "action": "Nos cartões Semanal e Mensal, digitar \"-5\", \"100\" e \"12,5\" no desconto; depois apagar e sair do campo",
+              "expected_result": "O campo fica com 5, 10 e 12 (inteiro de 0 a 99); vazio volta para 0; o preço final e o \"sem desconto\" riscado acompanham"
+            },
+            {
+              "action": "Colar um texto de 600 caracteres na descrição e um de 80 no título",
+              "expected_result": "A descrição para em 500 e o título em 60; o contador mostra \"500/500\" e \"60/60\""
+            },
+            {
+              "action": "Em \"Indisponibilidade recorrente\", marcar de Domingo a Sábado",
+              "expected_result": "O sétimo dia é recusado com \"Não dá para bloquear todos os dias da semana…\""
+            },
+            {
+              "action": "Com Domingo a Sexta marcados, tocar em todos os sábados que restam no mês atual",
+              "expected_result": "O último sábado é recusado com \"Deixe pelo menos um dia livre em <mês> de <ano>…\"; tocar de novo num dia marcado o libera"
+            },
+            {
+              "action": "No Início, abrir os filtros e digitar preço mínimo 50 e máximo 10; depois máximo 2000000",
+              "expected_result": "Aparece \"O preço mínimo deve ser menor ou igual ao máximo.\"; o máximo para em 6 dígitos antes da vírgula e a lista não aplica faixa inválida"
+            },
+            {
+              "action": "No Editar Perfil, colar 400 caracteres na bio; no Chat, abrir a avaliação e colar 400 caracteres no comentário",
+              "expected_result": "A bio e o comentário param em 300 caracteres"
+            },
+            {
+              "action": "No Painel Admin, editar os preços de um anúncio com diária 0 ou 1000000",
+              "expected_result": "O modal mostra o erro e não grava; diária de R$ 0,01 a R$ 999.999,99 é aceita"
+            }
+          ]
         }
       ]
     },
@@ -2316,6 +2366,62 @@
             "RF031"
           ],
           "file": "src/pages/__tests__/Dashboard.test.tsx"
+        },
+        {
+          "key": "AUT-106",
+          "title": "valor por diária: só dígitos e vírgula, maior que zero e menor que 1 milhão",
+          "rf": [
+            "RF042"
+          ],
+          "file": "src/lib/__tests__/limites.test.ts"
+        },
+        {
+          "key": "AUT-107",
+          "title": "desconto: número inteiro de 0 a 99, sem negativo",
+          "rf": [
+            "RF042"
+          ],
+          "file": "src/lib/__tests__/limites.test.ts"
+        },
+        {
+          "key": "AUT-108",
+          "title": "filtro de preço do Início: de R$ 0 a R$ 1 milhão e mínimo até o máximo",
+          "rf": [
+            "RF042"
+          ],
+          "file": "src/lib/__tests__/limites.test.ts"
+        },
+        {
+          "key": "AUT-109",
+          "title": "indisponibilidade: nem os 7 dias da semana, e cada mês com um dia livre",
+          "rf": [
+            "RF042"
+          ],
+          "file": "src/lib/__tests__/limites.test.ts"
+        },
+        {
+          "key": "AUT-110",
+          "title": "textos: limites de cada campo e aviso quando passa",
+          "rf": [
+            "RF042"
+          ],
+          "file": "src/lib/__tests__/limites.test.ts"
+        },
+        {
+          "key": "AUT-111",
+          "title": "desconto aceita só inteiro de 0 a 99 e mostra o preço final",
+          "rf": [
+            "RF042"
+          ],
+          "file": "src/components/__tests__/FormAnuncio.test.tsx"
+        },
+        {
+          "key": "AUT-112",
+          "title": "calendário recusa bloquear a semana inteira ou um mês inteiro",
+          "rf": [
+            "RF042"
+          ],
+          "file": "src/components/__tests__/FormAnuncio.test.tsx"
         }
       ]
     }

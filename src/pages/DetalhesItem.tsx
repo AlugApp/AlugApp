@@ -18,6 +18,7 @@ import Cabecalho from "../components/Cabecalho";
 import BotaoFavorito from "../components/BotaoFavorito";
 import { useFavoritos } from "../contexts/FavoritosContext";
 import { totalFavoritosItem } from "../lib/favoritos";
+import { LIMITES_TEXTO } from "../lib/limites";
 
 interface DetalhesProps {
   id: number;
@@ -777,7 +778,7 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat }: DetalhesProps
 
                 <div>
                   <label className="text-sm text-gray-600 mb-1 block">Observações (enviada ao locador no chat)</label>
-                  <textarea
+                  <textarea maxLength={LIMITES_TEXTO.observacoesPedido}
                     placeholder="Alguma observação sobre horário de retirada, entrega ou uso..."
                     className="w-full border rounded-lg p-2 min-h-24 focus:outline-none focus:ring-2 focus:ring-blue-500"
                     value={aluguel.observacoes}

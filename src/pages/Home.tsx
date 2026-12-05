@@ -8,6 +8,7 @@ import {
   MapPin, LocateFixed, Loader2, Heart,
 } from "lucide-react";
 import Cabecalho from "../components/Cabecalho";
+import { LIMITES_TEXTO, lerValor, sanitizarValor, validarFaixaPreco } from "../lib/limites";
 import BotaoFavorito from "../components/BotaoFavorito";
 import { useAuth } from "../contexts/AuthContext";
 import { useFavoritos } from "../contexts/FavoritosContext";
@@ -108,8 +109,11 @@ export default function Home({ onGoToAnnounce, onGoToPerfil, onGoToMyAnnouncemen
     if (searchText.trim()) query = query.or(`nome.ilike.%${searchText.trim()}%,descricao.ilike.%${searchText.trim()}%`);
 
     const campoPreco = campoPrecoDB[periodo];
-    if (precoMin !== "") query = (query as any).gte(campoPreco, Number(precoMin));
-    if (precoMax !== "") query = (query as any).lte(campoPreco, Number(precoMax));
+    // Faixa inválida (mínimo acima do máximo) não filtra: a tela mostra o aviso (#197).
+    if (!validarFaixaPreco(precoMin, precoMax)) {
+      if (precoMin !== "") query = (query as any).gte(campoPreco, lerValor(precoMin));
+      if (precoMax !== "") query = (query as any).lte(campoPreco, lerValor(precoMax));
+    }
     if (dataInicio) query = query.gte("created_at", dataInicio);
     if (dataFim) query = query.lte("created_at", `${dataFim}T23:59:59`);
 
@@ -256,7 +260,7 @@ export default function Home({ onGoToAnnounce, onGoToPerfil, onGoToMyAnnouncemen
         <div className="flex gap-2 mb-6">
           <div className="relative flex-1">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 w-5 h-5" />
-            <input
+            <input maxLength={LIMITES_TEXTO.busca}
               type="text"
               placeholder="Buscar por nome ou descrição..."
               value={searchText}
@@ -319,16 +323,23 @@ export default function Home({ onGoToAnnounce, onGoToPerfil, onGoToMyAnnouncemen
               <div className="flex gap-3 items-center">
                 <div className="relative flex-1">
                   <span className="absolute left-3 top-2.5 text-gray-400 text-xs">R$</span>
-                  <input type="number" placeholder="Mín" value={precoMin} onChange={(e) => setPrecoMin(e.target.value)} min={0}
+                  <input type="text" inputMode="decimal" aria-label="Preço mínimo" placeholder="Mín" value={precoMin}
+                    onChange={(e) => setPrecoMin(sanitizarValor(e.target.value))}
                     className="w-full pl-8 pr-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
                 </div>
                 <span className="text-gray-400">—</span>
                 <div className="relative flex-1">
                   <span className="absolute left-3 top-2.5 text-gray-400 text-xs">R$</span>
-                  <input type="number" placeholder="Máx" value={precoMax} onChange={(e) => setPrecoMax(e.target.value)} min={0}
+                  <input type="text" inputMode="decimal" aria-label="Preço máximo" placeholder="Máx" value={precoMax}
+                    onChange={(e) => setPrecoMax(sanitizarValor(e.target.value))}
                     className="w-full pl-8 pr-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
                 </div>
               </div>
+              {validarFaixaPreco(precoMin, precoMax) ? (
+                <p role="alert" className="text-xs text-red-500 mt-1.5">{validarFaixaPreco(precoMin, precoMax)}</p>
+              ) : (
+                <p className="text-[11px] text-gray-400 mt-1.5">De R$ 0 a R$ 999.999,99.</p>
+              )}
             </div>
 
             <div>
