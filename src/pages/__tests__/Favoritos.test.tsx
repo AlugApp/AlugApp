@@ -92,13 +92,15 @@ beforeEach(() => {
 
 // RF041 — Favoritos (issue #191)
 describe('Tela Favoritos (#191)', () => {
-  test('[AUT-100] lista os salvos com situação e preço menor; filtra por categoria e ordena pela data', async () => {
+  test('[AUT-100] lista os salvos com situação e preço menor; filtra por categoria mantendo o último salvo primeiro', async () => {
     render(<Tela {...props()} />);
 
     expect(await screen.findByText('Furadeira')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Favoritos' })).toBeInTheDocument();
     expect(screen.getByText('3 itens salvos')).toBeInTheDocument();
     expect(nomesNaTela()).toEqual(['Bicicleta', 'Furadeira', 'Serra elétrica']);
+    expect(screen.queryByRole('combobox')).toBeNull();
+    expect(screen.getByText(/os que você salvou por último aparecem primeiro/)).toBeInTheDocument();
 
     expect(screen.getByText('Alugado no momento')).toBeInTheDocument();
     expect(screen.getByText('Anúncio removido')).toBeInTheDocument();
@@ -111,14 +113,11 @@ describe('Tela Favoritos (#191)', () => {
     expect(nomesNaTela()).toEqual(['Furadeira', 'Serra elétrica']);
     expect(sessionStorage.getItem('fav_categoria')).toBe('1');
 
-    await userEvent.selectOptions(screen.getByRole('combobox'), 'antigos');
-    expect(nomesNaTela()).toEqual(['Serra elétrica', 'Furadeira']);
-
     await userEvent.click(screen.getByRole('checkbox', { name: /só os disponíveis/ }));
     expect(nomesNaTela()).toEqual(['Furadeira']);
 
     await userEvent.click(screen.getByRole('button', { name: 'Limpar filtros' }));
-    expect(nomesNaTela()).toEqual(['Serra elétrica', 'Furadeira', 'Bicicleta']);
+    expect(nomesNaTela()).toEqual(['Bicicleta', 'Furadeira', 'Serra elétrica']);
   });
 
   test('[AUT-101] abre o anúncio ao tocar no card; desfavoritar tira da lista na hora e "Desfazer" devolve', async () => {

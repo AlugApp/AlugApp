@@ -4,18 +4,18 @@ import { useAuth } from '../contexts/AuthContext';
 import { useFavoritos } from '../contexts/FavoritosContext';
 import Cabecalho from '../components/Cabecalho';
 import BotaoFavorito from '../components/BotaoFavorito';
-import { BarraTitulo, ChipFiltro, ErroCarregar, lerSessao } from '../components/HistoricoPecas';
+import { BarraTitulo, ChipFiltro, ErroCarregar } from '../components/HistoricoPecas';
 import {
-  ItemFavorito, ORDENS_FAVORITOS, OrdemFavoritos, ROTULOS_ORDEM_FAVORITOS, ROTULOS_SITUACAO_FAVORITO,
+  ItemFavorito, ROTULOS_SITUACAO_FAVORITO,
   TabelaFavoritosAusente, carregarFavoritos, contarPorCategoria, filtrarFavoritos, formatarDataFavorito,
   formatarReais, ordenarFavoritos, quedaDePreco, situacaoFavorito,
 } from '../lib/favoritos';
 
 /**
- * Tela Favoritos (#191): anúncios salvos pela pessoa, com filtro por
- * categoria, busca, ordem por data em que favoritou ou preço, aviso de preço
- * menor e desfavoritar com "Desfazer". Tocar no card abre o anúncio, onde a
- * pessoa pede o aluguel ou conversa com o anunciante.
+ * Tela Favoritos (#191): anúncios salvos pela pessoa, sempre do último salvo
+ * para o primeiro (#193), com filtro por categoria, busca, "só disponíveis",
+ * aviso de preço menor e desfavoritar com "Desfazer". Tocar no card abre o
+ * anúncio, onde a pessoa pede o aluguel ou conversa com o anunciante.
  */
 
 interface FavoritosProps {
@@ -49,7 +49,6 @@ export default function Favoritos({ onGoBack, rotuloVoltar, onOpenItem, onGoHome
     const v = sessionStorage.getItem(CHAVE + 'categoria');
     return v && /^\d+$/.test(v) ? Number(v) : 'todas';
   });
-  const [ordem, setOrdem] = useState<OrdemFavoritos>(() => lerSessao(CHAVE + 'ordem', ORDENS_FAVORITOS, 'recentes'));
   const [soDisponiveis, setSoDisponiveis] = useState(() => sessionStorage.getItem(CHAVE + 'disp') === '1');
 
   const carregar = useCallback(async (silencioso = false) => {
@@ -80,7 +79,6 @@ export default function Favoritos({ onGoBack, rotuloVoltar, onOpenItem, onGoHome
   }, [versao]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => { sessionStorage.setItem(CHAVE + 'categoria', String(categoria)); }, [categoria]);
-  useEffect(() => { sessionStorage.setItem(CHAVE + 'ordem', ordem); }, [ordem]);
   useEffect(() => { sessionStorage.setItem(CHAVE + 'disp', soDisponiveis ? '1' : '0'); }, [soDisponiveis]);
 
   // Desfavoritado agora some na hora (o contexto já atualizou), sem esperar o banco.
@@ -92,8 +90,8 @@ export default function Favoritos({ onGoBack, rotuloVoltar, onOpenItem, onGoHome
   // Categoria salva que não tem mais itens volta para "Todas".
   const categoriaAtiva = categoria !== 'todas' && categorias.some((c) => c.idcategoria === categoria) ? categoria : 'todas';
   const lista = useMemo(
-    () => ordenarFavoritos(filtrarFavoritos(salvos, { categoria: categoriaAtiva, busca, soDisponiveis }), ordem),
-    [salvos, categoriaAtiva, busca, soDisponiveis, ordem]
+    () => ordenarFavoritos(filtrarFavoritos(salvos, { categoria: categoriaAtiva, busca, soDisponiveis })),
+    [salvos, categoriaAtiva, busca, soDisponiveis]
   );
   const baixaram = useMemo(
     () => salvos.filter((i) => situacaoFavorito(i) === 'disponivel' && quedaDePreco(i) > 0).length,
@@ -168,39 +166,27 @@ export default function Favoritos({ onGoBack, rotuloVoltar, onOpenItem, onGoHome
             )}
 
             <section aria-label="Filtros" className="bg-white rounded-2xl border border-gray-200 p-3 space-y-3 shadow-sm">
-              <div className="flex flex-col sm:flex-row gap-2">
-                <label className="relative flex-1">
-                  <span className="sr-only">Buscar nos favoritos</span>
-                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" aria-hidden="true" />
-                  <input
-                    type="search"
-                    value={busca}
-                    onChange={(e) => setBusca(e.target.value)}
-                    placeholder="Buscar nos favoritos"
-                    className="w-full bg-gray-50 border border-gray-200 rounded-xl pl-9 pr-9 py-2.5 text-sm text-gray-800 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  />
-                  {busca && (
-                    <button
-                      type="button"
-                      onClick={() => setBusca('')}
-                      aria-label="Limpar busca"
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  )}
-                </label>
-                <label className="flex items-center gap-2 text-sm text-gray-600">
-                  <span className="whitespace-nowrap">Ordenar por</span>
-                  <select
-                    value={ordem}
-                    onChange={(e) => setOrdem(e.target.value as OrdemFavoritos)}
-                    className="flex-1 sm:flex-none bg-gray-50 border border-gray-200 rounded-xl px-3 py-2.5 text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+              <label className="relative block">
+                <span className="sr-only">Buscar nos favoritos</span>
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" aria-hidden="true" />
+                <input
+                  type="search"
+                  value={busca}
+                  onChange={(e) => setBusca(e.target.value)}
+                  placeholder="Buscar nos favoritos"
+                  className="w-full bg-gray-50 border border-gray-200 rounded-xl pl-9 pr-9 py-2.5 text-sm text-gray-800 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+                {busca && (
+                  <button
+                    type="button"
+                    onClick={() => setBusca('')}
+                    aria-label="Limpar busca"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
                   >
-                    {ORDENS_FAVORITOS.map((o) => <option key={o} value={o}>{ROTULOS_ORDEM_FAVORITOS[o]}</option>)}
-                  </select>
-                </label>
-              </div>
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
+              </label>
 
               <div role="group" aria-label="Filtrar por categoria" className="flex gap-2 overflow-x-auto pb-1 -mx-1 px-1">
                 <ChipFiltro ativo={categoriaAtiva === 'todas'} rotulo="Todas" total={salvos.length} onClick={() => setCategoria('todas')} />
@@ -229,7 +215,7 @@ export default function Favoritos({ onGoBack, rotuloVoltar, onOpenItem, onGoHome
             <div className="flex items-center justify-between gap-2 text-xs text-gray-500">
               <p aria-live="polite">
                 {lista.length === 1 ? '1 item' : `${lista.length} itens`}
-                {lista.length > 0 && ' · toque em um item para pedir o aluguel ou conversar com o anunciante'}
+                {lista.length > 1 && ' · os que você salvou por último aparecem primeiro'}
               </p>
               {temFiltro && (
                 <button type="button" onClick={limparFiltros} className="font-semibold text-blue-700 hover:underline whitespace-nowrap">

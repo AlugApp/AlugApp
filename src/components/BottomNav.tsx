@@ -12,9 +12,11 @@ type AppMode =
 interface BottomNavProps {
   mode: AppMode;
   navigate: (mode: AppMode) => void;
+  /** Favoritos aberto pelo Início (coração do cabeçalho ou aviso): destaca "Início", não "Perfil" (#193). */
+  favoritosPeloInicio?: boolean;
 }
 
-export default function BottomNav({ mode, navigate }: BottomNavProps) {
+export default function BottomNav({ mode, navigate, favoritosPeloInicio = false }: BottomNavProps) {
   const { profile } = useAuth();
   const [pendingCount, setPendingCount] = useState(0);
 
@@ -60,11 +62,12 @@ export default function BottomNav({ mode, navigate }: BottomNavProps) {
   ] as const;
 
   const isActive = (key: string): boolean => {
-    if (key === 'home')             return mode === 'home';
+    if (key === 'home')             return mode === 'home' || (mode === 'favoritos' && favoritosPeloInicio);
     if (key === 'my-announcements') return ['my-announcements', 'edit-item', 'announce'].includes(mode);
     if (key === 'dashboard')        return mode === 'dashboard';
     if (key === 'chat')             return mode === 'chat';
-    if (key === 'perfil')           return ['perfil', 'editar-perfil', 'historico', 'pagamentos', 'favoritos'].includes(mode);
+    if (key === 'perfil')           return ['perfil', 'editar-perfil', 'historico', 'pagamentos'].includes(mode)
+                                      || (mode === 'favoritos' && !favoritosPeloInicio);
     return false;
   };
 
@@ -78,6 +81,7 @@ export default function BottomNav({ mode, navigate }: BottomNavProps) {
           <button
             key={key}
             onClick={() => navigate(key as AppMode)}
+            aria-current={active ? 'page' : undefined}
             className={`flex flex-col items-center gap-0.5 transition ${
               active ? 'text-blue-600' : 'text-gray-400 hover:text-gray-600'
             }`}

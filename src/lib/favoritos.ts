@@ -7,18 +7,6 @@ import { normalizarBusca } from './historico';
  * pessoa ler, criar e apagar só os próprios favoritos.
  */
 
-export type OrdemFavoritos = 'recentes' | 'antigos' | 'menor_preco' | 'maior_preco' | 'nome';
-
-export const ORDENS_FAVORITOS: readonly OrdemFavoritos[] = ['recentes', 'antigos', 'menor_preco', 'maior_preco', 'nome'];
-
-export const ROTULOS_ORDEM_FAVORITOS: Record<OrdemFavoritos, string> = {
-  recentes: 'Favoritados recentemente',
-  antigos: 'Favoritados há mais tempo',
-  menor_preco: 'Menor preço',
-  maior_preco: 'Maior preço',
-  nome: 'Nome (A–Z)',
-};
-
 export type SituacaoFavorito = 'disponivel' | 'alugado' | 'removido';
 
 export const ROTULOS_SITUACAO_FAVORITO: Record<SituacaoFavorito, string> = {
@@ -80,22 +68,13 @@ export function filtrarFavoritos(lista: ItemFavorito[], f: FiltrosFavoritos): It
   });
 }
 
-export function ordenarFavoritos(lista: ItemFavorito[], ordem: OrdemFavoritos): ItemFavorito[] {
+/**
+ * Ordem única da tela: o último item salvo aparece primeiro e, descendo a
+ * tela, a pessoa vê os que salvou há mais tempo. Vale com ou sem filtro.
+ */
+export function ordenarFavoritos(lista: ItemFavorito[]): ItemFavorito[] {
   const data = (i: ItemFavorito) => new Date(i.favoritado_em).getTime() || 0;
-  const copia = [...lista];
-  switch (ordem) {
-    case 'antigos':
-      return copia.sort((a, b) => data(a) - data(b) || a.iditem - b.iditem);
-    case 'menor_preco':
-      return copia.sort((a, b) => a.valor_diario - b.valor_diario || data(b) - data(a));
-    case 'maior_preco':
-      return copia.sort((a, b) => b.valor_diario - a.valor_diario || data(b) - data(a));
-    case 'nome':
-      return copia.sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR', { sensitivity: 'base' }));
-    case 'recentes':
-    default:
-      return copia.sort((a, b) => data(b) - data(a) || b.iditem - a.iditem);
-  }
+  return [...lista].sort((a, b) => data(b) - data(a) || b.iditem - a.iditem);
 }
 
 /** Categorias presentes nos favoritos, com a quantidade de cada, em ordem alfabética. */

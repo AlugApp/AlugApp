@@ -740,8 +740,12 @@
               "expected_result": "Abre a tela Favoritos com o item, a categoria, a diária e \"Salvo em\" com a data de hoje"
             },
             {
-              "action": "Salvar um segundo item de outra categoria e filtrar pelos chips de categoria; trocar a ordem para \"Favoritados há mais tempo\"",
-              "expected_result": "Os chips mostram a contagem de cada categoria e a lista obedece ao filtro e à ordem"
+              "action": "Salvar um segundo item de outra categoria e filtrar pelos chips de categoria e por \"Mostrar só os disponíveis\"",
+              "expected_result": "Os chips mostram a contagem de cada categoria; com ou sem filtro, o último item salvo aparece primeiro e não há seletor de ordenação"
+            },
+            {
+              "action": "Voltar ao Início e tocar no coração do cabeçalho",
+              "expected_result": "O coração do cabeçalho é cinza, do tamanho do sino e alinhado com ele; abre os Favoritos com \"Início\" destacado na barra inferior"
             },
             {
               "action": "Tocar em um card",
@@ -2231,7 +2235,7 @@
         },
         {
           "key": "AUT-096",
-          "title": "ordena pela data em que favoritou, pelo preço e pelo nome",
+          "title": "ordena sempre do último favoritado para o primeiro, com ou sem filtro",
           "rf": [
             "RF041"
           ],
@@ -2263,7 +2267,7 @@
         },
         {
           "key": "AUT-100",
-          "title": "lista os salvos com situação e preço menor; filtra por categoria e ordena pela data",
+          "title": "lista os salvos com situação e preço menor; filtra por categoria mantendo o último salvo primeiro",
           "rf": [
             "RF041"
           ],
@@ -2284,6 +2288,14 @@
             "RF041"
           ],
           "file": "src/pages/__tests__/Favoritos.test.tsx"
+        },
+        {
+          "key": "AUT-103",
+          "title": "Favoritos aberto pelo Início destaca \"Início\"; aberto pelo Perfil, destaca \"Perfil\"",
+          "rf": [
+            "RF041"
+          ],
+          "file": "src/components/__tests__/BottomNav.test.tsx"
         }
       ]
     }
