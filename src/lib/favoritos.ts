@@ -1,5 +1,6 @@
 import { supabase } from './supabaseClient';
 import { normalizarBusca } from './historico';
+import { anuncioExpirado, ehErroColunaAusente } from './anuncios';
 
 /**
  * Favoritos (#191): anúncios que a pessoa salvou para ver depois.
@@ -7,11 +8,12 @@ import { normalizarBusca } from './historico';
  * pessoa ler, criar e apagar só os próprios favoritos.
  */
 
-export type SituacaoFavorito = 'disponivel' | 'alugado' | 'removido';
+export type SituacaoFavorito = 'disponivel' | 'alugado' | 'expirado' | 'removido';
 
 export const ROTULOS_SITUACAO_FAVORITO: Record<SituacaoFavorito, string> = {
   disponivel: 'Disponível',
   alugado: 'Alugado no momento',
+  expirado: 'Anúncio expirado',
   removido: 'Anúncio removido',
 };
 
@@ -27,6 +29,8 @@ export interface ItemFavorito {
   foto_url: string | null;
   disponivel: boolean | null;
   excluido_em: string | null;
+  /** Até quando o anúncio vale (#198); null antes da migration. */
+  expira_em?: string | null;
 }
 
 export interface FiltrosFavoritos {
@@ -43,8 +47,12 @@ export interface ContagemCategoria {
 
 // ── Regras puras (testadas em lib/__tests__/favoritos.test.ts) ──
 
-export function situacaoFavorito(i: Pick<ItemFavorito, 'disponivel' | 'excluido_em'>): SituacaoFavorito {
+export function situacaoFavorito(
+  i: Pick<ItemFavorito, 'disponivel' | 'excluido_em' | 'expira_em'>,
+  agora: Date = new Date()
+): SituacaoFavorito {
   if (i.excluido_em) return 'removido';
+  if (anuncioExpirado(i.expira_em, agora)) return 'expirado';
   if (i.disponivel === false) return 'alugado';
   return 'disponivel';
 }
@@ -168,11 +176,19 @@ export async function desfavoritar(idusuario: number, iditem: number): Promise<v
 
 /** Favoritos com os dados do anúncio (inclusive removidos) e a primeira foto. */
 export async function carregarFavoritos(idusuario: number): Promise<ItemFavorito[]> {
-  const { data, error } = await supabase
-    .from('favorito')
-    .select('iditem, criado_em, valor_diario_ao_favoritar, item(iditem, nome, idcategoria, valor_aluguel_diario, disponivel, excluido_em, categoria(nome_categoria))')
-    .eq('idusuario', idusuario)
-    .order('criado_em', { ascending: false });
+  const consultar = (comValidade: boolean) =>
+    supabase
+      .from('favorito')
+      .select(
+        'iditem, criado_em, valor_diario_ao_favoritar, item(iditem, nome, idcategoria, valor_aluguel_diario, disponivel, excluido_em' +
+          (comValidade ? ', expira_em' : '') +
+          ', categoria(nome_categoria))'
+      )
+      .eq('idusuario', idusuario)
+      .order('criado_em', { ascending: false });
+  let { data, error } = await consultar(true);
+  // Validade (#198) ainda não criada no banco: carrega sem ela.
+  if (ehErroColunaAusente(error)) ({ data, error } = await consultar(false));
   if (error) {
     if (ehErroTabelaAusente(error)) throw new TabelaFavoritosAusente();
     throw new Error('Não foi possível carregar os favoritos.');
@@ -205,6 +221,7 @@ export async function carregarFavoritos(idusuario: number): Promise<ItemFavorito
       foto_url: fotoPorItem.get(Number(f.iditem)) ?? null,
       disponivel: item.disponivel ?? null,
       excluido_em: item.excluido_em ?? null,
+      expira_em: item.expira_em ?? null,
     };
   });
 }

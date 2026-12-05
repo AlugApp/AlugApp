@@ -6,6 +6,7 @@ import { maskDate, maskCPF, validateCPF, maskPhone, maskCEP } from '../lib/valid
 import type { IconBaseProps } from 'react-icons';
 import { FaGoogle } from 'react-icons/fa';
 import { Eye, EyeOff, Loader2, Calendar } from 'lucide-react';
+import { LIMITES_TEXTO } from '../lib/limites';
 
 type MessageState = { type: 'success' | 'error'; text: string } | null;
 
@@ -487,7 +488,7 @@ const Cadastro: React.FC<RegistrationFormProps> = ({ onGoToLogin }) => {
           <form onSubmit={handleSubmit} noValidate className="space-y-3">
 
             {/* Nome Completo */}
-            <input
+            <input maxLength={LIMITES_TEXTO.nomeCompleto}
               type="text"
               name="fullName"
               value={formData.fullName}
@@ -499,7 +500,7 @@ const Cadastro: React.FC<RegistrationFormProps> = ({ onGoToLogin }) => {
 
             {/* E-mail | CPF */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <input
+              <input maxLength={LIMITES_TEXTO.email}
                 type="email"
                 name="email"
                 value={formData.email}
@@ -603,7 +604,7 @@ const Cadastro: React.FC<RegistrationFormProps> = ({ onGoToLogin }) => {
                     <Loader2 className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-blue-500 animate-spin" />
                   )}
                 </div>
-                <input
+                <input maxLength={LIMITES_TEXTO.rua}
                   type="text"
                   name="rua"
                   value={formData.rua}
@@ -616,7 +617,7 @@ const Cadastro: React.FC<RegistrationFormProps> = ({ onGoToLogin }) => {
 
               {/* Número | Complemento | Bairro */}
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 mb-3">
-                <input
+                <input maxLength={LIMITES_TEXTO.numero}
                   type="text"
                   name="numero"
                   value={formData.numero}
@@ -625,7 +626,7 @@ const Cadastro: React.FC<RegistrationFormProps> = ({ onGoToLogin }) => {
                   className={ic('numero')}
                   disabled={loading}
                 />
-                <input
+                <input maxLength={LIMITES_TEXTO.complemento}
                   type="text"
                   name="complemento"
                   value={formData.complemento}
@@ -634,7 +635,7 @@ const Cadastro: React.FC<RegistrationFormProps> = ({ onGoToLogin }) => {
                   className={inputClass}
                   disabled={loading}
                 />
-                <input
+                <input maxLength={LIMITES_TEXTO.bairro}
                   type="text"
                   name="bairro"
                   value={formData.bairro}
@@ -647,7 +648,7 @@ const Cadastro: React.FC<RegistrationFormProps> = ({ onGoToLogin }) => {
 
               {/* Cidade | Estado */}
               <div className="grid grid-cols-2 gap-3">
-                <input
+                <input maxLength={LIMITES_TEXTO.cidade}
                   type="text"
                   name="cidade"
                   value={formData.cidade}
@@ -680,7 +681,7 @@ const Cadastro: React.FC<RegistrationFormProps> = ({ onGoToLogin }) => {
 
             {/* Senha */}
             <div className="relative">
-              <input
+              <input maxLength={LIMITES_TEXTO.senha}
                 type={showPassword ? 'text' : 'password'}
                 name="password"
                 value={formData.password}
@@ -701,7 +702,7 @@ const Cadastro: React.FC<RegistrationFormProps> = ({ onGoToLogin }) => {
 
             {/* Confirmar Senha */}
             <div className="relative">
-              <input
+              <input maxLength={LIMITES_TEXTO.senha}
                 type={showConfirm ? 'text' : 'password'}
                 name="confirmPassword"
                 value={formData.confirmPassword}

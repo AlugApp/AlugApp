@@ -597,6 +597,94 @@
               "expected_result": "A exclusão funciona; o aluguel, o chat e os pagamentos continuam no Histórico. Ao abrir o item, a tela mostra \"Anúncio removido\" e não oferece Alugar"
             }
           ]
+        },
+        {
+          "key": "CT-052",
+          "title": "Limites dos campos do anúncio, dos filtros e do perfil",
+          "rf": [
+            "RF042"
+          ],
+          "severity": "normal",
+          "priority": "medium",
+          "type": "functional",
+          "behavior": "negative",
+          "preconditions": "Migration 20261208_limites_campos.sql aplicada; conta com perfil completo.",
+          "steps": [
+            {
+              "action": "Em Anunciar, digitar no valor por diária \"-50\", depois \"0\" e enviar",
+              "expected_result": "O sinal de menos não entra; com 0 aparece \"O valor por diária deve ser maior que R$ 0,00.\" e o anúncio não é criado"
+            },
+            {
+              "action": "Digitar 1234567 no valor por diária",
+              "expected_result": "O campo para em 123456 (até R$ 999.999,99); a ajuda mostra \"De R$ 0,01 a R$ 999.999,99.\""
+            },
+            {
+              "action": "Nos cartões Semanal e Mensal, digitar \"-5\", \"100\" e \"12,5\" no desconto; depois apagar e sair do campo",
+              "expected_result": "O campo fica com 5, 10 e 12 (inteiro de 0 a 99); vazio volta para 0; o preço final e o \"sem desconto\" riscado acompanham"
+            },
+            {
+              "action": "Colar um texto de 600 caracteres na descrição e um de 80 no título",
+              "expected_result": "A descrição para em 500 e o título em 60; o contador mostra \"500/500\" e \"60/60\""
+            },
+            {
+              "action": "Em \"Indisponibilidade recorrente\", marcar de Domingo a Sábado",
+              "expected_result": "O sétimo dia é recusado com \"Não dá para bloquear todos os dias da semana…\""
+            },
+            {
+              "action": "Com Domingo a Sexta marcados, tocar em todos os sábados que restam no mês atual",
+              "expected_result": "O último sábado é recusado com \"Deixe pelo menos um dia livre em <mês> de <ano>…\"; tocar de novo num dia marcado o libera"
+            },
+            {
+              "action": "No Início, abrir os filtros e digitar preço mínimo 50 e máximo 10; depois máximo 2000000",
+              "expected_result": "Aparece \"O preço mínimo deve ser menor ou igual ao máximo.\"; o máximo para em 6 dígitos antes da vírgula e a lista não aplica faixa inválida"
+            },
+            {
+              "action": "No Editar Perfil, colar 400 caracteres na bio; no Chat, abrir a avaliação e colar 400 caracteres no comentário",
+              "expected_result": "A bio e o comentário param em 300 caracteres"
+            },
+            {
+              "action": "No Painel Admin, editar os preços de um anúncio com diária 0 ou 1000000",
+              "expected_result": "O modal mostra o erro e não grava; diária de R$ 0,01 a R$ 999.999,99 é aceita"
+            }
+          ]
+        },
+        {
+          "key": "CT-053",
+          "title": "Anúncio vale 1 ano e pode ser renovado",
+          "rf": [
+            "RF043"
+          ],
+          "severity": "normal",
+          "priority": "medium",
+          "type": "functional",
+          "behavior": "positive",
+          "preconditions": "Migration 20261209_anuncio_validade.sql aplicada; conta A com um anúncio; conta B para buscar. Para simular a expiração, um administrador ajusta item.expira_em de um anúncio de teste para ontem pelo SQL Editor.",
+          "steps": [
+            {
+              "action": "Com a conta A, criar um anúncio e abrir Meus Anúncios",
+              "expected_result": "O card mostra \"Vale até\" com a data de daqui a 1 ano"
+            },
+            {
+              "action": "Com o anúncio de teste expirado, abrir Meus Anúncios",
+              "expected_result": "O card mostra o selo \"Expirado\", a foto em cinza, \"Expirou em dd/mm/aaaa\" e o botão \"Renovar por mais 1 ano\""
+            },
+            {
+              "action": "Com a conta B, procurar o anúncio expirado no Início e abrir pelo Favoritos (se salvo)",
+              "expected_result": "Não aparece no Início; nos Favoritos aparece como \"Anúncio expirado\"; a tela do item mostra \"Anúncio expirado\" sem Solicitar nem Conversar"
+            },
+            {
+              "action": "Com a conta A, tocar em \"Renovar por mais 1 ano\"",
+              "expected_result": "Aparece \"Anúncio renovado\" com a nova data; o card volta a \"Vale até\" e o anúncio volta ao Início"
+            },
+            {
+              "action": "Com a conta B, pedir o aluguel com devolução depois do último dia do anúncio",
+              "expected_result": "O calendário não deixa passar do último dia; se forçado, aparece \"O anúncio vale até dd/mm/aaaa: escolha uma devolução até essa data.\""
+            },
+            {
+              "action": "No Início, abrir os filtros e escolher em \"Data do anúncio\" uma data de mais de 1 ano atrás ou a inicial depois da final",
+              "expected_result": "O app avisa (\"Os anúncios valem 1 ano…\" ou \"A data inicial deve ser igual ou anterior à final.\") e não aplica o filtro"
+            }
+          ]
         }
       ]
     },
@@ -1135,6 +1223,78 @@
             {
               "action": "Dono do anúncio abre o próprio anúncio",
               "expected_result": "Botão Conversar não aparece"
+            }
+          ]
+        },
+        {
+          "key": "CT-054",
+          "title": "Apagar e silenciar conversa no Chat",
+          "rf": [
+            "RF044"
+          ],
+          "severity": "normal",
+          "priority": "medium",
+          "type": "functional",
+          "behavior": "positive",
+          "preconditions": "Migration 20261210_conversa_apagar_silenciar.sql aplicada; contas A e B com um aluguel concluído entre elas e mensagens trocadas.",
+          "steps": [
+            {
+              "action": "Com a conta A, abrir a conversa com B no Chat e tocar no ⋮ à direita do nome",
+              "expected_result": "Aparece o menu com \"Silenciar conversa\" e \"Apagar conversa\""
+            },
+            {
+              "action": "Tocar em \"Silenciar conversa\"; com a conta B, mandar uma mensagem num aluguel ativo entre as duas (ou numa conversa antes do aluguel)",
+              "expected_result": "A conta A vê o sino cortado ao lado do nome e não recebe o aviso de mensagem nova; a mensagem aparece normalmente ao abrir a conversa"
+            },
+            {
+              "action": "Com a conta A, tocar em ⋮ → \"Voltar a avisar\"",
+              "expected_result": "O sino cortado some e os avisos voltam"
+            },
+            {
+              "action": "Com um pedido pendente entre A e B, tocar em ⋮ → \"Apagar conversa\"",
+              "expected_result": "O menu avisa \"Só depois que o pedido ou o aluguel terminar\" e o app explica que não dá para apagar agora"
+            },
+            {
+              "action": "Sem pedido nem aluguel em andamento, tocar em ⋮ → \"Apagar conversa\" e confirmar",
+              "expected_result": "A conversa some da lista de A; para B, nada muda"
+            },
+            {
+              "action": "Com a conta B, fazer um pedido novo ou mandar mensagem para A",
+              "expected_result": "A conversa volta para a lista de A só com o que é novo e o aviso \"Você apagou esta conversa em …\"; as mensagens antigas continuam no banco"
+            }
+          ]
+        },
+        {
+          "key": "CT-055",
+          "title": "Abrir o perfil público pela conversa e pela tela do item",
+          "rf": [
+            "RF045"
+          ],
+          "severity": "normal",
+          "priority": "medium",
+          "type": "functional",
+          "behavior": "positive",
+          "preconditions": "Migration 20261211_perfil_publico_membro_desde.sql aplicada; contas A e B com uma conversa no Chat; B tem anúncios e avaliações recebidas.",
+          "steps": [
+            {
+              "action": "Com a conta A, abrir a conversa com B e tocar na foto ou no nome de B no topo",
+              "expected_result": "Abre o perfil de B com foto, nome, \"No AlugApp desde <mês> de <ano> · há …\", nota média, avaliações recentes e anúncios ativos; a barra inferior continua igual, sem ícone novo"
+            },
+            {
+              "action": "Conferir os anúncios listados",
+              "expected_result": "Aparecem só os anúncios no ar (sem removidos nem expirados); o que está alugado mostra \"Alugado no momento\"; não aparece e-mail, telefone, CPF nem endereço"
+            },
+            {
+              "action": "Tocar em \"Voltar\"",
+              "expected_result": "O perfil fecha e a conversa com B continua aberta no mesmo ponto"
+            },
+            {
+              "action": "Abrir o perfil de novo e tocar num anúncio",
+              "expected_result": "Abre a tela do item"
+            },
+            {
+              "action": "Na tela de um item de B, tocar no bloco \"Proprietário\"",
+              "expected_result": "Abre o mesmo perfil; tocar em outro anúncio de B troca o item, e o voltar leva à tela de onde veio"
             }
           ]
         }
@@ -2316,6 +2476,174 @@
             "RF031"
           ],
           "file": "src/pages/__tests__/Dashboard.test.tsx"
+        },
+        {
+          "key": "AUT-106",
+          "title": "valor por diária: só dígitos e vírgula, maior que zero e menor que 1 milhão",
+          "rf": [
+            "RF042"
+          ],
+          "file": "src/lib/__tests__/limites.test.ts"
+        },
+        {
+          "key": "AUT-107",
+          "title": "desconto: número inteiro de 0 a 99, sem negativo",
+          "rf": [
+            "RF042"
+          ],
+          "file": "src/lib/__tests__/limites.test.ts"
+        },
+        {
+          "key": "AUT-108",
+          "title": "filtro de preço do Início: de R$ 0 a R$ 1 milhão e mínimo até o máximo",
+          "rf": [
+            "RF042"
+          ],
+          "file": "src/lib/__tests__/limites.test.ts"
+        },
+        {
+          "key": "AUT-109",
+          "title": "indisponibilidade: nem os 7 dias da semana, e cada mês com um dia livre",
+          "rf": [
+            "RF042"
+          ],
+          "file": "src/lib/__tests__/limites.test.ts"
+        },
+        {
+          "key": "AUT-110",
+          "title": "textos: limites de cada campo e aviso quando passa",
+          "rf": [
+            "RF042"
+          ],
+          "file": "src/lib/__tests__/limites.test.ts"
+        },
+        {
+          "key": "AUT-111",
+          "title": "desconto aceita só inteiro de 0 a 99 e mostra o preço final",
+          "rf": [
+            "RF042"
+          ],
+          "file": "src/components/__tests__/FormAnuncio.test.tsx"
+        },
+        {
+          "key": "AUT-112",
+          "title": "calendário recusa bloquear a semana inteira ou um mês inteiro",
+          "rf": [
+            "RF042"
+          ],
+          "file": "src/components/__tests__/FormAnuncio.test.tsx"
+        },
+        {
+          "key": "AUT-113",
+          "title": "expirado, último dia, dias que faltam e quando oferecer a renovação",
+          "rf": [
+            "RF043"
+          ],
+          "file": "src/lib/__tests__/validade.test.ts"
+        },
+        {
+          "key": "AUT-114",
+          "title": "filtro \"Data do anúncio\": de 1 ano atrás até hoje, e a inicial até a final",
+          "rf": [
+            "RF043"
+          ],
+          "file": "src/lib/__tests__/validade.test.ts"
+        },
+        {
+          "key": "AUT-115",
+          "title": "renovar pede a nova data só para o anúncio do próprio locador",
+          "rf": [
+            "RF043"
+          ],
+          "file": "src/lib/__tests__/validade.test.ts"
+        },
+        {
+          "key": "AUT-116",
+          "title": "a devolução não passa do último dia do anúncio",
+          "rf": [
+            "RF043"
+          ],
+          "file": "src/lib/__tests__/validade.test.ts"
+        },
+        {
+          "key": "AUT-117",
+          "title": "favorito de anúncio expirado aparece como \"Anúncio expirado\"",
+          "rf": [
+            "RF043"
+          ],
+          "file": "src/lib/__tests__/validade.test.ts"
+        },
+        {
+          "key": "AUT-118",
+          "title": "anúncio expirado mostra \"Expirado\" e renova por mais 1 ano",
+          "rf": [
+            "RF043"
+          ],
+          "file": "src/pages/__tests__/MeusAnuncios.test.tsx"
+        },
+        {
+          "key": "AUT-119",
+          "title": "conversa apagada some da lista e não apaga com pedido pendente ou aluguel em andamento",
+          "rf": [
+            "RF044"
+          ],
+          "file": "src/lib/__tests__/conversaPreferencia.test.ts"
+        },
+        {
+          "key": "AUT-120",
+          "title": "quando a conversa volta, aparece só o que veio depois de apagar",
+          "rf": [
+            "RF044"
+          ],
+          "file": "src/lib/__tests__/conversaPreferencia.test.ts"
+        },
+        {
+          "key": "AUT-121",
+          "title": "apagar e silenciar gravam só a preferência de quem pediu, sem apagar mensagens",
+          "rf": [
+            "RF044"
+          ],
+          "file": "src/lib/__tests__/conversaPreferencia.test.ts"
+        },
+        {
+          "key": "AUT-122",
+          "title": "silenciar marca a conversa e apagar tira da lista sem apagar mensagens",
+          "rf": [
+            "RF044"
+          ],
+          "file": "src/pages/__tests__/ChatPreferencias.test.tsx"
+        },
+        {
+          "key": "AUT-123",
+          "title": "há quanto tempo a pessoa está no AlugApp (só mês e ano)",
+          "rf": [
+            "RF045"
+          ],
+          "file": "src/lib/__tests__/perfilPublico.test.ts"
+        },
+        {
+          "key": "AUT-124",
+          "title": "lê só a view pública e lista os anúncios ativos (sem removidos nem expirados)",
+          "rf": [
+            "RF045"
+          ],
+          "file": "src/lib/__tests__/perfilPublico.test.ts"
+        },
+        {
+          "key": "AUT-125",
+          "title": "mostra foto, nome, tempo no AlugApp, nota média, avaliações e anúncios ativos",
+          "rf": [
+            "RF045"
+          ],
+          "file": "src/components/__tests__/PerfilPublico.test.tsx"
+        },
+        {
+          "key": "AUT-126",
+          "title": "tocar na foto ou no nome no topo da conversa abre o perfil e o voltar mantém a conversa",
+          "rf": [
+            "RF045"
+          ],
+          "file": "src/pages/__tests__/ChatPreferencias.test.tsx"
         }
       ]
     }

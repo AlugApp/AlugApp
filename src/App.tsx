@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { supabase } from './lib/supabaseClient';
+import { conversaSilenciada } from './lib/conversaPreferencia';
 import { initDeepLinks } from './lib/deepLink';
 import { NotificacaoApp, obterVisualNotificacao } from './lib/notificacoes';
 import { limparUrlRetornoMP } from './lib/pagamentos';
@@ -278,6 +279,8 @@ const AppContent: React.FC = () => {
             .single();
           const sol = solRes.data as any;
           if (!sol || (sol.idlocador !== profile.id && sol.idlocatario !== profile.id)) return;
+          // Conversa silenciada (#199): a mensagem chega, mas sem aviso.
+          if (await conversaSilenciada(Number(profile.id), Number(msg.idremetente))) return;
           const userRes = await supabase.from('perfil_publico').select('fullName').eq('id', msg.idremetente).single();
           const nome = userRes.data?.fullName || 'Alguém';
           const preview = msg.conteudo?.length > 60 ? msg.conteudo.slice(0, 60) + '…' : msg.conteudo;
@@ -452,6 +455,12 @@ const AppContent: React.FC = () => {
           id={selectedItemId}
           onGoBack={() => navigate(prevMode)}
           onGoToChat={() => navigate('chat')}
+          onOpenItem={(outro) => {
+            // Outro anúncio do mesmo anunciante (#200): o voltar continua indo para a tela de origem.
+            sessionStorage.setItem('app_item_id', String(outro));
+            setSelectedItemId(outro);
+            window.scrollTo({ top: 0 });
+          }}
         />
       );
     }
@@ -557,6 +566,7 @@ const AppContent: React.FC = () => {
           onGoBack={() => navigate('home')}
           onGoToPerfil={() => navigate('perfil')}
           onGoToMyAnnouncements={() => navigate('my-announcements')}
+          onOpenItem={(id) => goToDetails(id)}
         />
       );
     }

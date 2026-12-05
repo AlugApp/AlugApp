@@ -41,6 +41,7 @@ import {
   FileText,
   Calendar,
 } from 'lucide-react';
+import { LIMITES_TEXTO, VALOR_MAXIMO_MENSAL, VALOR_MAXIMO_SEMANAL, validarValorDiaria } from '../lib/limites';
 
 interface AdminProps {
   onGoBack: () => void;
@@ -152,6 +153,7 @@ export default function Admin({
     desconto: 0,
   });
   const [savingPrices, setSavingPrices] = useState(false);
+  const [erroPrecos, setErroPrecos] = useState<string | null>(null);
   const [deletingItemId, setDeletingItemId] = useState<number | null>(null);
   const [deletingItemName, setDeletingItemName] = useState('');
 
@@ -509,6 +511,7 @@ export default function Admin({
   // ─── Ações de Gestão de Preços e Descontos ────────────────────────────────────
 
   const handleOpenPriceModal = (item: ItemRecord) => {
+    setErroPrecos(null);
     setEditingItem(item);
     setEditPrices({
       diario: item.valor_aluguel_diario,
@@ -521,6 +524,16 @@ export default function Admin({
   const handleSavePrices = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingItem) return;
+    // #197: diária maior que zero e menor que 1 milhão; semanal e mensal sem negativos e até 7 e 30 diárias.
+    const erroDiaria = validarValorDiaria(Number(editPrices.diario));
+    const semana = Number(editPrices.semana);
+    const mensal = Number(editPrices.mensal);
+    const foraDaFaixa = !(semana >= 0 && semana < VALOR_MAXIMO_SEMANAL && mensal >= 0 && mensal < VALOR_MAXIMO_MENSAL);
+    if (erroDiaria || foraDaFaixa) {
+      setErroPrecos(erroDiaria || 'O valor semanal vai de R$ 0,00 a R$ 6.999.999,99 e o mensal, de R$ 0,00 a R$ 29.999.999,99.');
+      return;
+    }
+    setErroPrecos(null);
     setSavingPrices(true);
 
     const res = await updateItemPricing(editingItem.iditem, {
@@ -743,7 +756,7 @@ export default function Admin({
           <div className="space-y-4">
             <div className="bg-white p-3 rounded-2xl border border-gray-200 shadow-sm flex items-center gap-3">
               <Search size={18} className="text-gray-400 ml-2" />
-              <input
+              <input maxLength={LIMITES_TEXTO.busca}
                 type="text"
                 value={searchItems}
                 onChange={(e) => setSearchItems(e.target.value)}
@@ -865,7 +878,7 @@ export default function Admin({
           <div className="space-y-4">
             <div className="bg-white p-3 rounded-2xl border border-gray-200 shadow-sm flex items-center gap-3">
               <Search size={18} className="text-gray-400 ml-2" />
-              <input
+              <input maxLength={LIMITES_TEXTO.busca}
                 type="text"
                 value={searchUsers}
                 onChange={(e) => setSearchUsers(e.target.value)}
@@ -1086,7 +1099,7 @@ export default function Admin({
 
             <div className="bg-white p-3 rounded-2xl border border-gray-200 shadow-sm flex items-center gap-3">
               <Search size={18} className="text-gray-400 ml-2" />
-              <input
+              <input maxLength={LIMITES_TEXTO.busca}
                 type="text"
                 value={searchRentals}
                 onChange={(e) => setSearchRentals(e.target.value)}
@@ -1191,7 +1204,7 @@ export default function Admin({
           <div className="space-y-4">
             <div className="bg-white p-3 rounded-2xl border border-gray-200 shadow-sm flex items-center gap-3">
               <Search size={18} className="text-gray-400 ml-2" />
-              <input
+              <input maxLength={LIMITES_TEXTO.busca}
                 type="text"
                 value={searchReviews}
                 onChange={(e) => setSearchReviews(e.target.value)}
@@ -1271,7 +1284,7 @@ export default function Admin({
             <div className="bg-white p-3 rounded-2xl border border-gray-200 shadow-sm flex items-center justify-between gap-3">
               <div className="flex items-center gap-3 flex-1">
                 <Search size={18} className="text-gray-400 ml-2" />
-                <input
+                <input maxLength={LIMITES_TEXTO.busca}
                   type="text"
                   value={searchLogs}
                   onChange={(e) => setSearchLogs(e.target.value)}
@@ -1498,6 +1511,7 @@ export default function Admin({
                   type="number"
                   step="0.01"
                   min="0"
+                  max="999999.99"
                   required
                   value={editPrices.diario}
                   onChange={(e) =>
@@ -1516,6 +1530,7 @@ export default function Admin({
                     type="number"
                     step="0.01"
                     min="0"
+                    max="6999999.99"
                     value={editPrices.semana}
                     onChange={(e) =>
                       setEditPrices({ ...editPrices, semana: parseFloat(e.target.value) || 0 })
@@ -1532,6 +1547,7 @@ export default function Admin({
                     type="number"
                     step="0.01"
                     min="0"
+                    max="29999999.99"
                     value={editPrices.mensal}
                     onChange={(e) =>
                       setEditPrices({ ...editPrices, mensal: parseFloat(e.target.value) || 0 })
@@ -1565,6 +1581,12 @@ export default function Admin({
                   0 = sem desconto. O valor é salvo no campo <code>desconto_percentual</code>.
                 </p>
               </div>
+
+              {erroPrecos && (
+                <p role="alert" className="text-xs text-red-600">
+                  {erroPrecos}
+                </p>
+              )}
 
               <div className="flex gap-2 pt-3">
                 <button

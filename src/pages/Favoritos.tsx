@@ -30,6 +30,7 @@ const CHAVE = 'fav_';
 const CORES_SITUACAO = {
   disponivel: 'bg-green-100 text-green-700',
   alugado: 'bg-amber-100 text-amber-800',
+  expirado: 'bg-gray-200 text-gray-700',
   removido: 'bg-red-100 text-red-700',
 } as const;
 
@@ -246,7 +247,7 @@ export default function Favoritos({ onGoBack, rotuloVoltar, onOpenItem, onGoHome
                             <img
                               src={i.foto_url}
                               alt=""
-                              className={`w-full h-full object-cover transition-transform duration-300 group-hover:scale-105 ${situacao === 'removido' ? 'grayscale opacity-70' : ''}`}
+                              className={`w-full h-full object-cover transition-transform duration-300 group-hover:scale-105 ${situacao === 'removido' || situacao === 'expirado' ? 'grayscale opacity-70' : ''}`}
                             />
                           ) : (
                             <div className="absolute inset-0 flex items-center justify-center">

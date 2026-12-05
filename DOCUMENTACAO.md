@@ -40,7 +40,9 @@ src/
 │   ├── BottomNav.tsx             # Barra de navegação inferior fixa (badge pendentes locador/locatário)
 │   ├── Cabecalho.tsx             # Cabeçalho padrão: logo e nome levam ao Início; ações da tela à direita (#189)
 │   ├── DialogoHost.tsx           # Janelas de confirmação e aviso do app (montado em index.tsx)
+│   ├── FormAnuncio.tsx           # Peças do Anunciar e do Editar: valor da diária, cartões de desconto, contador e calendário de indisponibilidade (#197)
 │   ├── HistoricoPecas.tsx        # Peças comuns aos dois históricos: barra de título, seletor de papel, KPIs e filtros (#190)
+│   ├── PerfilPublico.tsx         # Perfil público por cima do Chat ou da tela do item: foto, nome, tempo no AlugApp, nota, avaliações e anúncios ativos (#200)
 │   └── NotificacoesBell.tsx      # Sino com histórico persistente e Realtime (notificacoes_app)
 ├── config/
 │   └── revoked_admins.json       # Lista estática de administradores revogados via script CLI
@@ -52,10 +54,11 @@ src/
 │   ├── supabaseClient.ts         # Instância única do cliente Supabase
 │   ├── admin.ts                  # Funções de moderação, RBAC, Edge Function e auditoria server-side
 │   ├── aluguel.ts                # Validação estrita de datas (M1), cálculo M2 e estados M5/M6/M12
-│   ├── anuncios.ts               # Exclusão lógica de anúncio (excluido_em), sem apagar o histórico
+│   ├── anuncios.ts               # Exclusão lógica de anúncio (excluido_em) e validade de 1 ano com renovação (expira_em, #198)
 │   ├── censura.ts                # Lista de palavras censuradas e substituição por '*' único (M3)
 │   ├── chatMensagens.ts          # Ordenação cronológica determinística e formatação de datas/horas
 │   ├── conversas.ts              # Conversa antes do aluguel: abrir pelo item, destino da mensagem, agrupamento por pessoa
+│   ├── conversaPreferencia.ts    # Apagar e silenciar conversa no Chat: preferências por pessoa, o que aparece depois de apagar (#199)
 │   ├── crypto.ts                 # encrypt / decrypt / hashCPF
 │   ├── deepLink.ts               # Tratamento de deep links OAuth/recuperação (Android/Capacitor)
 │   ├── dialogo.ts                # confirmar() e avisar(): janelas do app no lugar de window.confirm/alert
@@ -63,7 +66,9 @@ src/
 │   ├── notificacoes.ts           # Mapeamento visual e helpers das notificações persistentes
 │   ├── dashboard.ts              # Dashboard: períodos (mês, ano, intervalo, tudo), filtros dinâmicos, indicadores só com pagamento aprovado, série e rankings
 │   ├── historico.ts              # Histórico: filtros por papel e situação, resumos e motivos de recusa do MP
+│   ├── perfilPublico.ts          # Perfil público: leitura da view perfil_publico, anúncios ativos e "há quanto tempo no AlugApp" (#200)
 │   ├── favoritos.ts              # Favoritos: leitura e gravação, filtros, ordem pelo último salvo e preço menor (#191)
+│   ├── limites.ts                # Limites dos campos (#197): tamanho dos textos, faixa de valores e desconto, filtro de preço e regra dos dias livres
 │   ├── pagamentos.ts             # Helpers Mercado Pago (Orders, PCI-DSS ultimos4, invocação Edge)
 │   ├── validacoes.ts             # Validações de CPF, CEP, telefone e senha
 │   └── __tests__/                # Suíte de testes Jest por módulo (admin, aluguel, censura, etc.)
@@ -108,7 +113,11 @@ supabase/
     ├── 20261126_admin_blindagem.sql            # RPCs de admin, banimento server-side, admin_audit_logs e blindagem moderação
     ├── 20261205_conversa_antes_do_aluguel.sql  # conversa_item + mensagem_conversa, RPC abrir_conversa_item e fechamento automático (#184)
     ├── 20261206_gatilhos_security_invoker.sql  # Religa as regras do aluguel e do chat que não rodavam por security definer (#187)
-    └── 20261207_favoritos.sql                  # Tabela favorito, RLS, totais sem nomes e aviso de preço menor (#191)
+    ├── 20261207_favoritos.sql                  # Tabela favorito, RLS, totais sem nomes e aviso de preço menor (#191)
+    ├── 20261208_limites_campos.sql             # Limites de texto e de valores no anúncio, avaliação, pedido e perfil (#197)
+    ├── 20261209_anuncio_validade.sql           # item.expira_em: anúncio vale 1 ano, renovação e pedido só dentro da validade (#198)
+    ├── 20261210_conversa_apagar_silenciar.sql  # conversa_preferencia: apagar e silenciar conversa sem apagar mensagens (#199)
+    └── 20261211_perfil_publico_membro_desde.sql # perfil_publico ganha o mês de entrada no AlugApp (#200)
 ```
 
 ---
@@ -131,6 +140,8 @@ supabase/
 | `cep`, `rua`, `numero`, `complemento`, `bairro`, `cidade`, `estado` | text | Endereço |
 | `avatar_url` | text | URL do avatar |
 | `is_banned` | boolean | Suspensão controlada **exclusivamente no servidor** via `admin_definir_banimento` (protegida contra autoalteração em `fn_users_protege_colunas`) |
+
+> **View `perfil_publico` (#200):** o que qualquer pessoa vê de outra: `id`, `auth_id`, `fullName`, `avatar_url` e `membro_desde` (primeiro dia do mês de entrada, nunca a data exata; migration `20261211_perfil_publico_membro_desde.sql`). Roda com os privilégios do dono (`security_invoker = false`) e não expõe e-mail, telefone, CPF nem endereço.
 
 #### `admins` e `admin_audit_logs` — Governança e Auditoria Administrativa
 | Tabela | Colunas principais | Regras de acesso |
@@ -161,8 +172,11 @@ supabase/
 | `datas_indisponiveis` | jsonb / text[] | Ex: `["2026-11-30", "REC:0"]` |
 | `disponivel` | boolean | `TRUE` = disponível, `FALSE` = aluguel ativo (gerenciado por trigger `trg_atualiza_disponivel`) ou anúncio removido |
 | `excluido_em` | timestamptz | Quando o anunciante excluiu o anúncio. `NULL` = anúncio ativo. O item fica no banco para manter o histórico |
+| `expira_em` | timestamptz | Até quando o anúncio vale (#198). Novo: 1 ano; renovar pelo app põe agora + 1 ano (`trg_item_validade`). Expirado sai do Início e não aceita pedido |
 | `latitude` / `longitude` | float8 | Coordenadas do locador |
 | `created_at` | timestamptz | Data de criação |
+
+> **Limites (#197):** título até 60 caracteres e descrição até 500 (600 no banco, por causa do prefixo `[subtipo]`); diária maior que R$ 0,00 e menor que R$ 1.000.000; semanal e mensal sem negativos e até 7 e 30 diárias; desconto de 0 a 99; não pode bloquear os 7 dias da semana. O banco confere pelo gatilho `trg_item_limites`. A regra de "pelo menos um dia livre por mês" é conferida na tela (`verificarIndisponibilidade` em `lib/limites.ts`).
 
 > **Sentinelas de indisponibilidade recorrente:** strings no formato `"REC:<dia_da_semana>"` (0=Domingo a 6=Sábado), validadas tanto no front-end quanto pela sobrecarga `periodo_contem_indisponivel(jsonb/text[], date, date)` no PostgreSQL.
 
@@ -285,6 +299,18 @@ supabase/
 
 > RLS: cada pessoa só lê, cria e apaga os próprios favoritos; não há `UPDATE`. O gatilho `trg_favorito_blindagem` (security invoker) recusa favoritar o próprio anúncio ou anúncio removido. Quem anuncia nunca vê quem salvou, só o total (RPCs abaixo). Quando a diária de um item baixa, cada pessoa que o salvou recebe a notificação `favorito_preco`; tocar nela abre os Favoritos.
 
+#### `conversa_preferencia` — Conversa apagada ou silenciada (#199)
+| Coluna | Tipo | Descrição |
+|--------|------|-----------|
+| `idusuario` / `idoutro` | bigint FK → users.id | Quem apagou ou silenciou e a outra pessoa da conversa. PK `(idusuario, idoutro)`; `idusuario` **forçado no servidor** |
+| `oculta` | boolean | `true` = some da lista. Volta a `false` quando chega mensagem, pedido ou conversa nova entre as duas pessoas |
+| `apagada_em` | timestamptz | Última vez que apagou (hora do servidor): mensagens até essa hora não aparecem mais para quem apagou |
+| `ultima_solicitacao` / `ultima_conversa` | integer | Maior pedido e maior conversa antes do aluguel com a pessoa no momento em que apagou: os anteriores não aparecem mais |
+| `silenciada` | boolean | Sem aviso de mensagem nova dessa pessoa |
+| `atualizado_em` | timestamptz | Última mudança |
+
+> Nada é apagado: mensagens, pedidos e conversas continuam no banco para o histórico, os pagamentos e a moderação, e a outra pessoa continua vendo tudo. RLS: cada pessoa lê e grava só as próprias linhas (sem `DELETE`). O gatilho `trg_conversa_preferencia_blindagem` (security invoker) recusa apagar com pedido pendente ou aluguel em andamento e preenche `apagada_em` e os limites; o app não escolhe esses valores. Os gatilhos `trg_conversa_reaparece_*` (security definer, porque gravam a linha da outra pessoa) desligam `oculta` para as duas pessoas em toda mensagem, pedido ou conversa nova. A tabela está no Realtime para a lista do Chat atualizar.
+
 #### `avaliacao` — Avaliações pós-aluguel (M11)
 | Coluna | Tipo | Descrição |
 |--------|------|-----------|
@@ -335,10 +361,15 @@ supabase/
 | `trg_item_bloqueia_delete_ativo` / `trg_solicitacao_bloqueia_delete_ativo` | `item` / `solicitacao_aluguel` | `BEFORE DELETE` | Impede locador/locatário apagar item ou solicitação com aluguel ativo (M10) |
 | `trg_item_exclusao_logica` | `item` | `BEFORE UPDATE` | Na exclusão do anúncio (`excluido_em`), recusa se houver pedido pendente ou aluguel ativo, grava a hora do servidor e mantém `disponivel = FALSE`; só admin reativa |
 | `trg_solicitacao_00_item_removido` | `solicitacao_aluguel` | `BEFORE INSERT` | Recusa pedido novo para anúncio removido (roda antes da validação geral) |
+| `trg_solicitacao_00_item_expirado` | `solicitacao_aluguel` | `BEFORE INSERT` | Security invoker: recusa pedido para anúncio expirado e devolução depois do último dia do anúncio (#198) |
+| `trg_conversa_preferencia_blindagem` | `conversa_preferencia` | `BEFORE INSERT OR UPDATE` | Security invoker: linha sempre do usuário da sessão; não apaga com pedido pendente ou aluguel em andamento; ao apagar, grava a hora e até qual pedido e conversa (#199) |
+| `trg_conversa_reaparece_mensagem` / `_mensagem_conversa` / `_solicitacao` / `_conversa_item` | `mensagem` / `mensagem_conversa` / `solicitacao_aluguel` / `conversa_item` | `AFTER INSERT` | Security definer: a conversa apagada volta para a lista das duas pessoas (`conversa_reaparece`) (#199) |
+| `trg_item_validade` | `item` | `BEFORE INSERT OR UPDATE` | Security invoker: pelo app, a validade é sempre do servidor; no cadastro vale 1 ano e qualquer mudança de `expira_em` é renovação (agora + 1 ano); anúncio removido não renova (#198) |
 | `trg_mensagem_blindagem_insert` / `trg_mensagem_bloqueia_update` | `mensagem` | `BEFORE INSERT` / `BEFORE UPDATE` | Força `criado_em := now()`, valida remetente/tamanho, censura (`*`) e torna mensagens imutáveis |
 | `trg_notificar_solicitacao_insert` / `_update` / `trg_notificar_transacao_mp` | `solicitacao_aluguel` / `transacao_aluguel` | `AFTER INSERT / UPDATE` | Grava notificações persistentes em `public.notificacoes_app` |
 | `trg_favorito_blindagem` | `favorito` | `BEFORE INSERT` | Security invoker: dono do favorito é o usuário da sessão, data não futura, recusa o próprio anúncio e anúncio removido; guarda a diária do momento (#191) |
 | `trg_favorito_avisa_preco` | `item` | `AFTER UPDATE OF valor_aluguel_diario` | Quando a diária baixa, avisa quem salvou o item (`favorito_preco`) (#191) |
+| `trg_item_limites` / `trg_avaliacao_limites` / `trg_solicitacao_limites` / `trg_users_limites` | `item` / `avaliacao` / `solicitacao_aluguel` / `users` | `BEFORE INSERT OR UPDATE` | Security invoker: confere só o campo que mudou (anúncio antigo fora do limite continua editável nos outros campos): título, descrição, valores, desconto e os 7 dias da semana; comentário até 300; observações até 500; nome até 80 e bio até 300 quando a própria pessoa grava (#197) |
 
 > **Regra para gatilhos que checam quem chamou (#187):** um gatilho que usa `current_user in ('anon', 'authenticated')` para aplicar regras do usuário do app precisa ser `security invoker` (o padrão, sem `security definer`). Numa função `security definer`, `current_user` é o dono da função e a checagem nunca vale. Se o gatilho também precisa ler dados de outros usuários (como a checagem de conflito do pedido novo), separe: a parte do usuário num gatilho invoker e a leitura ampla numa função definer. A migration `20261206_gatilhos_security_invoker.sql` corrigiu `trg_solicitacao_protege_colunas`, `trg_mensagem_blindagem_insert` e `trg_mensagem_moderacao_blindagem_insert`, que estavam como definer.
 
@@ -413,6 +444,8 @@ O projeto não usa React Router; a navegação é controlada pelo estado `mode` 
 ### 6.1–6.5 Autenticação e `Home.tsx`
 - `Login.tsx`, `Cadastro.tsx`, `CompletarPerfil.tsx`, `RecuperarSenha.tsx` e `RedefinirSenha.tsx` mantêm o fluxo completo de autenticação e OAuth Google.
 - `Home.tsx` integra filtros, geolocalização por raio e o componente **`NotificacoesBell.tsx`**, com sino de badge não lido, histórico persistente de eventos (pagamentos aprovados, estornos, solicitações, entregas e devoluções), marcação individual/em lote como lida e navegação direta para Chat, Pagamentos ou Favoritos.
+- **Filtro "Data do anúncio" (#198):** como o anúncio vale 1 ano, as datas vão de 1 ano atrás até hoje, e a inicial não passa da final; fora disso o app avisa e não aplica o filtro.
+- **Filtro de preço (#197):** mínimo e máximo de R$ 0 a R$ 1.000.000, só dígitos e vírgula; com o mínimo acima do máximo o app avisa e não aplica a faixa. A busca vai até 100 caracteres. Os campos de cadastro, login, senha e perfil têm `maxLength` pelos valores de `LIMITES_TEXTO`.
 - **Favoritos no Início (#191):** cada card tem um coração no canto superior direito da foto (a categoria fica no esquerdo e a distância embaixo, à esquerda). No computador o coração aparece ao passar o mouse; no celular fica sempre visível; item já salvo mostra o coração vermelho sempre. Não aparece nos anúncios da própria pessoa. O cabeçalho do Início tem um coração cinza, ao lado do sino, que abre os Favoritos; o rótulo de acessibilidade diz quantos itens estão salvos.
 
 ### 6.6 `DetalhesItem.tsx`
@@ -420,12 +453,15 @@ O projeto não usa React Router; a navegação é controlada pelo estado `mode` 
 - Exibe cálculo com economia semanal/mensal e valida datas contra fuso local e regras recorrentes `REC:<0-6>`.
 - Persiste `observacoes` no `INSERT` e cria mensagem inicial censurada no chat quando preenchido.
 - **Conversar com o anunciante (#184):** ao lado de **Solicitar**, o botão **Conversar** abre (ou reaproveita) a conversa sobre o item pela RPC `abrir_conversa_item` e leva direto ao Chat, sem pedir aluguel nem escolher datas. Não aparece para o dono do anúncio, para quem não entrou na conta nem em anúncio removido. Se o banco recusar, o motivo aparece numa janela do app.
+- **Perfil do anunciante (#200):** o bloco "Proprietário" mostra a foto e abre o mesmo perfil público do Chat; tocar em outro anúncio dele troca o item, e o voltar continua levando para a tela de origem.
 - **Favoritar (#191):** coração no canto superior direito da foto e, ao lado da avaliação, "N pessoas salvaram" (só o número, pela RPC `total_favoritos_item`). Em anúncio removido o coração só aparece para quem já tinha salvo, para poder tirar.
 
 ### 6.7–6.9 Anúncios (`CadastrarItem.tsx`, `EditarItem.tsx`, `MeusAnuncios.tsx`)
 - Upload para `items/`, remoção segura bloqueada no servidor se houver aluguel ativo (`M10`), e suporte a `desconto_percentual`.
 - **Excluir anúncio é exclusão lógica** (`lib/anuncios.ts`, migration `20261204_item_exclusao_logica.sql`): preenche `item.excluido_em` e não apaga solicitações, chat, pagamentos, fotos nem avaliações. O anúncio sai da busca, de Meus Anúncios e das contagens do Perfil e do Dashboard; o Histórico e o chat continuam mostrando o item. Em `DetalhesItem.tsx` o anúncio removido aparece com a etiqueta "Anúncio removido" e sem Solicitar/Alugar. No painel admin aparece como "Removido". A mesma migration retira as políticas `solicitacao_delete_locador` e `mensagem_delete_participante`: só administradores apagam solicitações e mensagens.
 - **Meus Anúncios** mostra em cada card quantas pessoas salvaram o anúncio nos favoritos (RPC `contar_favoritos_meus_itens`, sem nomes) (#191).
+- **Validade de 1 ano (#198, `lib/anuncios.ts`, migration `20261209_anuncio_validade.sql`):** cada card de Meus Anúncios mostra "Vale até dd/mm/aaaa". A 30 dias do fim aparece "Expira em N dias" e o botão **Renovar por mais 1 ano**; depois do fim, o selo **Expirado**, a foto em cinza e o mesmo botão. Renovar grava a nova data na hora do servidor e o anúncio volta ao Início. O anúncio expirado sai do Início, não aceita pedido nem conversa nova (a tela do item mostra "Anúncio expirado"; para o dono, "Expirado: renove em Meus Anúncios") e, nos Favoritos, aparece como **Anúncio expirado**. No pedido, a devolução vai até o último dia do anúncio. No Editar, o calendário de indisponibilidade vai até o fim do anúncio. Anúncios que já existiam ganharam 1 ano a partir da criação, com pelo menos 30 dias a partir da migration.
+- **Limites no Anunciar e no Editar (#197, `components/FormAnuncio.tsx`):** título até 60 e descrição até 500 caracteres, com contador; valor por diária só com dígitos e vírgula, de R$ 0,01 a R$ 999.999,99; cada cartão (Semanal e Mensal) tem o próprio campo de desconto, inteiro de 0 a 99, com o preço final e o valor sem desconto riscado. No calendário, o app recusa bloquear os 7 dias da semana ou deixar um mês sem nenhum dia livre até o fim do anúncio, e explica o motivo; liberar um dia sempre pode. Anúncio antigo com descrição maior pode ser editado, mas só salva depois de encurtar.
 
 ### 6.10 `Perfil.tsx` e `EditarPerfil.tsx`
 - **Aba Informações:** exibe dados pessoais, CPF descriptografado e KPIs.
@@ -455,7 +491,7 @@ Duas telas separadas, com linguagem do dia a dia: uma responde "o que eu aluguei
 ### Favoritos (`Favoritos.tsx`, `FavoritosContext.tsx`, `BotaoFavorito.tsx`, #191)
 - **Acesso:** Perfil → Ações Rápidas → Favoritos, coração do cabeçalho do Início e o botão **Ver lista** do aviso que aparece ao salvar. Sem ícone na barra inferior. O voltar devolve para onde a pessoa estava (Perfil ou Início), e a barra inferior destaca essa mesma aba.
 - **Salvar e tirar:** o coração muda na hora (`FavoritosContext`, troca otimista) e volta se o banco recusar, com o motivo no aviso. Ao salvar aparece "Salvo nos Favoritos · Ver lista"; ao tirar, "Removido dos Favoritos · Desfazer", que devolve o item com a data e o preço originais. O aviso some sozinho em 5 segundos.
-- **Lista:** cards com foto, categoria, diária, "Salvo em dd/mm/aaaa" e a situação: **Alugado no momento**, **Anúncio removido** (foto em cinza) ou, se a diária baixou desde que salvou, **Baixou R$ X** com o preço antigo riscado. Um aviso no topo conta quantos itens baixaram de preço.
+- **Lista:** cards com foto, categoria, diária, "Salvo em dd/mm/aaaa" e a situação: **Alugado no momento**, **Anúncio expirado** (#198) e **Anúncio removido** (foto em cinza) ou, se a diária baixou desde que salvou, **Baixou R$ X** com o preço antigo riscado. Um aviso no topo conta quantos itens baixaram de preço.
 - **Filtros:** busca sem diferenciar acentos, chips de categoria com contagem (só as categorias que a pessoa salvou), "Mostrar só os disponíveis para alugar agora". Filtros ficam no `sessionStorage` (`fav_*`).
 - **Ordem (#193):** sempre do último item salvo para o primeiro, com ou sem filtro (`ordenarFavoritos`); descendo a tela, a pessoa vê o que salvou há mais tempo. Não há seletor de ordenação. "Desfazer" devolve o item ao mesmo lugar, porque mantém a data original.
 - **Abrir:** tocar no card abre o anúncio (`DetalhesItem`), onde a pessoa pede o aluguel ou conversa com o anunciante; o voltar do anúncio retorna aos Favoritos.
@@ -477,12 +513,14 @@ Duas telas separadas, com linguagem do dia a dia: uma responde "o que eu aluguei
 ### 6.13 `Chat.tsx`
 - **Ações por etapa do aluguel:** aceite/recusa, botão **"Pagar com Mercado Pago"** (Checkout Pro via Orders API), **"Cancelar e Solicitar Estorno"** (estorno oficial via `mp-estornar-pagamento` com aviso visual de confirmação), foto antes da entrega, confirmação com foto no recebimento, devolução em duas etapas (`em_andamento` → `aguardando_devolucao` → `concluido`) e modal de **Avaliação pós-aluguel (1–5 estrelas)**.
 - **Conversa antes do aluguel (#184):** aparece junto das outras conversas com a mesma pessoa. Quem perguntou vê a conversa em **Minhas Requisições**; o anunciante a vê em **Pedidos Recebidos** a partir da primeira mensagem, com a marca "Conversa antes do aluguel" na lista. Na conversa, um card mostra o item e a situação (**Aberta** ou **Encerrada**). Enquanto houver aluguel em andamento com a pessoa, a mensagem vai para ele; sem aluguel em andamento, vai para a conversa aberta. Quando o aluguel do item é concluído (depois da devolução) ou o anúncio é excluído, a conversa fecha e o campo mostra "Conversa encerrada"; as mensagens continuam visíveis. Se a tabela ainda não existir no banco, o Chat segue funcionando só com os aluguéis.
+- **Perfil público (#200, `components/PerfilPublico.tsx`):** tocar na foto ou no nome no topo da conversa abre o perfil da pessoa por cima do Chat: foto, nome, "No AlugApp desde <mês> de <ano> · há N meses", nota média, as 5 avaliações mais recentes e os anúncios ativos (sem removidos nem expirados; "Alugado no momento" quando for o caso). Tocar num anúncio abre a tela do item. **Voltar** (ou Esc) fecha o perfil e a pessoa continua na mesma conversa. Não tem ícone na barra inferior.
+- **Apagar e silenciar (#199, `lib/conversaPreferencia.ts`):** o botão ⋮ à direita do nome, no topo da conversa, abre **Silenciar conversa** (ou **Voltar a avisar**) e **Apagar conversa**. Silenciar tira o aviso de mensagem nova daquela pessoa (`App.tsx`) e mostra o sino cortado na lista e no topo; as mensagens continuam chegando. Apagar pede confirmação, tira a conversa da lista e esconde o que veio antes, só para quem apagou: nada sai do banco e a outra pessoa continua vendo tudo. Com pedido pendente ou aluguel em andamento com a pessoa, apagar é recusado (no app e no banco). Como no WhatsApp, a conversa volta quando chega mensagem, pedido ou conversa nova, mostrando só o que veio depois (com o aviso "Você apagou esta conversa em …"). Se a migration `20261210_conversa_apagar_silenciar.sql` ainda não foi aplicada, o menu não aparece.
 - **Mensagens hierarquizadas:** separadores por dia (`Hoje`, `Ontem`, data completa), bolhas ordenadas cronologicamente pelo carimbo do servidor (`criado_em` + `idmensagem`) e exibição explícita da data/hora de envio em cada mensagem (`Enviada Hoje às HH:MM`).
 - **Canal Direto de Moderação (`ModeracaoChat.tsx` + `public.mensagem_moderacao`):** administradores iniciam conversa direta pelo botão **"Conversar"** do Painel Admin em tabela dedicada, sem criar solicitações em `solicitacao_aluguel`, com ordenação cronológica e horário explícito de envio (`chatMensagens.ts`) e blindagem no servidor.
 
 ### 6.16 `Admin.tsx` — Painel de Administração Zero Trust
 1. **Acesso e Dados Reais (`RBAC`):** o estado `isAdmin` é validado no PostgreSQL e recarregado junto do perfil no `AuthContext`; a aba Usuários consulta `admin_listar_admins()` para exibir o selo **Admin** real a todos os promovidos no banco.
-2. **Moderação de Anúncios:** busca, edição forçada de preços e `desconto_percentual` (`admin_atualizar_precos_item`), e exclusão em cascata (`admin_delete_item`).
+2. **Moderação de Anúncios:** busca, edição forçada de preços e `desconto_percentual` (`admin_atualizar_precos_item`), e exclusão em cascata (`admin_delete_item`). O modal de preços confere as mesmas faixas do anúncio (#197): diária de R$ 0,01 a R$ 999.999,99, semanal até R$ 6.999.999,99, mensal até R$ 29.999.999,99 e desconto de 0 a 99.
 3. **Moderação de Usuários:**
    - **Tornar Admin / Revogar Admin:** aciona a Edge Function `admin-promover-usuario` exigindo a **Senha de Segurança de Administrador** (comparada em tempo constante no servidor via Supabase Secret — compatível com logins via e-mail/senha **e Google OAuth**, sem nenhum segredo ou hash no navegador).
    - **Banir / Desbanir e Excluir Conta:** executados via RPCs `admin_definir_banimento` e `admin_delete_user`, com proteção estrita tanto no front-end quanto no servidor contra banimento, autoexclusão ou remoção de administradores.

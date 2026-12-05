@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { supabase } from '../lib/supabaseClient';
 import { emailRedirectUrl } from '../lib/deepLink';
 import { ArrowLeft, Mail } from 'lucide-react';
+import { LIMITES_TEXTO } from '../lib/limites';
 
 interface RecuperarSenhaProps {
   onGoBack: () => void;
@@ -76,7 +77,7 @@ const RecuperarSenha: React.FC<RecuperarSenhaProps> = ({ onGoBack }) => {
         <form onSubmit={handleSubmit} className="space-y-6">
           <div className="relative">
             <Mail className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 w-5 h-5" />
-            <input
+            <input maxLength={LIMITES_TEXTO.email}
               type="email"
               placeholder="E-mail"
               value={email}

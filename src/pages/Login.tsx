@@ -4,6 +4,7 @@ import { isNativeApp, landingPageUrl, oauthRedirectUrl } from '../lib/deepLink';
 import type { IconBaseProps } from 'react-icons';
 import { FaGoogle } from 'react-icons/fa';
 import { User, Lock, Eye, EyeOff } from 'lucide-react';
+import { LIMITES_TEXTO } from '../lib/limites';
 
 type MessageState = { type: 'success' | 'error'; text: string } | null;
 
@@ -129,7 +130,7 @@ const Login: React.FC<LoginFormProps> = ({ onGoToRegister, onForgotPassword }) =
           <form onSubmit={handleSubmit} className="space-y-4">
             <div className="relative">
               <User className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 w-5 h-5" />
-              <input
+              <input maxLength={LIMITES_TEXTO.email}
                 name="email" type="email" placeholder="E-mail" value={email}
                 onChange={(e) => { setEmail(e.target.value); setMessage(null); }}
                 required disabled={loading}
@@ -139,7 +140,7 @@ const Login: React.FC<LoginFormProps> = ({ onGoToRegister, onForgotPassword }) =
 
             <div className="relative">
               <Lock className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 w-5 h-5" />
-              <input
+              <input maxLength={LIMITES_TEXTO.senha}
                 name="password" type={showPassword ? 'text' : 'password'} placeholder="Senha" value={password}
                 onChange={(e) => { setPassword(e.target.value); setMessage(null); }}
                 required disabled={loading}
@@ -213,7 +214,7 @@ const Login: React.FC<LoginFormProps> = ({ onGoToRegister, onForgotPassword }) =
               <form onSubmit={handleSubmit} className="w-full max-w-sm space-y-4">
                 <div className="relative">
                   <User className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 w-5 h-5" />
-                  <input
+                  <input maxLength={LIMITES_TEXTO.email}
                     name="email" type="email" placeholder="E-mail" value={email}
                     onChange={(e) => { setEmail(e.target.value); setMessage(null); }}
                     required disabled={loading}
@@ -223,7 +224,7 @@ const Login: React.FC<LoginFormProps> = ({ onGoToRegister, onForgotPassword }) =
 
                 <div className="relative">
                   <Lock className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 w-5 h-5" />
-                  <input
+                  <input maxLength={LIMITES_TEXTO.senha}
                     name="password" type={showPassword ? 'text' : 'password'} placeholder="Senha" value={password}
                     onChange={(e) => { setPassword(e.target.value); setMessage(null); }}
                     required disabled={loading}

@@ -11,6 +11,7 @@ import {
 } from "../lib/aluguel";
 import { censurarTexto } from "../lib/censura";
 import AvaliacoesUsuario from "../components/AvaliacoesUsuario";
+import PerfilPublico from "../components/PerfilPublico";
 import { abrirConversaItem, CHAVE_ABRIR_CONVERSA } from "../lib/conversas";
 import { avisar } from "../lib/dialogo";
 import { ArrowLeft, Star, MessageSquare, Package, ShoppingBag, ChevronLeft, ChevronRight, CheckCircle, XCircle, Calendar, Heart } from "lucide-react";
@@ -18,11 +19,15 @@ import Cabecalho from "../components/Cabecalho";
 import BotaoFavorito from "../components/BotaoFavorito";
 import { useFavoritos } from "../contexts/FavoritosContext";
 import { totalFavoritosItem } from "../lib/favoritos";
+import { LIMITES_TEXTO } from "../lib/limites";
+import { anuncioExpirado, ultimoDiaAnuncio } from "../lib/anuncios";
 
 interface DetalhesProps {
   id: number;
   onGoBack: () => void;
   onGoToChat?: () => void;
+  /** Abre outro anúncio (vindo do perfil do anunciante, #200). */
+  onOpenItem?: (id: number) => void;
 }
 
 const MESES = ["Janeiro","Fevereiro","Março","Abril","Maio","Junho","Julho","Agosto","Setembro","Outubro","Novembro","Dezembro"];
@@ -119,12 +124,15 @@ function CalendarioLeitura({
   );
 }
 
-export default function DetalhesItem({ id, onGoBack, onGoToChat }: DetalhesProps) {
+export default function DetalhesItem({ id, onGoBack, onGoToChat, onOpenItem }: DetalhesProps) {
   const { profile: myProfile, user } = useAuth();
   const [item, setItem] = useState<any>(null);
   const [fotos, setFotos] = useState<string[]>([]);
   const [fotoIndex, setFotoIndex] = useState(0);
   const [owner, setOwner] = useState<any>(null);
+  // Perfil público do anunciante (#200), por cima desta tela.
+  const [perfilAberto, setPerfilAberto] = useState(false);
+  useEffect(() => setPerfilAberto(false), [id]);
   const [ownerRating, setOwnerRating] = useState<number | null>(null);
   const [ownerRatingCount, setOwnerRatingCount] = useState(0);
   const [reservasAtivas, setReservasAtivas] = useState<ReservaAtiva[]>([]);
@@ -190,7 +198,7 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat }: DetalhesProps
       if (itemResult?.idlocador) {
         const { data: ownerResult } = await supabase
           .from("perfil_publico")
-          .select("id, fullName")
+          .select("id, fullName, avatar_url")
           .eq("auth_id", itemResult.idlocador)
           .maybeSingle();
 
@@ -219,6 +227,8 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat }: DetalhesProps
   const datasIndisponiveis: string[] = Array.isArray(item?.datas_indisponiveis) ? item.datas_indisponiveis : [];
   const adicionais: string[] = Array.isArray(item?.adicionais) ? item.adicionais : [];
   const legendaRecorrente = descreverDiasRecorrentes(datasIndisponiveis);
+  // Validade do anúncio (#198): a devolução vai até o último dia do anúncio.
+  const ultimoDia = ultimoDiaAnuncio(item?.expira_em);
 
   const validacaoPeriodo =
     aluguel.inicio && aluguel.fim
@@ -228,6 +238,7 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat }: DetalhesProps
           datasIndisponiveis,
           reservasAtivas,
           hoje: hojeLocal,
+          ultimoDia,
         })
       : null;
 
@@ -249,6 +260,7 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat }: DetalhesProps
       datasIndisponiveis,
       reservasAtivas,
       hoje: formatarDataLocal(),
+      ultimoDia,
     });
     if (!check.valido) {
       setSendMsg({ type: "error", text: check.erro });
@@ -349,6 +361,8 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat }: DetalhesProps
   // Anúncio excluído pelo anunciante: continua acessível pelo Histórico e pelo chat,
   // mas não aceita pedido novo.
   const removido = !!item.excluido_em;
+  // Anúncio com mais de 1 ano (#198): fica visível, mas não aceita pedido nem conversa nova.
+  const expirado = !removido && anuncioExpirado(item.expira_em);
   const diario = Number(item.valor_aluguel_diario);
 
   const TABS = [
@@ -460,6 +474,11 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat }: DetalhesProps
                       Anúncio removido
                     </span>
                   )}
+                  {expirado && (
+                    <span className="bg-amber-50 text-amber-700 text-xs font-semibold px-2.5 py-0.5 rounded-full">
+                      Anúncio expirado
+                    </span>
+                  )}
                 </div>
 
                 {/* Título + Avaliação */}
@@ -538,19 +557,29 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat }: DetalhesProps
 
                 {/* Proprietário */}
                 <div className="flex items-center justify-between gap-2 border rounded-xl p-3 flex-shrink-0">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="w-9 h-9 rounded-full bg-blue-600 flex items-center justify-center flex-shrink-0">
-                      <svg className="w-5 h-5 text-white" fill="currentColor" viewBox="0 0 24 24">
-                        <path d="M12 12c2.7 0 4.8-2.1 4.8-4.8S14.7 2.4 12 2.4 7.2 4.5 7.2 7.2 9.3 12 12 12zm0 2.4c-3.2 0-9.6 1.6-9.6 4.8v2.4h19.2v-2.4c0-3.2-6.4-4.8-9.6-4.8z" />
-                      </svg>
-                    </div>
-                    <div className="min-w-0">
-                      <p className="font-semibold text-gray-900 text-sm truncate">{owner?.fullName || "—"}</p>
-                      <p className="text-xs text-gray-500">Proprietário</p>
-                    </div>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => owner?.id && setPerfilAberto(true)}
+                    disabled={!owner?.id}
+                    aria-label={owner?.fullName ? `Ver perfil de ${owner.fullName}` : "Ver perfil do proprietário"}
+                    className="flex items-center gap-2.5 min-w-0 text-left rounded-lg -m-1 p-1 hover:bg-gray-50 transition disabled:hover:bg-transparent"
+                  >
+                    <span className="w-9 h-9 rounded-full bg-blue-600 flex items-center justify-center flex-shrink-0 overflow-hidden">
+                      {owner?.avatar_url ? (
+                        <img src={owner.avatar_url} alt="" className="w-full h-full object-cover" />
+                      ) : (
+                        <svg className="w-5 h-5 text-white" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                          <path d="M12 12c2.7 0 4.8-2.1 4.8-4.8S14.7 2.4 12 2.4 7.2 4.5 7.2 7.2 9.3 12 12 12zm0 2.4c-3.2 0-9.6 1.6-9.6 4.8v2.4h19.2v-2.4c0-3.2-6.4-4.8-9.6-4.8z" />
+                        </svg>
+                      )}
+                    </span>
+                    <span className="block min-w-0">
+                      <span className="block font-semibold text-gray-900 text-sm truncate">{owner?.fullName || "—"}</span>
+                      <span className="block text-xs text-gray-500">Proprietário{owner?.id ? " · ver perfil" : ""}</span>
+                    </span>
+                  </button>
                   <div className="flex items-center gap-2 flex-shrink-0">
-                    {user?.id && user.id !== item.idlocador && !removido && (
+                    {user?.id && user.id !== item.idlocador && !removido && !expirado && (
                       <button
                         onClick={handleConversar}
                         disabled={abrindoConversa}
@@ -561,7 +590,7 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat }: DetalhesProps
                         <span>{abrindoConversa ? "Abrindo..." : "Conversar"}</span>
                       </button>
                     )}
-                    {user?.id !== item.idlocador && item.disponivel !== false && !removido && (
+                    {user?.id !== item.idlocador && item.disponivel !== false && !removido && !expirado && (
                       <button
                         onClick={() => { setShowAluguel(true); setSendMsg(null); }}
                         title="Solicitar aluguel"
@@ -654,6 +683,11 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat }: DetalhesProps
           <span className="text-sm text-gray-500 font-semibold flex items-center gap-1.5">
             <XCircle className="w-5 h-5" /> Anúncio removido
           </span>
+        ) : expirado ? (
+          <span className="text-sm text-amber-700 font-semibold flex items-center gap-1.5 text-right">
+            <XCircle className="w-5 h-5 flex-shrink-0" />
+            {user?.id === item.idlocador ? "Expirado: renove em Meus Anúncios" : "Anúncio expirado"}
+          </span>
         ) : user?.id === item.idlocador ? (
           <span className="text-sm text-gray-400 italic">Você é o proprietário</span>
         ) : item.disponivel === false ? (
@@ -670,6 +704,14 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat }: DetalhesProps
           </button>
         )}
       </div>
+
+      {perfilAberto && owner?.id && (
+        <PerfilPublico
+          idUsuario={owner.id}
+          onFechar={() => setPerfilAberto(false)}
+          onOpenItem={(outro) => (outro === id ? setPerfilAberto(false) : onOpenItem?.(outro))}
+        />
+      )}
 
       {/* MODAL ALUGUEL */}
       {showAluguel && (
@@ -740,6 +782,7 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat }: DetalhesProps
                     className="w-full border rounded-lg p-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
                     value={aluguel.inicio}
                     min={hojeLocal}
+                    max={ultimoDia ?? undefined}
                     onChange={(e) => { setAluguel({ ...aluguel, inicio: e.target.value }); setSendMsg(null); }}
                   />
                 </div>
@@ -751,6 +794,7 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat }: DetalhesProps
                     className="w-full border rounded-lg p-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
                     value={aluguel.fim}
                     min={aluguel.inicio && aluguel.inicio >= hojeLocal ? aluguel.inicio : hojeLocal}
+                    max={ultimoDia ?? undefined}
                     onChange={(e) => { setAluguel({ ...aluguel, fim: e.target.value }); setSendMsg(null); }}
                   />
                 </div>
@@ -777,7 +821,7 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat }: DetalhesProps
 
                 <div>
                   <label className="text-sm text-gray-600 mb-1 block">Observações (enviada ao locador no chat)</label>
-                  <textarea
+                  <textarea maxLength={LIMITES_TEXTO.observacoesPedido}
                     placeholder="Alguma observação sobre horário de retirada, entrega ou uso..."
                     className="w-full border rounded-lg p-2 min-h-24 focus:outline-none focus:ring-2 focus:ring-blue-500"
                     value={aluguel.observacoes}
