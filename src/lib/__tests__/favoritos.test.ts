@@ -51,13 +51,12 @@ describe('Favoritos: regras (#191)', () => {
     ]);
   });
 
-  test('[AUT-096] ordena pela data em que favoritou, pelo preço e pelo nome', () => {
-    const ids = (o: Parameters<typeof ordenarFavoritos>[1]) => ordenarFavoritos(lista, o).map((i) => i.iditem);
-    expect(ids('recentes')).toEqual([2, 1, 3]);
-    expect(ids('antigos')).toEqual([3, 1, 2]);
-    expect(ids('menor_preco')).toEqual([3, 2, 1]);
-    expect(ids('maior_preco')).toEqual([1, 2, 3]);
-    expect(ids('nome')).toEqual([2, 1, 3]);
+  test('[AUT-096] ordena sempre do último favoritado para o primeiro, com ou sem filtro', () => {
+    const ids = (l: ItemFavorito[]) => ordenarFavoritos(l).map((i) => i.iditem);
+    expect(ids(lista)).toEqual([2, 1, 3]);
+    expect(ids(filtrarFavoritos(lista, { categoria: 1, busca: '', soDisponiveis: false }))).toEqual([1, 3]);
+    // Salvos no mesmo instante: o de número maior (mais novo) primeiro.
+    expect(ids([{ ...lista[0], iditem: 7 }, { ...lista[0], iditem: 9 }])).toEqual([9, 7]);
     expect(lista.map((i) => i.iditem)).toEqual([1, 2, 3]);
   });
 

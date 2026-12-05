@@ -119,18 +119,18 @@ export default function NotificacoesBell({ onGoToChat, onGoToPerfil, onGoToPagam
   };
 
   return (
-    <div className="relative" ref={containerRef}>
+    <div className="relative flex" ref={containerRef}>
       <button
         type="button"
         aria-label="Notificações"
-        className="relative text-gray-400 hover:text-blue-600 transition p-1 -m-1"
+        className="relative flex items-center justify-center text-gray-400 hover:text-blue-600 transition p-1 -m-1"
         onClick={() => {
           const prox = !aberta;
           setAberta(prox);
           if (prox) carregarNotificacoes();
         }}
       >
-        <Bell className="w-6 h-6" />
+        <Bell className="w-7 h-7" />
         {naoLidas > 0 && (
           <span className="absolute -top-1 -right-1 bg-red-500 text-white text-[10px] font-bold min-w-[16px] h-4 px-1 flex items-center justify-center rounded-full">
             {naoLidas > 9 ? '9+' : naoLidas}

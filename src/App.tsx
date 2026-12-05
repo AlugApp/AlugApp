@@ -614,7 +614,7 @@ const AppContent: React.FC = () => {
     <NavegacaoProvider value={{ irParaInicio, irParaFavoritos }}>
       <FavoritosProvider idusuario={profile?.id ?? null}>
         {renderContent()}
-        <BottomNav mode={mode} navigate={navigate} />
+        <BottomNav mode={mode} navigate={navigate} favoritosPeloInicio={origemFavoritos === 'home'} />
 
         {/* Toast notifications */}
         <div className="fixed top-4 right-4 z-[200] flex flex-col gap-2 pointer-events-none">

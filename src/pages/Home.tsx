@@ -234,9 +234,9 @@ export default function Home({ onGoToAnnounce, onGoToPerfil, onGoToMyAnnouncemen
             onClick={onGoToFavoritos}
             aria-label={favoritos.total > 0 ? `Favoritos (${favoritos.total})` : "Favoritos"}
             title="Favoritos"
-            className="text-gray-400 hover:text-red-500 transition p-1 -m-1"
+            className="flex items-center justify-center text-gray-400 hover:text-blue-600 transition p-1 -m-1"
           >
-            <Heart className={`w-6 h-6 ${favoritos.total > 0 ? "fill-red-500 text-red-500" : ""}`} />
+            <Heart className="w-7 h-7" />
           </button>
         )}
         <NotificacoesBell onGoToChat={onGoToChat} onGoToPerfil={onGoToPerfil} onGoToPagamentos={onGoToPagamentos} />

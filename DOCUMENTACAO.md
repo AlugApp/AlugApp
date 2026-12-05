@@ -63,7 +63,7 @@ src/
 │   ├── notificacoes.ts           # Mapeamento visual e helpers das notificações persistentes
 │   ├── dashboard.ts              # Dashboard: períodos (mês, ano, intervalo, tudo), filtros dinâmicos, indicadores, série e rankings
 │   ├── historico.ts              # Histórico: filtros por papel e situação, resumos e motivos de recusa do MP
-│   ├── favoritos.ts              # Favoritos: leitura e gravação, filtros, ordenação e preço menor (#191)
+│   ├── favoritos.ts              # Favoritos: leitura e gravação, filtros, ordem pelo último salvo e preço menor (#191)
 │   ├── pagamentos.ts             # Helpers Mercado Pago (Orders, PCI-DSS ultimos4, invocação Edge)
 │   ├── validacoes.ts             # Validações de CPF, CEP, telefone e senha
 │   └── __tests__/                # Suíte de testes Jest por módulo (admin, aluguel, censura, etc.)
@@ -81,7 +81,7 @@ src/
     ├── Perfil.tsx                # Perfil: dados, Pagamentos MP, Segurança/MFA e atalhos (históricos, Admin)
     ├── Historico.tsx             # Histórico de aluguéis (itens que aluguei / meus itens alugados)
     ├── HistoricoPagamentos.tsx   # Histórico de pagamentos (pagamentos que fiz / pagamentos recebidos) (#190)
-    ├── Favoritos.tsx             # Anúncios salvos: categoria, busca, ordem por data ou preço e preço menor (#191)
+    ├── Favoritos.tsx             # Anúncios salvos (último salvo primeiro): categoria, busca e preço menor (#191)
     ├── EditarPerfil.tsx          # Edição de dados pessoais e endereço
     ├── Dashboard.tsx             # Indicadores, gráfico, rankings e resumo anual com filtros (locador / locatário)
     ├── Chat.tsx                  # Chat: conversas antes do aluguel, solicitações, pagamentos, estornos, vistoria e avaliação
@@ -392,7 +392,7 @@ Contexto global que expõe `{ session, user, profile, loading, isAdmin, refreshP
 
 O projeto não usa React Router; a navegação é controlada pelo estado `mode` em `src/App.tsx` e persistida em `sessionStorage`.
 
-- **Modos:** `home`, `details`, `announce`, `edit-item`, `my-announcements`, `perfil`, `editar-perfil`, `dashboard`, `chat`, `admin`, `historico`, `pagamentos`, `favoritos`. Os três últimos abrem pelo Perfil (Favoritos também pelo coração do Início) e não têm ícone na barra inferior (a aba **Perfil** fica destacada).
+- **Modos:** `home`, `details`, `announce`, `edit-item`, `my-announcements`, `perfil`, `editar-perfil`, `dashboard`, `chat`, `admin`, `historico`, `pagamentos`, `favoritos`. Os três últimos abrem pelo Perfil (Favoritos também pelo coração do Início) e não têm ícone na barra inferior: a aba **Perfil** fica destacada, exceto em Favoritos aberto pelo Início, que destaca **Início** (#193) (`favoritosPeloInicio` no `BottomNav`).
 - **Notificações globais em tempo real (`App.tsx`):**
   - Escuta `public.notificacoes_app` (fonte primária persistente via triggers) com deduplicação contra os canais de `solicitacao_aluguel` e `mensagem`, exibindo toasts em `top-4 right-4` e evitando duplicidade visual.
 
@@ -403,7 +403,7 @@ O projeto não usa React Router; a navegação é controlada pelo estado `mode` 
 ### Cabeçalho padrão (`components/Cabecalho.tsx`, #189)
 - Todas as telas do app usam o mesmo cabeçalho branco com o logo e o nome do AlugApp no canto superior esquerdo: Início, Meus Anúncios, Dashboard, Chat (lista, conversa e canal de moderação), Perfil, Editar Perfil, Histórico de aluguéis, Histórico de pagamentos, Favoritos, Detalhes do item, Criar e Editar Anúncio e Painel Admin.
 - Logo e nome formam um único botão ("AlugApp: ir para o Início"): leva ao Início e, se a pessoa já estiver nele, volta ao topo. O App fornece a ação pelo `NavegacaoContext`, sem repassar callbacks por página.
-- As ações de cada tela (sino de notificações, Anunciar Item) entram como filhos do componente e ficam à direita. O título e os controles próprios de cada tela continuam logo abaixo do cabeçalho.
+- As ações de cada tela (coração dos Favoritos, sino de notificações, Anunciar Item) entram como filhos do componente e ficam à direita. Coração e sino têm o mesmo tamanho (`w-7 h-7`), a mesma cor cinza e ficam centralizados na mesma linha. O título e os controles próprios de cada tela continuam logo abaixo do cabeçalho.
 
 ### Janelas de confirmação e aviso (`lib/dialogo.ts`, `components/DialogoHost.tsx`)
 - O app não usa `window.confirm` nem `window.alert`, que mostram "alugapp.vercel.app diz" com o visual do navegador. Use `await confirmar({ titulo, mensagem, textoConfirmar, tom })` (devolve `true`/`false`) e `await avisar({ titulo, mensagem, tom })`.
@@ -413,7 +413,7 @@ O projeto não usa React Router; a navegação é controlada pelo estado `mode` 
 ### 6.1–6.5 Autenticação e `Home.tsx`
 - `Login.tsx`, `Cadastro.tsx`, `CompletarPerfil.tsx`, `RecuperarSenha.tsx` e `RedefinirSenha.tsx` mantêm o fluxo completo de autenticação e OAuth Google.
 - `Home.tsx` integra filtros, geolocalização por raio e o componente **`NotificacoesBell.tsx`**, com sino de badge não lido, histórico persistente de eventos (pagamentos aprovados, estornos, solicitações, entregas e devoluções), marcação individual/em lote como lida e navegação direta para Chat, Pagamentos ou Favoritos.
-- **Favoritos no Início (#191):** cada card tem um coração no canto superior direito da foto (a categoria fica no esquerdo e a distância embaixo, à esquerda). No computador o coração aparece ao passar o mouse; no celular fica sempre visível; item já salvo mostra o coração vermelho sempre. Não aparece nos anúncios da própria pessoa. O cabeçalho do Início tem um coração que abre os Favoritos (vermelho quando há itens salvos).
+- **Favoritos no Início (#191):** cada card tem um coração no canto superior direito da foto (a categoria fica no esquerdo e a distância embaixo, à esquerda). No computador o coração aparece ao passar o mouse; no celular fica sempre visível; item já salvo mostra o coração vermelho sempre. Não aparece nos anúncios da própria pessoa. O cabeçalho do Início tem um coração cinza, ao lado do sino, que abre os Favoritos; o rótulo de acessibilidade diz quantos itens estão salvos.
 
 ### 6.6 `DetalhesItem.tsx`
 - Carrega janelas ocupadas via `listar_periodos_reservados_item` (sem expor dados pessoais).
@@ -453,10 +453,11 @@ Duas telas separadas, com linguagem do dia a dia: uma responde "o que eu aluguei
 - **Layout:** cards empilhados no celular e colunas alinhadas no computador (`md:grid`); barra de título fixa só em telas médias ou maiores.
 
 ### Favoritos (`Favoritos.tsx`, `FavoritosContext.tsx`, `BotaoFavorito.tsx`, #191)
-- **Acesso:** Perfil → Ações Rápidas → Favoritos, coração do cabeçalho do Início e o botão **Ver lista** do aviso que aparece ao salvar. Sem ícone na barra inferior. O voltar devolve para onde a pessoa estava (Perfil ou Início).
+- **Acesso:** Perfil → Ações Rápidas → Favoritos, coração do cabeçalho do Início e o botão **Ver lista** do aviso que aparece ao salvar. Sem ícone na barra inferior. O voltar devolve para onde a pessoa estava (Perfil ou Início), e a barra inferior destaca essa mesma aba.
 - **Salvar e tirar:** o coração muda na hora (`FavoritosContext`, troca otimista) e volta se o banco recusar, com o motivo no aviso. Ao salvar aparece "Salvo nos Favoritos · Ver lista"; ao tirar, "Removido dos Favoritos · Desfazer", que devolve o item com a data e o preço originais. O aviso some sozinho em 5 segundos.
 - **Lista:** cards com foto, categoria, diária, "Salvo em dd/mm/aaaa" e a situação: **Alugado no momento**, **Anúncio removido** (foto em cinza) ou, se a diária baixou desde que salvou, **Baixou R$ X** com o preço antigo riscado. Um aviso no topo conta quantos itens baixaram de preço.
-- **Filtros:** busca sem diferenciar acentos, chips de categoria com contagem (só as categorias que a pessoa salvou), "Mostrar só os disponíveis para alugar agora" e ordenação: favoritados recentemente (padrão), há mais tempo, menor preço, maior preço e nome. Filtros ficam no `sessionStorage` (`fav_*`).
+- **Filtros:** busca sem diferenciar acentos, chips de categoria com contagem (só as categorias que a pessoa salvou), "Mostrar só os disponíveis para alugar agora". Filtros ficam no `sessionStorage` (`fav_*`).
+- **Ordem (#193):** sempre do último item salvo para o primeiro, com ou sem filtro (`ordenarFavoritos`); descendo a tela, a pessoa vê o que salvou há mais tempo. Não há seletor de ordenação. "Desfazer" devolve o item ao mesmo lugar, porque mantém a data original.
 - **Abrir:** tocar no card abre o anúncio (`DetalhesItem`), onde a pessoa pede o aluguel ou conversa com o anunciante; o voltar do anúncio retorna aos Favoritos.
 - **Sem favoritos:** explica como salvar e tem o botão **Explorar anúncios**.
 - **Banco:** tabela `favorito` (seção 3.1). Se a migration `20261207_favoritos.sql` ainda não foi aplicada, os corações não aparecem e o resto do app segue normal.
