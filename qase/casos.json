@@ -897,6 +897,29 @@
               "expected_result": "Status concluído; item volta a ficar disponível"
             }
           ]
+        },
+        {
+          "key": "CT-050",
+          "title": "Regras do aluguel valem também fora do app",
+          "rf": [
+            "RF024",
+            "RNF003"
+          ],
+          "severity": "critical",
+          "priority": "high",
+          "type": "security",
+          "behavior": "negative",
+          "preconditions": "Migration 20261206_gatilhos_security_invoker.sql aplicada; ao menos um aluguel cadastrado; acesso ao SQL Editor do Supabase.",
+          "steps": [
+            {
+              "action": "Rodar no SQL Editor a consulta de teste da issue #187 (simula o locatário logado e tenta mudar o valor do aluguel e gravar mensagem com horário falso)",
+              "expected_result": "Mensagem final \"valor: ok | horário: ok\" e nada gravado"
+            },
+            {
+              "action": "Com dois pedidos pendentes para o mesmo item, o locador aceita um deles",
+              "expected_result": "O pedido aceito vai para aguardando pagamento com prazo de 24h e o outro passa a rejeitado"
+            }
+          ]
         }
       ]
     },

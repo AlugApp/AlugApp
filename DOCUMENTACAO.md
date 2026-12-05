@@ -98,7 +98,8 @@ supabase/
     ├── 20261125_chat_mensagens_blindagem.sql   # Timestamp servidor + imutabilidade + índice cronológico
     ├── 20261126_mensagem_moderacao.sql         # Canal Direto de Moderação dedicado (#96)
     ├── 20261126_admin_blindagem.sql            # RPCs de admin, banimento server-side, admin_audit_logs e blindagem moderação
-    └── 20261205_conversa_antes_do_aluguel.sql  # conversa_item + mensagem_conversa, RPC abrir_conversa_item e fechamento automático (#184)
+    ├── 20261205_conversa_antes_do_aluguel.sql  # conversa_item + mensagem_conversa, RPC abrir_conversa_item e fechamento automático (#184)
+    └── 20261206_gatilhos_security_invoker.sql  # Religa as regras do aluguel e do chat que não rodavam por security definer (#187)
 ```
 
 ---
@@ -306,14 +307,17 @@ supabase/
 | Trigger | Tabela | Evento | Ação |
 |---------|--------|--------|------|
 | `trg_users_protege_colunas` | `users` | `BEFORE UPDATE` | Impede edição pelo cliente de `id`, `auth_id`, `email`, `created_at` e `is_banned` |
-| `trg_solicitacao_blindagem_insert` | `solicitacao_aluguel` | `BEFORE INSERT` | Valida datas (fuso Brasília), indisponibilidade e conflitos; recalcula `valor_total_previsto` |
-| `trg_solicitacao_protege_colunas` | `solicitacao_aluguel` | `BEFORE UPDATE` | Valida máquina de estados por papel, bloqueia aprovação por cliente e garante advisory lock |
+| `trg_solicitacao_01_origem_app` | `solicitacao_aluguel` | `BEFORE INSERT` | Pedido feito pelo app nasce `pendente`, com `codigo_referencia` do servidor e sem prazo de pagamento; só admin abre canal de moderação (#187) |
+| `trg_solicitacao_validar_insert` | `solicitacao_aluguel` | `BEFORE INSERT` | Valida datas (fuso Brasília), indisponibilidade e conflitos; recalcula `valor_total_previsto` |
+| `trg_solicitacao_protege_colunas` | `solicitacao_aluguel` | `BEFORE UPDATE` | Valida máquina de estados por papel, bloqueia aprovação por cliente, define o prazo de 24h para pagar e recusa os outros pedidos pendentes ao aceitar (advisory lock) |
 | `trg_atualiza_disponivel` | `solicitacao_aluguel` | `AFTER UPDATE` | Atualiza `item.disponivel` conforme status da solicitação |
 | `trg_item_bloqueia_delete_ativo` / `trg_solicitacao_bloqueia_delete_ativo` | `item` / `solicitacao_aluguel` | `BEFORE DELETE` | Impede locador/locatário apagar item ou solicitação com aluguel ativo (M10) |
 | `trg_item_exclusao_logica` | `item` | `BEFORE UPDATE` | Na exclusão do anúncio (`excluido_em`), recusa se houver pedido pendente ou aluguel ativo, grava a hora do servidor e mantém `disponivel = FALSE`; só admin reativa |
 | `trg_solicitacao_00_item_removido` | `solicitacao_aluguel` | `BEFORE INSERT` | Recusa pedido novo para anúncio removido (roda antes da validação geral) |
 | `trg_mensagem_blindagem_insert` / `trg_mensagem_bloqueia_update` | `mensagem` | `BEFORE INSERT` / `BEFORE UPDATE` | Força `criado_em := now()`, valida remetente/tamanho, censura (`*`) e torna mensagens imutáveis |
 | `trg_notificar_solicitacao_insert` / `_update` / `trg_notificar_transacao_mp` | `solicitacao_aluguel` / `transacao_aluguel` | `AFTER INSERT / UPDATE` | Grava notificações persistentes em `public.notificacoes_app` |
+
+> **Regra para gatilhos que checam quem chamou (#187):** um gatilho que usa `current_user in ('anon', 'authenticated')` para aplicar regras do usuário do app precisa ser `security invoker` (o padrão, sem `security definer`). Numa função `security definer`, `current_user` é o dono da função e a checagem nunca vale. Se o gatilho também precisa ler dados de outros usuários (como a checagem de conflito do pedido novo), separe: a parte do usuário num gatilho invoker e a leitura ampla numa função definer. A migration `20261206_gatilhos_security_invoker.sql` corrigiu `trg_solicitacao_protege_colunas`, `trg_mensagem_blindagem_insert` e `trg_mensagem_moderacao_blindagem_insert`, que estavam como definer.
 
 ### 3.5 Edge Functions (Supabase / Deno)
 
