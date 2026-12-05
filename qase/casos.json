@@ -988,7 +988,7 @@
           "priority": "medium",
           "type": "functional",
           "behavior": "negative",
-          "preconditions": "Conversa apenas com aluguéis concluídos/cancelados.",
+          "preconditions": "Conversa apenas com aluguéis concluídos/cancelados e sem conversa aberta antes do aluguel.",
           "steps": [
             {
               "action": "Tentar digitar uma mensagem como usuário comum",
@@ -1022,6 +1022,46 @@
             {
               "action": "Enviar mensagem",
               "expected_result": "Destinatário recebe toast e badge na barra inferior"
+            }
+          ]
+        },
+        {
+          "key": "CT-049",
+          "title": "Conversar com o anunciante antes de alugar",
+          "rf": [
+            "RF028",
+            "RF030"
+          ],
+          "severity": "major",
+          "priority": "high",
+          "type": "functional",
+          "behavior": "positive",
+          "preconditions": "Interessado e anunciante logados em dispositivos diferentes; anúncio ativo sem aluguel entre os dois.",
+          "steps": [
+            {
+              "action": "Interessado abre o anúncio e toca em Conversar",
+              "expected_result": "Chat abre em Minhas Requisições, na conversa com o anunciante, com o card do item \"Aberta\"; nenhuma solicitação de aluguel é criada"
+            },
+            {
+              "action": "Interessado envia uma pergunta",
+              "data": "A furadeira vem com bateria extra?",
+              "expected_result": "Anunciante recebe a notificação \"perguntou sobre\" e vê a conversa em Pedidos Recebidos marcada como \"Conversa antes do aluguel\""
+            },
+            {
+              "action": "Anunciante responde",
+              "expected_result": "Resposta aparece para o interessado sem recarregar"
+            },
+            {
+              "action": "Interessado toca em Conversar de novo no mesmo anúncio",
+              "expected_result": "Abre a mesma conversa, sem duplicar"
+            },
+            {
+              "action": "Interessado pede o aluguel; o aluguel segue até a devolução (Concluído)",
+              "expected_result": "A conversa passa a \"Encerrada\", o histórico continua visível e o campo mostra \"Conversa encerrada\""
+            },
+            {
+              "action": "Dono do anúncio abre o próprio anúncio",
+              "expected_result": "Botão Conversar não aparece"
             }
           ]
         }
@@ -2030,6 +2070,38 @@
             "RNF005"
           ],
           "file": "src/components/__tests__/DialogoHost.test.tsx"
+        },
+        {
+          "key": "AUT-085",
+          "title": "a mensagem vai para o aluguel em andamento; sem ele, para a conversa aberta; fechada a conversa, o chat bloqueia",
+          "rf": [
+            "RF028"
+          ],
+          "file": "src/lib/__tests__/conversas.test.ts"
+        },
+        {
+          "key": "AUT-086",
+          "title": "agrupa aluguéis e conversas por pessoa em cada aba, com perguntas novas no topo",
+          "rf": [
+            "RF028"
+          ],
+          "file": "src/lib/__tests__/conversas.test.ts"
+        },
+        {
+          "key": "AUT-087",
+          "title": "abre a conversa pela RPC do banco e mostra o motivo quando ela recusa",
+          "rf": [
+            "RF028"
+          ],
+          "file": "src/lib/__tests__/conversas.test.ts"
+        },
+        {
+          "key": "AUT-088",
+          "title": "mensagens do aluguel e da conversa com o mesmo id não se perdem ao juntar as duas tabelas",
+          "rf": [
+            "RF028"
+          ],
+          "file": "src/lib/__tests__/conversas.test.ts"
         }
       ]
     }

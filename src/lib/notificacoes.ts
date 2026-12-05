@@ -62,6 +62,14 @@ export const NOTIFICACAO_VISUAL_CONFIG: Record<string, NotificacaoVisualConfig> 
     label: 'Nova Solicitação',
     toastType: 'info',
   },
+  // Primeira mensagem de um interessado na conversa antes do aluguel (#184)
+  conversa_nova: {
+    badgeBg: 'bg-sky-100',
+    badgeText: 'text-sky-700',
+    dotColor: 'bg-sky-500',
+    label: 'Pergunta',
+    toastType: 'info',
+  },
   solicitacao_aceita: {
     badgeBg: 'bg-blue-100',
     badgeText: 'text-blue-700',

@@ -1,9 +1,16 @@
 export interface MensagemChatItem {
   idmensagem: number;
   idsolicitacao?: number;
+  /** Mensagem de conversa antes do aluguel (tabela mensagem_conversa). */
+  idconversa?: number;
   idremetente: number;
   conteudo: string;
   criado_em: string;
+}
+
+/** Os ids das tabelas mensagem e mensagem_conversa podem coincidir; a chave separa as duas. */
+export function chaveMensagem(m: Pick<MensagemChatItem, 'idmensagem' | 'idconversa'>): string {
+  return m.idconversa != null ? `c${m.idmensagem}` : `s${m.idmensagem}`;
 }
 
 const MESES_PT = [
@@ -31,11 +38,11 @@ export function obterChaveDiaLocal(iso: string): string {
   return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
 }
 
-/** Deduplica por idmensagem e ordena estritamente em ordem cronológica crescente (timestamp + idmensagem). */
+/** Deduplica por mensagem (chaveMensagem) e ordena em ordem cronológica crescente (timestamp + idmensagem). */
 export function ordenarMensagensCronologicamente<T extends MensagemChatItem>(lista: T[]): T[] {
-  const mapa = new Map<number, T>();
+  const mapa = new Map<string, T>();
   for (const item of lista) {
-    mapa.set(item.idmensagem, item);
+    mapa.set(chaveMensagem(item), item);
   }
   return Array.from(mapa.values()).sort((a, b) => {
     const ta = Date.parse(a.criado_em);

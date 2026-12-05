@@ -50,6 +50,7 @@ src/
 │   ├── anuncios.ts               # Exclusão lógica de anúncio (excluido_em), sem apagar o histórico
 │   ├── censura.ts                # Lista de palavras censuradas e substituição por '*' único (M3)
 │   ├── chatMensagens.ts          # Ordenação cronológica determinística e formatação de datas/horas
+│   ├── conversas.ts              # Conversa antes do aluguel: abrir pelo item, destino da mensagem, agrupamento por pessoa
 │   ├── crypto.ts                 # encrypt / decrypt / hashCPF
 │   ├── deepLink.ts               # Tratamento de deep links OAuth/recuperação (Android/Capacitor)
 │   ├── dialogo.ts                # confirmar() e avisar(): janelas do app no lugar de window.confirm/alert
@@ -67,7 +68,7 @@ src/
     ├── RecuperarSenha.tsx        # Envio de e-mail de reset
     ├── RedefinirSenha.tsx        # Formulário de nova senha (link do e-mail)
     ├── Home.tsx                  # Listagem pública de itens + filtros + NotificacoesBell
-    ├── DetalhesItem.tsx          # Página do item + solicitação de aluguel com reserva ativa
+    ├── DetalhesItem.tsx          # Página do item + Conversar com o anunciante + solicitação de aluguel com reserva ativa
     ├── CadastrarItem.tsx         # Formulário de criação de anúncio
     ├── EditarItem.tsx            # Formulário de edição de anúncio
     ├── MeusAnuncios.tsx          # Listagem dos anúncios do usuário logado
@@ -75,7 +76,7 @@ src/
     ├── Historico.tsx             # Histórico de aluguéis e de tentativas e pagamentos (locador / locatário)
     ├── EditarPerfil.tsx          # Edição de dados pessoais e endereço
     ├── Dashboard.tsx             # Indicadores, gráfico, rankings e resumo anual com filtros (locador / locatário)
-    ├── Chat.tsx                  # Chat: solicitações, pagamentos, estornos, vistoria e avaliação
+    ├── Chat.tsx                  # Chat: conversas antes do aluguel, solicitações, pagamentos, estornos, vistoria e avaliação
     ├── ModeracaoChat.tsx         # Canal Direto de Moderação (tabela dedicada mensagem_moderacao)
     └── Admin.tsx                 # Painel Administrativo Zero Trust (anúncios, usuários, aluguéis, alertas MP, auditoria)
 
@@ -96,7 +97,8 @@ supabase/
     ├── 20261125_notificacoes_plataforma.sql    # public.notificacoes_app + triggers automáticos
     ├── 20261125_chat_mensagens_blindagem.sql   # Timestamp servidor + imutabilidade + índice cronológico
     ├── 20261126_mensagem_moderacao.sql         # Canal Direto de Moderação dedicado (#96)
-    └── 20261126_admin_blindagem.sql            # RPCs de admin, banimento server-side, admin_audit_logs e blindagem moderação
+    ├── 20261126_admin_blindagem.sql            # RPCs de admin, banimento server-side, admin_audit_logs e blindagem moderação
+    └── 20261205_conversa_antes_do_aluguel.sql  # conversa_item + mensagem_conversa, RPC abrir_conversa_item e fechamento automático (#184)
 ```
 
 ---
@@ -240,6 +242,29 @@ supabase/
 
 > Aberto pelo painel Admin → "Conversar" (`ModeracaoChat.tsx`). Não cria solicitação de aluguel. O usuário vê e responde só no próprio canal; admins veem e escrevem em todos. `UPDATE` é bloqueado pelo servidor (`trg_mensagem_moderacao_bloqueia_update`).
 
+#### `conversa_item` — Conversa antes do aluguel (#184)
+| Coluna | Tipo | Descrição |
+|--------|------|-----------|
+| `idconversa` | bigint PK | ID da conversa |
+| `iditem` | int FK → item | Anúncio sobre o qual a conversa foi aberta |
+| `idinteressado` | bigint FK → users.id | Quem abriu a conversa pela tela do item |
+| `idlocador` | bigint FK → users.id | Anunciante (diferente do interessado) |
+| `criado_em` | timestamptz | Abertura da conversa |
+| `encerrada_em` | timestamptz | Preenchida quando a conversa fecha; `null` = aberta |
+
+> No máximo uma conversa aberta por item e interessado (índice único parcial `conversa_item_aberta_uidx`). A conversa só é criada pela RPC `abrir_conversa_item(p_iditem)` (exige login, conta não suspensa, anúncio ativo e que não seja do próprio usuário; reaproveita a conversa aberta). Fecha sozinha quando o aluguel daquele item entre as duas pessoas chega a `concluido` (depois da devolução; `trg_conversa_fecha_aluguel_concluido`) ou quando o anúncio é excluído (`trg_conversa_fecha_anuncio_removido`). Fechada, continua visível e não aceita mensagem nova. Fica fora de `solicitacao_aluguel`, então não entra no Dashboard, no Histórico nem na disponibilidade do item.
+
+#### `mensagem_conversa` — Mensagens da conversa antes do aluguel (#184)
+| Coluna | Tipo | Descrição |
+|--------|------|-----------|
+| `idmensagem` | bigint PK | ID da mensagem |
+| `idconversa` | bigint FK → conversa_item | Conversa vinculada |
+| `idremetente` | bigint FK → users.id | Validado pelo servidor (`meu_usuario_id()`) |
+| `conteudo` | text | Censurado com `*` único no servidor (1 a 2000 chars) |
+| `criado_em` | timestamptz | **Forçado no servidor (`now()`)** + índice `(idconversa, criado_em, idmensagem)` |
+
+> RLS: só os dois participantes e administradores leem; só participantes escrevem, e apenas em conversa aberta (`trg_mensagem_conversa_blindagem`). Sem `UPDATE`; só administradores apagam. Na primeira mensagem do interessado, o anunciante recebe a notificação `conversa_nova` ("Fulano perguntou sobre …"). As duas tabelas estão na publicação Realtime.
+
 #### `avaliacao` — Avaliações pós-aluguel (M11)
 | Coluna | Tipo | Descrição |
 |--------|------|-----------|
@@ -330,7 +355,8 @@ Contexto global que expõe `{ session, user, profile, loading, isAdmin, refreshP
 ### 4.4 Pagamentos (`pagamentos.ts`), Aluguel (`aluguel.ts`), Chat (`chatMensagens.ts`) e Censura (`censura.ts`)
 - **`aluguel.ts`:** validação de datas (`validarPeriodoAluguel`), cálculo com pacotes mensal (30d) + semanal (7d) + diárias (`calcularTotal`) e configuração visual dos 9 status (`STATUS_ALUGUEL_CONFIG`).
 - **`pagamentos.ts`:** conversão segura em centavos (`reaisParaCentavos`), extração de erros reais de Edge Functions (`extrairErroEdgeFunction`), formatação PCI-DSS (`formatarFormaPagamentoMP` → exibe apenas `•••• 5682`), rótulos PT-BR (`formatarStatusPagamentoMP`) e chamadas `iniciarPagamentoMercadoPago` / `solicitarEstornoMercadoPago`.
-- **`chatMensagens.ts`:** deduplicação por `idmensagem`, ordenação cronológica crescente (`criado_em` + `idmensagem`) e agrupamento por dia (`Hoje`, `Ontem`, data por extenso) com horário explícito de envio.
+- **`conversas.ts`:** conversa antes do aluguel (#184). `abrirConversaItem` chama a RPC `abrir_conversa_item` e devolve o motivo em português quando o banco recusa; `destinoDaMensagem` decide para onde vai o texto digitado (aluguel em andamento mais recente; sem ele, a conversa aberta mais recente; sem nenhum dos dois, o campo fica bloqueado); `agruparPorPessoa` junta aluguéis e conversas por pessoa em cada aba, com perguntas novas no topo.
+- **`chatMensagens.ts`:** deduplicação por tabela de origem + `idmensagem` (`chaveMensagem`: mensagens do aluguel e da conversa podem ter o mesmo id), ordenação cronológica crescente (`criado_em` + `idmensagem`) e agrupamento por dia (`Hoje`, `Ontem`, data por extenso) com horário explícito de envio.
 - **`censura.ts`:** substitui qualquer palavra proibida por um único `*` (`censurarTexto`), mantendo coerência com `public.censurar_texto` no banco.
 
 ---
@@ -360,6 +386,7 @@ O projeto não usa React Router; a navegação é controlada pelo estado `mode` 
 - Carrega janelas ocupadas via `listar_periodos_reservados_item` (sem expor dados pessoais).
 - Exibe cálculo com economia semanal/mensal e valida datas contra fuso local e regras recorrentes `REC:<0-6>`.
 - Persiste `observacoes` no `INSERT` e cria mensagem inicial censurada no chat quando preenchido.
+- **Conversar com o anunciante (#184):** ao lado de **Solicitar**, o botão **Conversar** abre (ou reaproveita) a conversa sobre o item pela RPC `abrir_conversa_item` e leva direto ao Chat, sem pedir aluguel nem escolher datas. Não aparece para o dono do anúncio, para quem não entrou na conta nem em anúncio removido. Se o banco recusar, o motivo aparece numa janela do app.
 
 ### 6.7–6.9 Anúncios (`CadastrarItem.tsx`, `EditarItem.tsx`, `MeusAnuncios.tsx`)
 - Upload para `items/`, remoção segura bloqueada no servidor se houver aluguel ativo (`M10`), e suporte a `desconto_percentual`.
@@ -393,6 +420,7 @@ O projeto não usa React Router; a navegação é controlada pelo estado `mode` 
 
 ### 6.13 `Chat.tsx`
 - **Ações por etapa do aluguel:** aceite/recusa, botão **"Pagar com Mercado Pago"** (Checkout Pro via Orders API), **"Cancelar e Solicitar Estorno"** (estorno oficial via `mp-estornar-pagamento` com aviso visual de confirmação), foto antes da entrega, confirmação com foto no recebimento, devolução em duas etapas (`em_andamento` → `aguardando_devolucao` → `concluido`) e modal de **Avaliação pós-aluguel (1–5 estrelas)**.
+- **Conversa antes do aluguel (#184):** aparece junto das outras conversas com a mesma pessoa. Quem perguntou vê a conversa em **Minhas Requisições**; o anunciante a vê em **Pedidos Recebidos** a partir da primeira mensagem, com a marca "Conversa antes do aluguel" na lista. Na conversa, um card mostra o item e a situação (**Aberta** ou **Encerrada**). Enquanto houver aluguel em andamento com a pessoa, a mensagem vai para ele; sem aluguel em andamento, vai para a conversa aberta. Quando o aluguel do item é concluído (depois da devolução) ou o anúncio é excluído, a conversa fecha e o campo mostra "Conversa encerrada"; as mensagens continuam visíveis. Se a tabela ainda não existir no banco, o Chat segue funcionando só com os aluguéis.
 - **Mensagens hierarquizadas:** separadores por dia (`Hoje`, `Ontem`, data completa), bolhas ordenadas cronologicamente pelo carimbo do servidor (`criado_em` + `idmensagem`) e exibição explícita da data/hora de envio em cada mensagem (`Enviada Hoje às HH:MM`).
 - **Canal Direto de Moderação (`ModeracaoChat.tsx` + `public.mensagem_moderacao`):** administradores iniciam conversa direta pelo botão **"Conversar"** do Painel Admin em tabela dedicada, sem criar solicitações em `solicitacao_aluguel`, com ordenação cronológica e horário explícito de envio (`chatMensagens.ts`) e blindagem no servidor.
 

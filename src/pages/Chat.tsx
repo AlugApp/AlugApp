@@ -6,13 +6,20 @@ import { censurarTexto } from '../lib/censura';
 import {
   precisaAcaoUsuario,
   STATUS_ALUGUEL_CONFIG,
-  STATUS_CHAT_ATIVO,
   STATUS_TERMINAIS,
 } from '../lib/aluguel';
+import {
+  agruparPorPessoa,
+  CHAVE_ABRIR_CONVERSA,
+  conversaAberta,
+  ConversaItem,
+  destinoDaMensagem,
+} from '../lib/conversas';
 import { iniciarPagamentoMercadoPago, solicitarEstornoMercadoPago } from '../lib/pagamentos';
 import { isNativeApp } from '../lib/deepLink';
 import {
   agruparMensagensPorDia,
+  chaveMensagem,
   formatarDataHoraCompleta,
   formatarDataHoraEnvio,
   ordenarMensagensCronologicamente,
@@ -56,25 +63,39 @@ interface Solicitacao {
 
 interface Mensagem {
   idmensagem: number;
-  idsolicitacao: number;
+  /** Mensagem do chat do aluguel (tabela mensagem). */
+  idsolicitacao?: number;
+  /** Mensagem da conversa antes do aluguel (tabela mensagem_conversa). */
+  idconversa?: number;
   idremetente: number;
   conteudo: string;
   criado_em: string;
 }
 
+type PerfilResumo = { fullName: string; avatar_url?: string };
+
+/** Conversa antes do aluguel (issue #184), com nome e foto do item e os perfis. */
+interface Conversa extends ConversaItem {
+  item?: { nome: string; foto_url?: string };
+  locador_user?: PerfilResumo | null;
+  interessado_user?: PerfilResumo | null;
+}
+
 interface ConversaGroup {
   otherId: number;
-  otherUser: { fullName: string; avatar_url?: string } | null;
+  otherUser: PerfilResumo | null;
   solicitacoes: Solicitacao[];
+  conversas: Conversa[];
   needsAction: boolean;
   myRole: 'locador' | 'locatario';
 }
 
 interface ConversaAberta {
   otherId: number;
-  otherUser: { fullName: string; avatar_url?: string } | null;
+  otherUser: PerfilResumo | null;
   myRole: 'locador' | 'locatario';
   solicitacoes: Solicitacao[];
+  conversas: Conversa[];
 }
 
 interface ChatProps {
@@ -88,31 +109,32 @@ const fmtBRL = (v: number) =>
 const fmtDate = (d: string) =>
   new Date(d + 'T12:00:00').toLocaleDateString('pt-BR');
 
+/** Uma linha por pessoa: aluguéis e conversas antes do aluguel com ela (ordem em agruparPorPessoa). */
 function groupByOther(
   sols: Solicitacao[],
+  conversas: Conversa[],
+  meuId: number,
   myRole: 'locador' | 'locatario'
 ): ConversaGroup[] {
-  const map = new Map<number, Solicitacao[]>();
-  for (const sol of sols) {
-    const otherId = myRole === 'locador' ? sol.idlocatario : sol.idlocador;
-    if (!map.has(otherId)) map.set(otherId, []);
-    map.get(otherId)!.push(sol);
-  }
-  return Array.from(map.entries())
-    .map(([otherId, group]) => {
-      const sorted = [...group].sort((a, b) => b.idsolicitacao - a.idsolicitacao);
-      const newest = sorted[0];
-      const otherUser = (myRole === 'locador' ? newest.locatario_user : newest.locador_user) ?? null;
-      const needsAction = group.some((s) => precisaAcaoUsuario(s.status, myRole));
-      return { otherId, otherUser, solicitacoes: sorted, needsAction, myRole };
-    })
-    .sort((a, b) => b.solicitacoes[0].idsolicitacao - a.solicitacoes[0].idsolicitacao);
+  return agruparPorPessoa(sols, conversas, meuId, myRole).map((g) => {
+    const sol = g.solicitacoes[0];
+    const conv = g.conversas[0];
+    const otherUser =
+      (myRole === 'locador'
+        ? sol?.locatario_user ?? conv?.interessado_user
+        : sol?.locador_user ?? conv?.locador_user) ?? null;
+    const needsAction = g.solicitacoes.some((s) => precisaAcaoUsuario(s.status, myRole));
+    return { otherId: g.otherId, otherUser, solicitacoes: g.solicitacoes, conversas: g.conversas, needsAction, myRole };
+  });
 }
 
 export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements }: ChatProps) {
   const { profile, isAdmin } = useAuth();
 
   const [solicitacoes, setSolicitacoes] = useState<Solicitacao[]>([]);
+  const [conversas, setConversas] = useState<Conversa[]>([]);
+  // Conversas que já têm mensagem: o anunciante só vê a conversa depois da primeira pergunta.
+  const conversasComMensagem = useRef<Set<number>>(new Set());
   const [loading, setLoading] = useState(true);
   const [queryError, setQueryError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -153,41 +175,76 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements }: 
     if (!profile?.id) return;
     if (!silent) setLoading(true);
 
-    const { data: solData, error } = await supabase
-      .from('solicitacao_aluguel')
-      .select('*')
-      .or(`idlocador.eq.${profile.id},idlocatario.eq.${profile.id}`)
-      .order('idsolicitacao', { ascending: false });
+    const [solRes, convRes] = await Promise.all([
+      supabase
+        .from('solicitacao_aluguel')
+        .select('*')
+        .or(`idlocador.eq.${profile.id},idlocatario.eq.${profile.id}`)
+        .order('idsolicitacao', { ascending: false }),
+      supabase
+        .from('conversa_item')
+        .select('*')
+        .or(`idinteressado.eq.${profile.id},idlocador.eq.${profile.id}`)
+        .order('idconversa', { ascending: false }),
+    ]);
 
+    const { data: solData, error } = solRes;
     if (error) {
       setQueryError(error.message);
       setLoading(false);
       return;
     }
-    if (!solData || solData.length === 0) {
+    // Sem a migration 20261205 a tabela não existe: o Chat segue só com os aluguéis.
+    const convData: any[] = convRes.error ? [] : convRes.data || [];
+    const sols: any[] = solData || [];
+    if (sols.length === 0 && convData.length === 0) {
       setSolicitacoes([]);
+      setConversas([]);
       setLoading(false);
       return;
     }
 
     const itemIds = Array.from(
-      new Set(solData.map((s: any) => s.iditem).filter((id: any) => id !== null && id !== undefined))
+      new Set(
+        [...sols.map((s: any) => s.iditem), ...convData.map((c: any) => c.iditem)].filter(
+          (id: any) => id !== null && id !== undefined
+        )
+      )
     );
     const userIds = Array.from(
       new Set([
-        ...solData.map((s: any) => s.idlocador),
-        ...solData.map((s: any) => s.idlocatario),
+        ...sols.map((s: any) => s.idlocador),
+        ...sols.map((s: any) => s.idlocatario),
+        ...convData.map((c: any) => c.idlocador),
+        ...convData.map((c: any) => c.idinteressado),
       ])
     );
+    const convIds = convData.map((c: any) => c.idconversa);
 
-    const [itemsRes, usersRes, fotosRes, avalsRes] = await Promise.all([
+    const [itemsRes, usersRes, fotosRes, avalsRes, msgConvRes] = await Promise.all([
       itemIds.length > 0 ? supabase.from('item').select('iditem, nome').in('iditem', itemIds) : Promise.resolve({ data: [] }),
       supabase.from('perfil_publico').select('id, fullName, avatar_url').in('id', userIds),
       itemIds.length > 0 ? supabase.from('fotoitem').select('iditem, url_foto').in('iditem', itemIds) : Promise.resolve({ data: [] }),
       supabase.from('avaliacao').select('idsolicitacao').eq('idavaliador', profile.id),
+      convIds.length > 0
+        ? supabase.from('mensagem_conversa').select('idconversa').in('idconversa', convIds)
+        : Promise.resolve({ data: [] }),
     ]);
 
-    const solReais = solData.filter((s: any) => !s.eh_moderacao && s.status !== 'moderacao');
+    conversasComMensagem.current = new Set((msgConvRes.data || []).map((m: any) => Number(m.idconversa)));
+    setConversas(
+      convData.map((c: any) => ({
+        ...c,
+        item: {
+          nome: itemsRes.data?.find((i: any) => i.iditem === c.iditem)?.nome ?? '—',
+          foto_url: fotosRes.data?.find((f: any) => f.iditem === c.iditem)?.url_foto,
+        },
+        locador_user: usersRes.data?.find((u: any) => u.id === c.idlocador) ?? null,
+        interessado_user: usersRes.data?.find((u: any) => u.id === c.idinteressado) ?? null,
+      }))
+    );
+
+    const solReais = sols.filter((s: any) => !s.eh_moderacao && s.status !== 'moderacao');
     const merged: Solicitacao[] = solReais.map((s: any) => ({
       ...s,
       item: {
@@ -218,8 +275,19 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements }: 
     ouvirSolicitacoes(solChannel, profile.id, () => load(true));
     solChannel.subscribe();
 
+    // Conversas antes do aluguel: conversa nova, encerrada ou com a primeira mensagem.
+    const convChannel = supabase
+      .channel(`chat-conversas-${profile.id}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'conversa_item' }, () => load(true))
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'mensagem_conversa' }, (payload) => {
+        const idconversa = Number((payload.new as any)?.idconversa);
+        if (!conversasComMensagem.current.has(idconversa)) load(true);
+      })
+      .subscribe();
+
     return () => {
       supabase.removeChannel(solChannel);
+      supabase.removeChannel(convChannel);
     };
   }, [profile?.id, load]);
 
@@ -267,74 +335,141 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements }: 
         : s.idlocatario === profile.id && s.idlocador === otherId
     );
     const sorted = [...filtered].sort((a, b) => a.idsolicitacao - b.idsolicitacao);
-    setSelectedConversa((prev) => (prev ? { ...prev, solicitacoes: sorted } : null));
-  }, [solicitacoes]); // eslint-disable-line react-hooks/exhaustive-deps
+    const convs = conversas
+      .filter((c) =>
+        myRole === 'locador'
+          ? c.idlocador === profile.id && c.idinteressado === otherId
+          : c.idinteressado === profile.id && c.idlocador === otherId
+      )
+      .sort((a, b) => a.idconversa - b.idconversa);
+    setSelectedConversa((prev) => (prev ? { ...prev, solicitacoes: sorted, conversas: convs } : null));
+  }, [solicitacoes, conversas]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Mensagens + Realtime ao abrir conversa ─────────────────────────────────
+  // Junta as mensagens dos aluguéis (mensagem) e das conversas antes do aluguel
+  // (mensagem_conversa) com a mesma pessoa, em ordem de envio.
   useEffect(() => {
     if (!selectedConversa) {
       setMensagens([]);
       return;
     }
     const solIds = selectedConversa.solicitacoes.map((s) => s.idsolicitacao);
-    if (solIds.length === 0) return;
+    const convIds = selectedConversa.conversas.map((c) => c.idconversa);
+    if (solIds.length === 0 && convIds.length === 0) return;
 
-    supabase
-      .from('mensagem')
-      .select('idmensagem, idsolicitacao, idremetente, conteudo, criado_em')
-      .in('idsolicitacao', solIds)
-      .order('criado_em', { ascending: true })
-      .order('idmensagem', { ascending: true })
-      .then(({ data }) =>
-        setMensagens(ordenarMensagensCronologicamente((data as Mensagem[]) || []))
-      );
-
-    const channels = solIds.map((solId) =>
-      supabase
-        .channel(`chat-sol-${solId}`)
-        .on(
-          'postgres_changes',
-          { event: 'INSERT', schema: 'public', table: 'mensagem', filter: `idsolicitacao=eq.${solId}` },
-          (payload) => {
-            const nova = payload.new as Mensagem;
-            setMensagens((prev) => ordenarMensagensCronologicamente([...prev, nova]));
-          }
-        )
-        .subscribe()
+    Promise.all([
+      solIds.length > 0
+        ? supabase
+            .from('mensagem')
+            .select('idmensagem, idsolicitacao, idremetente, conteudo, criado_em')
+            .in('idsolicitacao', solIds)
+        : Promise.resolve({ data: [] as Mensagem[] }),
+      convIds.length > 0
+        ? supabase
+            .from('mensagem_conversa')
+            .select('idmensagem, idconversa, idremetente, conteudo, criado_em')
+            .in('idconversa', convIds)
+        : Promise.resolve({ data: [] as Mensagem[] }),
+    ]).then(([doAluguel, daConversa]) =>
+      setMensagens(
+        ordenarMensagensCronologicamente([
+          ...((doAluguel.data as Mensagem[]) || []),
+          ...((daConversa.data as Mensagem[]) || []),
+        ])
+      )
     );
+
+    const adicionar = (payload: { new: unknown }) => {
+      const nova = payload.new as Mensagem;
+      setMensagens((prev) => ordenarMensagensCronologicamente([...prev, nova]));
+    };
+    const channels = [
+      ...solIds.map((solId) =>
+        supabase
+          .channel(`chat-sol-${solId}`)
+          .on(
+            'postgres_changes',
+            { event: 'INSERT', schema: 'public', table: 'mensagem', filter: `idsolicitacao=eq.${solId}` },
+            adicionar
+          )
+          .subscribe()
+      ),
+      ...convIds.map((convId) =>
+        supabase
+          .channel(`chat-conversa-${convId}`)
+          .on(
+            'postgres_changes',
+            { event: 'INSERT', schema: 'public', table: 'mensagem_conversa', filter: `idconversa=eq.${convId}` },
+            adicionar
+          )
+          .subscribe()
+      ),
+    ];
 
     return () => {
       channels.forEach((ch) => supabase.removeChannel(ch));
     };
-  }, [selectedConversa?.otherId, selectedConversa?.myRole, selectedConversa?.solicitacoes.length]);
+  }, [
+    selectedConversa?.otherId,
+    selectedConversa?.myRole,
+    selectedConversa?.solicitacoes.length,
+    selectedConversa?.conversas.length,
+  ]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [mensagens]);
 
   // ── Agrupamentos por aba ────────────────────────────────────────────────────
+  // O anunciante só vê a conversa antes do aluguel depois da primeira mensagem
+  // (abrir a conversa sem escrever nada não aparece para ele).
   const pedidos = useMemo(
-    () => groupByOther(solicitacoes.filter((s) => s.idlocador === profile?.id), 'locador'),
-    [solicitacoes, profile?.id]
+    () =>
+      profile?.id
+        ? groupByOther(
+            solicitacoes,
+            conversas.filter((c) => conversasComMensagem.current.has(c.idconversa)),
+            profile.id,
+            'locador'
+          )
+        : [],
+    [solicitacoes, conversas, profile?.id]
   );
 
   const requisicoes = useMemo(
-    () => groupByOther(solicitacoes.filter((s) => s.idlocatario === profile?.id), 'locatario'),
-    [solicitacoes, profile?.id]
+    () => (profile?.id ? groupByOther(solicitacoes, conversas, profile.id, 'locatario') : []),
+    [solicitacoes, conversas, profile?.id]
   );
 
   const openConversa = (group: ConversaGroup) => {
     const sorted = [...group.solicitacoes].sort((a, b) => a.idsolicitacao - b.idsolicitacao);
+    const convs = [...group.conversas].sort((a, b) => a.idconversa - b.idconversa);
     setSelectedConversa({
       otherId: group.otherId,
       otherUser: group.otherUser,
       myRole: group.myRole,
       solicitacoes: sorted,
+      conversas: convs,
     });
     setActionError(null);
     setActionSuccess(null);
     setMsgInput('');
   };
+
+  // Abre a conversa criada pelo botão "Conversar" da tela do item.
+  useEffect(() => {
+    const alvo = Number(sessionStorage.getItem(CHAVE_ABRIR_CONVERSA));
+    if (!alvo || loading || !profile?.id) return;
+    const conversa = conversas.find((c) => c.idconversa === alvo);
+    if (!conversa) return;
+    sessionStorage.removeItem(CHAVE_ABRIR_CONVERSA);
+    const souInteressado = conversa.idinteressado === profile.id;
+    const outro = souInteressado ? conversa.idlocador : conversa.idinteressado;
+    const grupo = (souInteressado ? requisicoes : pedidos).find((g) => g.otherId === outro);
+    if (!grupo) return;
+    setActiveTab(souInteressado ? 'requisicoes' : 'pedidos');
+    openConversa(grupo);
+  }, [loading, conversas, pedidos, requisicoes, profile?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Abre a conversa do aluguel escolhido na tela Histórico ("Abrir conversa").
   useEffect(() => {
@@ -623,10 +758,8 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements }: 
     const texto = msgInput.trim();
     if (!texto || !selectedConversa || !profile?.id || sendingMsg) return;
 
-    const solsDesc = [...selectedConversa.solicitacoes].sort(
-      (a, b) => b.idsolicitacao - a.idsolicitacao
-    );
-    const targetSol = solsDesc.find((s) => STATUS_CHAT_ATIVO.has(s.status)) ?? solsDesc[0];
+    const destino = destinoDaMensagem(selectedConversa.solicitacoes, selectedConversa.conversas);
+    if (!destino) return;
 
     const textoCensurado = censurarTexto(texto);
     setSendingMsg(true);
@@ -634,11 +767,22 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements }: 
     setActionSuccess(null);
     setMsgInput('');
 
-    const { data: novaMsg, error } = await supabase
-      .from('mensagem')
-      .insert({ idsolicitacao: targetSol.idsolicitacao, idremetente: profile.id, conteudo: textoCensurado })
-      .select('idmensagem, idsolicitacao, idremetente, conteudo, criado_em')
-      .single();
+    const { data: novaMsg, error } =
+      destino.tipo === 'aluguel'
+        ? await supabase
+            .from('mensagem')
+            .insert({ idsolicitacao: destino.idsolicitacao, idremetente: profile.id, conteudo: textoCensurado })
+            .select('idmensagem, idsolicitacao, idremetente, conteudo, criado_em')
+            .single()
+        : await supabase
+            .from('mensagem_conversa')
+            .insert({ idconversa: destino.idconversa, idremetente: profile.id, conteudo: textoCensurado })
+            .select('idmensagem, idconversa, idremetente, conteudo, criado_em')
+            .single();
+
+    if (!error && destino.tipo === 'conversa') {
+      conversasComMensagem.current.add(destino.idconversa);
+    }
 
     if (error) {
       setMsgInput(texto);
@@ -665,9 +809,17 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements }: 
      Tela de detalhe da conversa
   ══════════════════════════════════════════════════════════════════════════ */
   if (selectedConversa) {
-    const { otherUser, myRole, solicitacoes: convSols } = selectedConversa;
-    const chatAtivo = convSols.some((s) => STATUS_CHAT_ATIVO.has(s.status));
-    const canChat = chatAtivo;
+    const { otherUser, myRole, solicitacoes: convSols, conversas: convConversas } = selectedConversa;
+    // Aberto enquanto houver aluguel em andamento ou conversa antes do aluguel aberta.
+    const canChat = destinoDaMensagem(convSols, convConversas) !== null;
+    const papelDoOutro =
+      myRole === 'locador' ? (convSols.length > 0 ? 'Locatário' : 'Interessado') : 'Locador';
+    const resumoConversa = [
+      convSols.length > 0 ? `${convSols.length} ${convSols.length === 1 ? 'aluguel' : 'aluguéis'}` : null,
+      convConversas.length > 0 ? `conversa sobre ${convConversas[convConversas.length - 1].item?.nome ?? 'o item'}` : null,
+    ]
+      .filter(Boolean)
+      .join(' · ');
 
     return (
       <div className="fixed top-0 left-0 right-0 bottom-16 bg-gray-50 flex flex-col">
@@ -688,11 +840,10 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements }: 
               </span>
             )}
           </div>
-          <div className="flex-1">
+          <div className="flex-1 min-w-0">
             <h2 className="text-sm font-bold text-gray-900">{otherUser?.fullName || 'Usuário'}</h2>
-            <p className="text-xs text-gray-500">
-              {myRole === 'locador' ? 'Locatário' : 'Locador'} · {convSols.length}{' '}
-              {convSols.length === 1 ? 'aluguel' : 'aluguéis'}
+            <p className="text-xs text-gray-500 truncate">
+              {papelDoOutro} · {resumoConversa}
             </p>
           </div>
         </header>
@@ -723,8 +874,45 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements }: 
 
         {/* Área de scroll */}
         <div className="flex-1 overflow-y-auto">
-          {/* Cards de cada solicitação (mais antigos no topo) */}
+          {/* Cards das conversas antes do aluguel e de cada solicitação (mais antigos no topo) */}
           <div className="p-4 space-y-3">
+            {convConversas.map((c) => {
+              const aberta = conversaAberta(c);
+              return (
+                <div
+                  key={`conversa-${c.idconversa}`}
+                  className="bg-white rounded-2xl border border-gray-200 shadow-sm px-4 py-3"
+                >
+                  <div className="flex items-center gap-3">
+                    <div className="w-12 h-12 rounded-xl bg-gray-100 flex-shrink-0 overflow-hidden">
+                      {c.item?.foto_url && (
+                        <img src={c.item.foto_url} alt="Item" className="w-full h-full object-cover" />
+                      )}
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-bold text-gray-900 truncate">{c.item?.nome}</p>
+                      <p className="text-xs text-gray-500 mt-0.5">
+                        Conversa antes do aluguel · desde {new Date(c.criado_em).toLocaleDateString('pt-BR')}
+                      </p>
+                    </div>
+                    <span
+                      className={`text-[10px] font-bold px-2.5 py-1 rounded-full flex-shrink-0 ${
+                        aberta ? 'text-blue-700 bg-blue-50' : 'text-gray-500 bg-gray-100'
+                      }`}
+                    >
+                      {aberta ? 'Aberta' : 'Encerrada'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-gray-500 mt-2">
+                    {aberta
+                      ? myRole === 'locatario'
+                        ? 'Tire suas dúvidas aqui. Para alugar, volte ao anúncio e toque em Solicitar.'
+                        : 'Pergunta sobre o seu anúncio. Ainda não há pedido de aluguel.'
+                      : 'Encerrada depois da devolução do aluguel ou da exclusão do anúncio.'}
+                  </p>
+                </div>
+              );
+            })}
             {convSols.map((sol) => {
               const isLocador = myRole === 'locador';
               const isResponding = responding === sol.idsolicitacao;
@@ -1112,12 +1300,22 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements }: 
             )}
             {(() => {
               const gruposDia = agruparMensagensPorDia(mensagens);
-              const solItemMap = new Map(
-                convSols.map((s) => [s.idsolicitacao, s.item?.nome || `Solicitação #${s.idsolicitacao}`])
-              );
-              const mostrarVinculoItem = convSols.length > 1;
+              // Cada mensagem pertence a um aluguel (s<id>) ou a uma conversa antes do aluguel (c<id>).
+              const vinculoDe = (m: Mensagem) =>
+                m.idconversa != null ? `c${m.idconversa}` : `s${m.idsolicitacao}`;
+              const itemPorVinculo = new Map<string, string>([
+                ...convSols.map((s): [string, string] => [
+                  `s${s.idsolicitacao}`,
+                  s.item?.nome || `Solicitação #${s.idsolicitacao}`,
+                ]),
+                ...convConversas.map((c): [string, string] => [
+                  `c${c.idconversa}`,
+                  `${c.item?.nome || 'Item'} · antes do aluguel`,
+                ]),
+              ]);
+              const mostrarVinculoItem = convSols.length + convConversas.length > 1;
               let ultimoRemetente: number | null = null;
-              let ultimaSolicitacao: number | null = null;
+              let ultimoVinculo: string | null = null;
 
               return gruposDia.map((grupo) => (
                 <div key={grupo.diaKey} className="space-y-2">
@@ -1129,18 +1327,19 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements }: 
 
                   {grupo.mensagens.map((msg) => {
                     const isOwn = msg.idremetente === profile?.id;
+                    const vinculo = vinculoDe(msg);
                     const mudouRemetente = ultimoRemetente !== msg.idremetente;
-                    const mudouSolicitacao = mostrarVinculoItem && ultimaSolicitacao !== msg.idsolicitacao;
+                    const mudouSolicitacao = mostrarVinculoItem && ultimoVinculo !== vinculo;
                     ultimoRemetente = msg.idremetente;
-                    ultimaSolicitacao = msg.idsolicitacao;
+                    ultimoVinculo = vinculo;
 
                     const remetenteNome = isOwn ? 'Você' : otherUser?.fullName || 'Usuário';
-                    const itemVinculado = solItemMap.get(msg.idsolicitacao);
+                    const itemVinculado = itemPorVinculo.get(vinculo);
                     const enviadoLabel = formatarDataHoraEnvio(msg.criado_em);
                     const enviadoTooltip = formatarDataHoraCompleta(msg.criado_em);
 
                     return (
-                      <div key={msg.idmensagem} className={`flex flex-col ${isOwn ? 'items-end' : 'items-start'}`}>
+                      <div key={chaveMensagem(msg)} className={`flex flex-col ${isOwn ? 'items-end' : 'items-start'}`}>
                         {(mudouRemetente || mudouSolicitacao) && (
                           <div className="flex items-center gap-1.5 mb-1 px-1 text-[11px] text-gray-500">
                             <span className="font-semibold">{remetenteNome}</span>
@@ -1180,7 +1379,13 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements }: 
         <div className="flex-shrink-0 bg-white border-t border-gray-200 px-3 py-2.5 flex gap-2 items-center">
           <input
             type="text"
-            placeholder={canChat ? 'Digite uma mensagem...' : 'Sem aluguel ativo'}
+            placeholder={
+              canChat
+                ? 'Digite uma mensagem...'
+                : convConversas.length > 0
+                ? 'Conversa encerrada'
+                : 'Sem aluguel ativo'
+            }
             disabled={!canChat || sendingMsg}
             value={msgInput}
             onChange={(e) => setMsgInput(e.target.value)}
@@ -1444,20 +1649,26 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements }: 
           </p>
           <p className="text-sm mt-1 text-gray-400">
             {activeTab === 'pedidos'
-              ? 'Quando alguém solicitar um de seus itens, aparecerá aqui.'
-              : 'Quando você solicitar um item, aparecerá aqui.'}
+              ? 'Quando alguém pedir ou perguntar sobre um dos seus itens, aparecerá aqui.'
+              : 'Quando você pedir um item ou tocar em Conversar num anúncio, aparecerá aqui.'}
           </p>
         </div>
       ) : (
         <div className="divide-y divide-gray-100">
           {currentList.map((conv) => {
             const newest = conv.solicitacoes[0];
-            const st = STATUS_ALUGUEL_CONFIG[newest.status] ?? {
-              label: newest.status,
-              color: 'text-gray-500',
-              bg: 'bg-gray-100',
-            };
-            const extraCount = conv.solicitacoes.length - 1;
+            const conversaRecente = conv.conversas[0];
+            const st = newest
+              ? STATUS_ALUGUEL_CONFIG[newest.status] ?? {
+                  label: newest.status,
+                  color: 'text-gray-500',
+                  bg: 'bg-gray-100',
+                }
+              : conversaAberta(conversaRecente)
+              ? { label: 'Conversa antes do aluguel', color: 'text-blue-600', bg: 'bg-blue-50' }
+              : { label: 'Conversa encerrada', color: 'text-gray-500', bg: 'bg-gray-100' };
+            const extraCount = newest ? conv.solicitacoes.length - 1 : 0;
+            const temPerguntaAberta = !!newest && conv.conversas.some(conversaAberta);
 
             return (
               <button
@@ -1489,16 +1700,19 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements }: 
                       {conv.otherUser?.fullName || 'Usuário'}
                     </h3>
                     <span className="text-[10px] text-gray-400 flex-shrink-0 ml-2">
-                      {fmtDate(newest.data_inicio_prevista)}
+                      {newest
+                        ? fmtDate(newest.data_inicio_prevista)
+                        : new Date(conversaRecente.criado_em).toLocaleDateString('pt-BR')}
                     </span>
                   </div>
                   <p className="text-xs text-gray-600 truncate">
-                    {newest.item?.nome}
+                    {newest ? newest.item?.nome : conversaRecente.item?.nome}
                     {extraCount > 0 && (
                       <span className="text-gray-400 ml-1">
                         +{extraCount} {extraCount === 1 ? 'aluguel' : 'aluguéis'}
                       </span>
                     )}
+                    {temPerguntaAberta && <span className="text-blue-600 ml-1">· conversa aberta</span>}
                   </p>
                   <p className={`text-[10px] mt-1 font-semibold ${st.color}`}>● {st.label}</p>
                 </div>

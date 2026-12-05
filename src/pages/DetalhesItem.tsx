@@ -11,6 +11,8 @@ import {
 } from "../lib/aluguel";
 import { censurarTexto } from "../lib/censura";
 import AvaliacoesUsuario from "../components/AvaliacoesUsuario";
+import { abrirConversaItem, CHAVE_ABRIR_CONVERSA } from "../lib/conversas";
+import { avisar } from "../lib/dialogo";
 import { ArrowLeft, Star, MessageSquare, Package, ShoppingBag, ChevronLeft, ChevronRight, CheckCircle, XCircle, Calendar } from "lucide-react";
 
 interface DetalhesProps {
@@ -128,6 +130,21 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat }: DetalhesProps
   const [aluguel, setAluguel] = useState({ inicio: "", fim: "", observacoes: "" });
   const [sending, setSending] = useState(false);
   const [sendMsg, setSendMsg] = useState<{ type: "success" | "error"; text: string } | null>(null);
+  const [abrindoConversa, setAbrindoConversa] = useState(false);
+
+  // Conversa antes do aluguel (#184): abre (ou reaproveita) e leva ao Chat já nela.
+  const handleConversar = async () => {
+    if (abrindoConversa || !item) return;
+    setAbrindoConversa(true);
+    const resultado = await abrirConversaItem(item.iditem);
+    setAbrindoConversa(false);
+    if (!resultado.ok) {
+      await avisar({ titulo: "Não foi possível abrir a conversa", mensagem: resultado.mensagem, tom: "erro" });
+      return;
+    }
+    sessionStorage.setItem(CHAVE_ABRIR_CONVERSA, String(resultado.idconversa));
+    onGoToChat?.();
+  };
 
   useEffect(() => {
     const load = async () => {
@@ -493,28 +510,41 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat }: DetalhesProps
                 })()}
 
                 {/* Proprietário */}
-                <div className="flex items-center justify-between border rounded-xl p-3 flex-shrink-0">
-                  <div className="flex items-center gap-2.5">
+                <div className="flex items-center justify-between gap-2 border rounded-xl p-3 flex-shrink-0">
+                  <div className="flex items-center gap-2.5 min-w-0">
                     <div className="w-9 h-9 rounded-full bg-blue-600 flex items-center justify-center flex-shrink-0">
                       <svg className="w-5 h-5 text-white" fill="currentColor" viewBox="0 0 24 24">
                         <path d="M12 12c2.7 0 4.8-2.1 4.8-4.8S14.7 2.4 12 2.4 7.2 4.5 7.2 7.2 9.3 12 12 12zm0 2.4c-3.2 0-9.6 1.6-9.6 4.8v2.4h19.2v-2.4c0-3.2-6.4-4.8-9.6-4.8z" />
                       </svg>
                     </div>
-                    <div>
-                      <p className="font-semibold text-gray-900 text-sm">{owner?.fullName || "—"}</p>
+                    <div className="min-w-0">
+                      <p className="font-semibold text-gray-900 text-sm truncate">{owner?.fullName || "—"}</p>
                       <p className="text-xs text-gray-500">Proprietário</p>
                     </div>
                   </div>
-                  {user?.id !== item.idlocador && item.disponivel !== false && !removido && (
-                    <button
-                      onClick={() => { setShowAluguel(true); setSendMsg(null); }}
-                      title="Solicitar aluguel e conversar com o proprietário"
-                      className="px-3 py-2 rounded-xl bg-blue-600 text-white text-xs font-semibold flex items-center gap-1.5 hover:bg-blue-700 transition"
-                    >
-                      <MessageSquare className="w-3.5 h-3.5" />
-                      <span>Solicitar</span>
-                    </button>
-                  )}
+                  <div className="flex items-center gap-2 flex-shrink-0">
+                    {user?.id && user.id !== item.idlocador && !removido && (
+                      <button
+                        onClick={handleConversar}
+                        disabled={abrindoConversa}
+                        title="Tirar dúvidas com o anunciante antes de alugar"
+                        className="px-3 py-2 rounded-xl border border-blue-600 text-blue-600 text-xs font-semibold flex items-center gap-1.5 hover:bg-blue-50 transition disabled:opacity-50"
+                      >
+                        <MessageSquare className="w-3.5 h-3.5" />
+                        <span>{abrindoConversa ? "Abrindo..." : "Conversar"}</span>
+                      </button>
+                    )}
+                    {user?.id !== item.idlocador && item.disponivel !== false && !removido && (
+                      <button
+                        onClick={() => { setShowAluguel(true); setSendMsg(null); }}
+                        title="Solicitar aluguel"
+                        className="px-3 py-2 rounded-xl bg-blue-600 text-white text-xs font-semibold flex items-center gap-1.5 hover:bg-blue-700 transition"
+                      >
+                        <ShoppingBag className="w-3.5 h-3.5" />
+                        <span>Solicitar</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 {/* Descrição */}

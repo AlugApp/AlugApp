@@ -16,7 +16,7 @@ Gestão de testes do projeto (EAP 3.5 · Épico 10 · seção "Resultados de Tes
 
 - **Planos**: Testes Internos (Sprint 04), Alfa (Sprint 05), Beta (Sprint 07)
 - **Suítes (cenários)**: 01 Cadastro e perfil · 02 Autenticação e segurança · 03 Anúncios · 04 Catálogo e busca · 05 Fluxo de aluguel · 06 Chat e notificações · 07 Dashboard · 08 Administração · 09 Android e RNFs · 10 Automatizados
-- **Casos**: `CT-001…CT-048` (manuais, funcionais) e `AUT-001…AUT-034` (automatizados, unitários/componente)
+- **Casos**: `CT-001…CT-049` (manuais, funcionais) e `AUT-001…AUT-088` (automatizados, unitários/componente)
 
 ## Comandos
 
