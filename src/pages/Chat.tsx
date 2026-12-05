@@ -37,9 +37,26 @@ import {
   ExternalLink,
   XCircle,
   ShieldCheck,
+  Bell,
+  BellOff,
+  EllipsisVertical,
+  Trash2,
 } from 'lucide-react';
 import ModeracaoChat, { CanalModeracao } from './ModeracaoChat';
-import { confirmar } from '../lib/dialogo';
+import { avisar, confirmar } from '../lib/dialogo';
+import {
+  CONFIRMACAO_APAGAR_CONVERSA,
+  MENSAGEM_NAO_APAGA_COM_ALUGUEL,
+  PreferenciaConversa,
+  apagarConversa,
+  carregarPreferencias,
+  conversaVisivel,
+  conversasDepoisDeApagar,
+  mensagensDepoisDeApagar,
+  silenciarConversa,
+  solicitacoesDepoisDeApagar,
+  temAluguelEmAberto,
+} from '../lib/conversaPreferencia';
 import Cabecalho from '../components/Cabecalho';
 import { LIMITES_TEXTO } from '../lib/limites';
 
@@ -172,6 +189,11 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements }: 
   const [reviewSending, setReviewSending] = useState(false);
   const [reviewError, setReviewError] = useState<string | null>(null);
 
+  // Apagar e silenciar conversa (#199): preferências por pessoa.
+  const [prefs, setPrefs] = useState<Map<number, PreferenciaConversa>>(new Map());
+  const [prefsDisponivel, setPrefsDisponivel] = useState(false);
+  const [menuConversa, setMenuConversa] = useState(false);
+
   // ── Carregar todas as solicitações ─────────────────────────────────────────
   const load = useCallback(async (silent = false) => {
     if (!profile?.id) return;
@@ -292,6 +314,31 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements }: 
       supabase.removeChannel(convChannel);
     };
   }, [profile?.id, load]);
+
+  // Preferências das conversas (#199). A conversa apagada reaparece quando o
+  // banco desliga "oculta" (mensagem, pedido ou conversa nova).
+  const carregarPrefs = useCallback(async () => {
+    if (!profile?.id) return;
+    const r = await carregarPreferencias(profile.id);
+    setPrefsDisponivel(r.disponivel);
+    setPrefs(r.porPessoa);
+  }, [profile?.id]);
+
+  useEffect(() => {
+    if (!profile?.id) return;
+    carregarPrefs();
+    const prefsChannel = supabase
+      .channel(`chat-preferencias-${profile.id}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'conversa_preferencia', filter: `idusuario=eq.${profile.id}` },
+        () => carregarPrefs()
+      )
+      .subscribe();
+    return () => {
+      supabase.removeChannel(prefsChannel);
+    };
+  }, [profile?.id, carregarPrefs]);
 
   // Canais de moderação visíveis: o próprio (usuário comum) ou todos (admin).
   const loadModeracao = useCallback(async () => {
@@ -456,6 +503,7 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements }: 
     setActionError(null);
     setActionSuccess(null);
     setMsgInput('');
+    setMenuConversa(false);
   };
 
   // Abre a conversa criada pelo botão "Conversar" da tela do item.
@@ -487,6 +535,56 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements }: 
     setActiveTab(souLocador ? 'pedidos' : 'requisicoes');
     openConversa(grupo);
   }, [loading, solicitacoes, pedidos, requisicoes, profile?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ── Apagar e silenciar (#199) ───────────────────────────────────────────────
+  const guardarPref = (pref: PreferenciaConversa) =>
+    setPrefs((prev) => new Map(prev).set(pref.idoutro, pref));
+
+  const handleApagarConversa = async () => {
+    if (!selectedConversa || !profile?.id) return;
+    setMenuConversa(false);
+    if (temAluguelEmAberto(selectedConversa.solicitacoes)) {
+      await avisar({ titulo: 'Não dá para apagar agora', mensagem: MENSAGEM_NAO_APAGA_COM_ALUGUEL, tom: 'erro' });
+      return;
+    }
+    const confirmou = await confirmar({
+      titulo: 'Apagar esta conversa?',
+      mensagem: CONFIRMACAO_APAGAR_CONVERSA,
+      textoConfirmar: 'Apagar',
+      tom: 'perigo',
+    });
+    if (!confirmou) return;
+    const resultado = await apagarConversa(profile.id, selectedConversa.otherId);
+    if (!resultado.ok) {
+      await avisar({ titulo: 'Não foi possível apagar', mensagem: resultado.mensagem, tom: 'erro' });
+      return;
+    }
+    guardarPref(resultado.preferencia);
+    setSelectedConversa(null);
+    await avisar({
+      titulo: 'Conversa apagada',
+      mensagem: 'Ela volta para a lista se chegar mensagem ou pedido novo, só com o que for novo.',
+      tom: 'sucesso',
+    });
+  };
+
+  const handleSilenciarConversa = async () => {
+    if (!selectedConversa || !profile?.id) return;
+    setMenuConversa(false);
+    const silenciar = !prefs.get(selectedConversa.otherId)?.silenciada;
+    const resultado = await silenciarConversa(profile.id, selectedConversa.otherId, silenciar);
+    if (!resultado.ok) {
+      setActionError(resultado.mensagem);
+      return;
+    }
+    guardarPref(resultado.preferencia);
+    setActionError(null);
+    setActionSuccess(
+      silenciar
+        ? 'Conversa silenciada: você não recebe mais aviso de mensagem nova desta pessoa.'
+        : 'Pronto: os avisos de mensagem nova desta pessoa voltaram.'
+    );
+  };
 
   // ── Ações de status ─────────────────────────────────────────────────────────
   const applyStatus = (id: number, novoStatus: string, extra?: Partial<Solicitacao>) => {
@@ -811,9 +909,14 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements }: 
      Tela de detalhe da conversa
   ══════════════════════════════════════════════════════════════════════════ */
   if (selectedConversa) {
-    const { otherUser, myRole, solicitacoes: convSols, conversas: convConversas } = selectedConversa;
+    const { otherUser, myRole, solicitacoes: todasSols, conversas: todasConversas } = selectedConversa;
     // Aberto enquanto houver aluguel em andamento ou conversa antes do aluguel aberta.
-    const canChat = destinoDaMensagem(convSols, convConversas) !== null;
+    const canChat = destinoDaMensagem(todasSols, todasConversas) !== null;
+    // Conversa apagada (#199): mostra só o que veio depois.
+    const pref = prefs.get(selectedConversa.otherId);
+    const convSols = solicitacoesDepoisDeApagar(todasSols, pref);
+    const convConversas = conversasDepoisDeApagar(todasConversas, pref);
+    const mensagensVisiveis = mensagensDepoisDeApagar(mensagens, pref);
     const papelDoOutro =
       myRole === 'locador' ? (convSols.length > 0 ? 'Locatário' : 'Interessado') : 'Locador';
     const resumoConversa = [
@@ -844,11 +947,57 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements }: 
             )}
           </div>
           <div className="flex-1 min-w-0">
-            <h2 className="text-sm font-bold text-gray-900">{otherUser?.fullName || 'Usuário'}</h2>
+            <h2 className="text-sm font-bold text-gray-900 flex items-center gap-1.5">
+              <span className="truncate">{otherUser?.fullName || 'Usuário'}</span>
+              {pref?.silenciada && <BellOff className="w-3.5 h-3.5 text-gray-400 flex-shrink-0" aria-label="Conversa silenciada" />}
+            </h2>
             <p className="text-xs text-gray-500 truncate">
-              {papelDoOutro} · {resumoConversa}
+              {papelDoOutro}{resumoConversa ? ` · ${resumoConversa}` : ''}
             </p>
           </div>
+          {prefsDisponivel && (
+            <div className="relative flex-shrink-0">
+              <button
+                onClick={() => setMenuConversa((aberto) => !aberto)}
+                aria-label="Opções da conversa"
+                aria-haspopup="menu"
+                aria-expanded={menuConversa}
+                className="p-2 hover:bg-gray-100 rounded-full"
+              >
+                <EllipsisVertical className="w-5 h-5 text-gray-600" />
+              </button>
+              {menuConversa && (
+                <>
+                  <div className="fixed inset-0 z-20" onClick={() => setMenuConversa(false)} aria-hidden="true" />
+                  <div role="menu" className="absolute right-0 top-full mt-1 z-30 w-64 bg-white rounded-xl shadow-lg border border-gray-100 py-1">
+                    <button
+                      role="menuitem"
+                      onClick={handleSilenciarConversa}
+                      className="w-full flex items-center gap-2.5 px-4 py-2.5 text-sm text-gray-700 hover:bg-gray-50 text-left"
+                    >
+                      {pref?.silenciada ? <Bell className="w-4 h-4 text-gray-500" /> : <BellOff className="w-4 h-4 text-gray-500" />}
+                      {pref?.silenciada ? 'Voltar a avisar' : 'Silenciar conversa'}
+                    </button>
+                    <button
+                      role="menuitem"
+                      onClick={handleApagarConversa}
+                      className="w-full flex items-start gap-2.5 px-4 py-2.5 text-sm text-red-600 hover:bg-red-50 text-left"
+                    >
+                      <Trash2 className="w-4 h-4 mt-0.5 flex-shrink-0" />
+                      <span>
+                        Apagar conversa
+                        {temAluguelEmAberto(todasSols) && (
+                          <span className="block text-[11px] text-gray-500 font-normal">
+                            Só depois que o pedido ou o aluguel terminar
+                          </span>
+                        )}
+                      </span>
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
         </header>
 
         {actionError && (
@@ -1296,13 +1445,18 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements }: 
 
           {/* Balões de mensagens hierarquizados por dia e horário de envio */}
           <div className="px-4 py-3 space-y-3">
-            {mensagens.length === 0 && (
+            {pref?.apagada_em && (
+              <p className="text-center text-[11px] text-gray-400">
+                Você apagou esta conversa em {new Date(pref.apagada_em).toLocaleDateString('pt-BR')}. O que veio antes não aparece mais aqui.
+              </p>
+            )}
+            {mensagensVisiveis.length === 0 && (
               <p className="text-center text-xs text-gray-400 py-4">
                 {canChat ? 'Nenhuma mensagem ainda. Diga olá!' : 'Sem mensagens nesta conversa.'}
               </p>
             )}
             {(() => {
-              const gruposDia = agruparMensagensPorDia(mensagens);
+              const gruposDia = agruparMensagensPorDia(mensagensVisiveis);
               // Cada mensagem pertence a um aluguel (s<id>) ou a uma conversa antes do aluguel (c<id>).
               const vinculoDe = (m: Mensagem) =>
                 m.idconversa != null ? `c${m.idconversa}` : `s${m.idsolicitacao}`;
@@ -1554,9 +1708,12 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements }: 
   /* ══════════════════════════════════════════════════════════════════════════
      Lista de conversas
   ══════════════════════════════════════════════════════════════════════════ */
-  const currentList = activeTab === 'pedidos' ? pedidos : requisicoes;
-  const pedidosBadge = pedidos.filter((c) => c.needsAction).length;
-  const reqBadge = requisicoes.filter((c) => c.needsAction).length;
+  // Conversas apagadas (#199) somem da lista até chegar novidade.
+  const pedidosVisiveis = pedidos.filter((c) => conversaVisivel(prefs.get(c.otherId)));
+  const requisicoesVisiveis = requisicoes.filter((c) => conversaVisivel(prefs.get(c.otherId)));
+  const currentList = activeTab === 'pedidos' ? pedidosVisiveis : requisicoesVisiveis;
+  const pedidosBadge = pedidosVisiveis.filter((c) => c.needsAction).length;
+  const reqBadge = requisicoesVisiveis.filter((c) => c.needsAction).length;
 
   return (
     <div className="min-h-screen bg-white pb-20">
@@ -1700,8 +1857,11 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements }: 
                 </div>
                 <div className="flex-1 min-w-0">
                   <div className="flex justify-between items-baseline mb-0.5">
-                    <h3 className="text-sm font-bold text-gray-900 truncate">
-                      {conv.otherUser?.fullName || 'Usuário'}
+                    <h3 className="text-sm font-bold text-gray-900 truncate flex items-center gap-1.5">
+                      <span className="truncate">{conv.otherUser?.fullName || 'Usuário'}</span>
+                      {prefs.get(conv.otherId)?.silenciada && (
+                        <BellOff className="w-3.5 h-3.5 text-gray-400 flex-shrink-0" aria-label="Conversa silenciada" />
+                      )}
                     </h3>
                     <span className="text-[10px] text-gray-400 flex-shrink-0 ml-2">
                       {newest

@@ -1225,6 +1225,44 @@
               "expected_result": "Botão Conversar não aparece"
             }
           ]
+        },
+        {
+          "key": "CT-054",
+          "title": "Apagar e silenciar conversa no Chat",
+          "rf": [
+            "RF044"
+          ],
+          "severity": "normal",
+          "priority": "medium",
+          "type": "functional",
+          "behavior": "positive",
+          "preconditions": "Migration 20261210_conversa_apagar_silenciar.sql aplicada; contas A e B com um aluguel concluído entre elas e mensagens trocadas.",
+          "steps": [
+            {
+              "action": "Com a conta A, abrir a conversa com B no Chat e tocar no ⋮ à direita do nome",
+              "expected_result": "Aparece o menu com \"Silenciar conversa\" e \"Apagar conversa\""
+            },
+            {
+              "action": "Tocar em \"Silenciar conversa\"; com a conta B, mandar uma mensagem num aluguel ativo entre as duas (ou numa conversa antes do aluguel)",
+              "expected_result": "A conta A vê o sino cortado ao lado do nome e não recebe o aviso de mensagem nova; a mensagem aparece normalmente ao abrir a conversa"
+            },
+            {
+              "action": "Com a conta A, tocar em ⋮ → \"Voltar a avisar\"",
+              "expected_result": "O sino cortado some e os avisos voltam"
+            },
+            {
+              "action": "Com um pedido pendente entre A e B, tocar em ⋮ → \"Apagar conversa\"",
+              "expected_result": "O menu avisa \"Só depois que o pedido ou o aluguel terminar\" e o app explica que não dá para apagar agora"
+            },
+            {
+              "action": "Sem pedido nem aluguel em andamento, tocar em ⋮ → \"Apagar conversa\" e confirmar",
+              "expected_result": "A conversa some da lista de A; para B, nada muda"
+            },
+            {
+              "action": "Com a conta B, fazer um pedido novo ou mandar mensagem para A",
+              "expected_result": "A conversa volta para a lista de A só com o que é novo e o aviso \"Você apagou esta conversa em …\"; as mensagens antigas continuam no banco"
+            }
+          ]
         }
       ]
     },
@@ -2508,6 +2546,38 @@
             "RF043"
           ],
           "file": "src/pages/__tests__/MeusAnuncios.test.tsx"
+        },
+        {
+          "key": "AUT-119",
+          "title": "conversa apagada some da lista e não apaga com pedido pendente ou aluguel em andamento",
+          "rf": [
+            "RF044"
+          ],
+          "file": "src/lib/__tests__/conversaPreferencia.test.ts"
+        },
+        {
+          "key": "AUT-120",
+          "title": "quando a conversa volta, aparece só o que veio depois de apagar",
+          "rf": [
+            "RF044"
+          ],
+          "file": "src/lib/__tests__/conversaPreferencia.test.ts"
+        },
+        {
+          "key": "AUT-121",
+          "title": "apagar e silenciar gravam só a preferência de quem pediu, sem apagar mensagens",
+          "rf": [
+            "RF044"
+          ],
+          "file": "src/lib/__tests__/conversaPreferencia.test.ts"
+        },
+        {
+          "key": "AUT-122",
+          "title": "silenciar marca a conversa e apagar tira da lista sem apagar mensagens",
+          "rf": [
+            "RF044"
+          ],
+          "file": "src/pages/__tests__/ChatPreferencias.test.tsx"
         }
       ]
     }

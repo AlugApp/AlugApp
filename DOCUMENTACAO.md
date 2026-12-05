@@ -57,6 +57,7 @@ src/
 │   ├── censura.ts                # Lista de palavras censuradas e substituição por '*' único (M3)
 │   ├── chatMensagens.ts          # Ordenação cronológica determinística e formatação de datas/horas
 │   ├── conversas.ts              # Conversa antes do aluguel: abrir pelo item, destino da mensagem, agrupamento por pessoa
+│   ├── conversaPreferencia.ts    # Apagar e silenciar conversa no Chat: preferências por pessoa, o que aparece depois de apagar (#199)
 │   ├── crypto.ts                 # encrypt / decrypt / hashCPF
 │   ├── deepLink.ts               # Tratamento de deep links OAuth/recuperação (Android/Capacitor)
 │   ├── dialogo.ts                # confirmar() e avisar(): janelas do app no lugar de window.confirm/alert
@@ -290,6 +291,18 @@ supabase/
 
 > RLS: cada pessoa só lê, cria e apaga os próprios favoritos; não há `UPDATE`. O gatilho `trg_favorito_blindagem` (security invoker) recusa favoritar o próprio anúncio ou anúncio removido. Quem anuncia nunca vê quem salvou, só o total (RPCs abaixo). Quando a diária de um item baixa, cada pessoa que o salvou recebe a notificação `favorito_preco`; tocar nela abre os Favoritos.
 
+#### `conversa_preferencia` — Conversa apagada ou silenciada (#199)
+| Coluna | Tipo | Descrição |
+|--------|------|-----------|
+| `idusuario` / `idoutro` | bigint FK → users.id | Quem apagou ou silenciou e a outra pessoa da conversa. PK `(idusuario, idoutro)`; `idusuario` **forçado no servidor** |
+| `oculta` | boolean | `true` = some da lista. Volta a `false` quando chega mensagem, pedido ou conversa nova entre as duas pessoas |
+| `apagada_em` | timestamptz | Última vez que apagou (hora do servidor): mensagens até essa hora não aparecem mais para quem apagou |
+| `ultima_solicitacao` / `ultima_conversa` | integer | Maior pedido e maior conversa antes do aluguel com a pessoa no momento em que apagou: os anteriores não aparecem mais |
+| `silenciada` | boolean | Sem aviso de mensagem nova dessa pessoa |
+| `atualizado_em` | timestamptz | Última mudança |
+
+> Nada é apagado: mensagens, pedidos e conversas continuam no banco para o histórico, os pagamentos e a moderação, e a outra pessoa continua vendo tudo. RLS: cada pessoa lê e grava só as próprias linhas (sem `DELETE`). O gatilho `trg_conversa_preferencia_blindagem` (security invoker) recusa apagar com pedido pendente ou aluguel em andamento e preenche `apagada_em` e os limites; o app não escolhe esses valores. Os gatilhos `trg_conversa_reaparece_*` (security definer, porque gravam a linha da outra pessoa) desligam `oculta` para as duas pessoas em toda mensagem, pedido ou conversa nova. A tabela está no Realtime para a lista do Chat atualizar.
+
 #### `avaliacao` — Avaliações pós-aluguel (M11)
 | Coluna | Tipo | Descrição |
 |--------|------|-----------|
@@ -341,6 +354,8 @@ supabase/
 | `trg_item_exclusao_logica` | `item` | `BEFORE UPDATE` | Na exclusão do anúncio (`excluido_em`), recusa se houver pedido pendente ou aluguel ativo, grava a hora do servidor e mantém `disponivel = FALSE`; só admin reativa |
 | `trg_solicitacao_00_item_removido` | `solicitacao_aluguel` | `BEFORE INSERT` | Recusa pedido novo para anúncio removido (roda antes da validação geral) |
 | `trg_solicitacao_00_item_expirado` | `solicitacao_aluguel` | `BEFORE INSERT` | Security invoker: recusa pedido para anúncio expirado e devolução depois do último dia do anúncio (#198) |
+| `trg_conversa_preferencia_blindagem` | `conversa_preferencia` | `BEFORE INSERT OR UPDATE` | Security invoker: linha sempre do usuário da sessão; não apaga com pedido pendente ou aluguel em andamento; ao apagar, grava a hora e até qual pedido e conversa (#199) |
+| `trg_conversa_reaparece_mensagem` / `_mensagem_conversa` / `_solicitacao` / `_conversa_item` | `mensagem` / `mensagem_conversa` / `solicitacao_aluguel` / `conversa_item` | `AFTER INSERT` | Security definer: a conversa apagada volta para a lista das duas pessoas (`conversa_reaparece`) (#199) |
 | `trg_item_validade` | `item` | `BEFORE INSERT OR UPDATE` | Security invoker: pelo app, a validade é sempre do servidor; no cadastro vale 1 ano e qualquer mudança de `expira_em` é renovação (agora + 1 ano); anúncio removido não renova (#198) |
 | `trg_mensagem_blindagem_insert` / `trg_mensagem_bloqueia_update` | `mensagem` | `BEFORE INSERT` / `BEFORE UPDATE` | Força `criado_em := now()`, valida remetente/tamanho, censura (`*`) e torna mensagens imutáveis |
 | `trg_notificar_solicitacao_insert` / `_update` / `trg_notificar_transacao_mp` | `solicitacao_aluguel` / `transacao_aluguel` | `AFTER INSERT / UPDATE` | Grava notificações persistentes em `public.notificacoes_app` |
@@ -489,6 +504,7 @@ Duas telas separadas, com linguagem do dia a dia: uma responde "o que eu aluguei
 ### 6.13 `Chat.tsx`
 - **Ações por etapa do aluguel:** aceite/recusa, botão **"Pagar com Mercado Pago"** (Checkout Pro via Orders API), **"Cancelar e Solicitar Estorno"** (estorno oficial via `mp-estornar-pagamento` com aviso visual de confirmação), foto antes da entrega, confirmação com foto no recebimento, devolução em duas etapas (`em_andamento` → `aguardando_devolucao` → `concluido`) e modal de **Avaliação pós-aluguel (1–5 estrelas)**.
 - **Conversa antes do aluguel (#184):** aparece junto das outras conversas com a mesma pessoa. Quem perguntou vê a conversa em **Minhas Requisições**; o anunciante a vê em **Pedidos Recebidos** a partir da primeira mensagem, com a marca "Conversa antes do aluguel" na lista. Na conversa, um card mostra o item e a situação (**Aberta** ou **Encerrada**). Enquanto houver aluguel em andamento com a pessoa, a mensagem vai para ele; sem aluguel em andamento, vai para a conversa aberta. Quando o aluguel do item é concluído (depois da devolução) ou o anúncio é excluído, a conversa fecha e o campo mostra "Conversa encerrada"; as mensagens continuam visíveis. Se a tabela ainda não existir no banco, o Chat segue funcionando só com os aluguéis.
+- **Apagar e silenciar (#199, `lib/conversaPreferencia.ts`):** o botão ⋮ à direita do nome, no topo da conversa, abre **Silenciar conversa** (ou **Voltar a avisar**) e **Apagar conversa**. Silenciar tira o aviso de mensagem nova daquela pessoa (`App.tsx`) e mostra o sino cortado na lista e no topo; as mensagens continuam chegando. Apagar pede confirmação, tira a conversa da lista e esconde o que veio antes, só para quem apagou: nada sai do banco e a outra pessoa continua vendo tudo. Com pedido pendente ou aluguel em andamento com a pessoa, apagar é recusado (no app e no banco). Como no WhatsApp, a conversa volta quando chega mensagem, pedido ou conversa nova, mostrando só o que veio depois (com o aviso "Você apagou esta conversa em …"). Se a migration `20261210_conversa_apagar_silenciar.sql` ainda não foi aplicada, o menu não aparece.
 - **Mensagens hierarquizadas:** separadores por dia (`Hoje`, `Ontem`, data completa), bolhas ordenadas cronologicamente pelo carimbo do servidor (`criado_em` + `idmensagem`) e exibição explícita da data/hora de envio em cada mensagem (`Enviada Hoje às HH:MM`).
 - **Canal Direto de Moderação (`ModeracaoChat.tsx` + `public.mensagem_moderacao`):** administradores iniciam conversa direta pelo botão **"Conversar"** do Painel Admin em tabela dedicada, sem criar solicitações em `solicitacao_aluguel`, com ordenação cronológica e horário explícito de envio (`chatMensagens.ts`) e blindagem no servidor.
 
