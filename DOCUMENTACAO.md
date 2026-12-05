@@ -53,7 +53,7 @@ src/
 │   ├── supabaseClient.ts         # Instância única do cliente Supabase
 │   ├── admin.ts                  # Funções de moderação, RBAC, Edge Function e auditoria server-side
 │   ├── aluguel.ts                # Validação estrita de datas (M1), cálculo M2 e estados M5/M6/M12
-│   ├── anuncios.ts               # Exclusão lógica de anúncio (excluido_em), sem apagar o histórico
+│   ├── anuncios.ts               # Exclusão lógica de anúncio (excluido_em) e validade de 1 ano com renovação (expira_em, #198)
 │   ├── censura.ts                # Lista de palavras censuradas e substituição por '*' único (M3)
 │   ├── chatMensagens.ts          # Ordenação cronológica determinística e formatação de datas/horas
 │   ├── conversas.ts              # Conversa antes do aluguel: abrir pelo item, destino da mensagem, agrupamento por pessoa
@@ -163,6 +163,7 @@ supabase/
 | `datas_indisponiveis` | jsonb / text[] | Ex: `["2026-11-30", "REC:0"]` |
 | `disponivel` | boolean | `TRUE` = disponível, `FALSE` = aluguel ativo (gerenciado por trigger `trg_atualiza_disponivel`) ou anúncio removido |
 | `excluido_em` | timestamptz | Quando o anunciante excluiu o anúncio. `NULL` = anúncio ativo. O item fica no banco para manter o histórico |
+| `expira_em` | timestamptz | Até quando o anúncio vale (#198). Novo: 1 ano; renovar pelo app põe agora + 1 ano (`trg_item_validade`). Expirado sai do Início e não aceita pedido |
 | `latitude` / `longitude` | float8 | Coordenadas do locador |
 | `created_at` | timestamptz | Data de criação |
 
@@ -339,6 +340,8 @@ supabase/
 | `trg_item_bloqueia_delete_ativo` / `trg_solicitacao_bloqueia_delete_ativo` | `item` / `solicitacao_aluguel` | `BEFORE DELETE` | Impede locador/locatário apagar item ou solicitação com aluguel ativo (M10) |
 | `trg_item_exclusao_logica` | `item` | `BEFORE UPDATE` | Na exclusão do anúncio (`excluido_em`), recusa se houver pedido pendente ou aluguel ativo, grava a hora do servidor e mantém `disponivel = FALSE`; só admin reativa |
 | `trg_solicitacao_00_item_removido` | `solicitacao_aluguel` | `BEFORE INSERT` | Recusa pedido novo para anúncio removido (roda antes da validação geral) |
+| `trg_solicitacao_00_item_expirado` | `solicitacao_aluguel` | `BEFORE INSERT` | Security invoker: recusa pedido para anúncio expirado e devolução depois do último dia do anúncio (#198) |
+| `trg_item_validade` | `item` | `BEFORE INSERT OR UPDATE` | Security invoker: pelo app, a validade é sempre do servidor; no cadastro vale 1 ano e qualquer mudança de `expira_em` é renovação (agora + 1 ano); anúncio removido não renova (#198) |
 | `trg_mensagem_blindagem_insert` / `trg_mensagem_bloqueia_update` | `mensagem` | `BEFORE INSERT` / `BEFORE UPDATE` | Força `criado_em := now()`, valida remetente/tamanho, censura (`*`) e torna mensagens imutáveis |
 | `trg_notificar_solicitacao_insert` / `_update` / `trg_notificar_transacao_mp` | `solicitacao_aluguel` / `transacao_aluguel` | `AFTER INSERT / UPDATE` | Grava notificações persistentes em `public.notificacoes_app` |
 | `trg_favorito_blindagem` | `favorito` | `BEFORE INSERT` | Security invoker: dono do favorito é o usuário da sessão, data não futura, recusa o próprio anúncio e anúncio removido; guarda a diária do momento (#191) |
@@ -418,6 +421,7 @@ O projeto não usa React Router; a navegação é controlada pelo estado `mode` 
 ### 6.1–6.5 Autenticação e `Home.tsx`
 - `Login.tsx`, `Cadastro.tsx`, `CompletarPerfil.tsx`, `RecuperarSenha.tsx` e `RedefinirSenha.tsx` mantêm o fluxo completo de autenticação e OAuth Google.
 - `Home.tsx` integra filtros, geolocalização por raio e o componente **`NotificacoesBell.tsx`**, com sino de badge não lido, histórico persistente de eventos (pagamentos aprovados, estornos, solicitações, entregas e devoluções), marcação individual/em lote como lida e navegação direta para Chat, Pagamentos ou Favoritos.
+- **Filtro "Data do anúncio" (#198):** como o anúncio vale 1 ano, as datas vão de 1 ano atrás até hoje, e a inicial não passa da final; fora disso o app avisa e não aplica o filtro.
 - **Filtro de preço (#197):** mínimo e máximo de R$ 0 a R$ 1.000.000, só dígitos e vírgula; com o mínimo acima do máximo o app avisa e não aplica a faixa. A busca vai até 100 caracteres. Os campos de cadastro, login, senha e perfil têm `maxLength` pelos valores de `LIMITES_TEXTO`.
 - **Favoritos no Início (#191):** cada card tem um coração no canto superior direito da foto (a categoria fica no esquerdo e a distância embaixo, à esquerda). No computador o coração aparece ao passar o mouse; no celular fica sempre visível; item já salvo mostra o coração vermelho sempre. Não aparece nos anúncios da própria pessoa. O cabeçalho do Início tem um coração cinza, ao lado do sino, que abre os Favoritos; o rótulo de acessibilidade diz quantos itens estão salvos.
 
@@ -432,6 +436,7 @@ O projeto não usa React Router; a navegação é controlada pelo estado `mode` 
 - Upload para `items/`, remoção segura bloqueada no servidor se houver aluguel ativo (`M10`), e suporte a `desconto_percentual`.
 - **Excluir anúncio é exclusão lógica** (`lib/anuncios.ts`, migration `20261204_item_exclusao_logica.sql`): preenche `item.excluido_em` e não apaga solicitações, chat, pagamentos, fotos nem avaliações. O anúncio sai da busca, de Meus Anúncios e das contagens do Perfil e do Dashboard; o Histórico e o chat continuam mostrando o item. Em `DetalhesItem.tsx` o anúncio removido aparece com a etiqueta "Anúncio removido" e sem Solicitar/Alugar. No painel admin aparece como "Removido". A mesma migration retira as políticas `solicitacao_delete_locador` e `mensagem_delete_participante`: só administradores apagam solicitações e mensagens.
 - **Meus Anúncios** mostra em cada card quantas pessoas salvaram o anúncio nos favoritos (RPC `contar_favoritos_meus_itens`, sem nomes) (#191).
+- **Validade de 1 ano (#198, `lib/anuncios.ts`, migration `20261209_anuncio_validade.sql`):** cada card de Meus Anúncios mostra "Vale até dd/mm/aaaa". A 30 dias do fim aparece "Expira em N dias" e o botão **Renovar por mais 1 ano**; depois do fim, o selo **Expirado**, a foto em cinza e o mesmo botão. Renovar grava a nova data na hora do servidor e o anúncio volta ao Início. O anúncio expirado sai do Início, não aceita pedido nem conversa nova (a tela do item mostra "Anúncio expirado"; para o dono, "Expirado: renove em Meus Anúncios") e, nos Favoritos, aparece como **Anúncio expirado**. No pedido, a devolução vai até o último dia do anúncio. No Editar, o calendário de indisponibilidade vai até o fim do anúncio. Anúncios que já existiam ganharam 1 ano a partir da criação, com pelo menos 30 dias a partir da migration.
 - **Limites no Anunciar e no Editar (#197, `components/FormAnuncio.tsx`):** título até 60 e descrição até 500 caracteres, com contador; valor por diária só com dígitos e vírgula, de R$ 0,01 a R$ 999.999,99; cada cartão (Semanal e Mensal) tem o próprio campo de desconto, inteiro de 0 a 99, com o preço final e o valor sem desconto riscado. No calendário, o app recusa bloquear os 7 dias da semana ou deixar um mês sem nenhum dia livre até o fim do anúncio, e explica o motivo; liberar um dia sempre pode. Anúncio antigo com descrição maior pode ser editado, mas só salva depois de encurtar.
 
 ### 6.10 `Perfil.tsx` e `EditarPerfil.tsx`
@@ -462,7 +467,7 @@ Duas telas separadas, com linguagem do dia a dia: uma responde "o que eu aluguei
 ### Favoritos (`Favoritos.tsx`, `FavoritosContext.tsx`, `BotaoFavorito.tsx`, #191)
 - **Acesso:** Perfil → Ações Rápidas → Favoritos, coração do cabeçalho do Início e o botão **Ver lista** do aviso que aparece ao salvar. Sem ícone na barra inferior. O voltar devolve para onde a pessoa estava (Perfil ou Início), e a barra inferior destaca essa mesma aba.
 - **Salvar e tirar:** o coração muda na hora (`FavoritosContext`, troca otimista) e volta se o banco recusar, com o motivo no aviso. Ao salvar aparece "Salvo nos Favoritos · Ver lista"; ao tirar, "Removido dos Favoritos · Desfazer", que devolve o item com a data e o preço originais. O aviso some sozinho em 5 segundos.
-- **Lista:** cards com foto, categoria, diária, "Salvo em dd/mm/aaaa" e a situação: **Alugado no momento**, **Anúncio removido** (foto em cinza) ou, se a diária baixou desde que salvou, **Baixou R$ X** com o preço antigo riscado. Um aviso no topo conta quantos itens baixaram de preço.
+- **Lista:** cards com foto, categoria, diária, "Salvo em dd/mm/aaaa" e a situação: **Alugado no momento**, **Anúncio expirado** (#198) e **Anúncio removido** (foto em cinza) ou, se a diária baixou desde que salvou, **Baixou R$ X** com o preço antigo riscado. Um aviso no topo conta quantos itens baixaram de preço.
 - **Filtros:** busca sem diferenciar acentos, chips de categoria com contagem (só as categorias que a pessoa salvou), "Mostrar só os disponíveis para alugar agora". Filtros ficam no `sessionStorage` (`fav_*`).
 - **Ordem (#193):** sempre do último item salvo para o primeiro, com ou sem filtro (`ordenarFavoritos`); descendo a tela, a pessoa vê o que salvou há mais tempo. Não há seletor de ordenação. "Desfazer" devolve o item ao mesmo lugar, porque mantém a data original.
 - **Abrir:** tocar no card abre o anúncio (`DetalhesItem`), onde a pessoa pede o aluguel ou conversa com o anunciante; o voltar do anúncio retorna aos Favoritos.

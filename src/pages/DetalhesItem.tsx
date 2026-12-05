@@ -19,6 +19,7 @@ import BotaoFavorito from "../components/BotaoFavorito";
 import { useFavoritos } from "../contexts/FavoritosContext";
 import { totalFavoritosItem } from "../lib/favoritos";
 import { LIMITES_TEXTO } from "../lib/limites";
+import { anuncioExpirado, ultimoDiaAnuncio } from "../lib/anuncios";
 
 interface DetalhesProps {
   id: number;
@@ -220,6 +221,8 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat }: DetalhesProps
   const datasIndisponiveis: string[] = Array.isArray(item?.datas_indisponiveis) ? item.datas_indisponiveis : [];
   const adicionais: string[] = Array.isArray(item?.adicionais) ? item.adicionais : [];
   const legendaRecorrente = descreverDiasRecorrentes(datasIndisponiveis);
+  // Validade do anúncio (#198): a devolução vai até o último dia do anúncio.
+  const ultimoDia = ultimoDiaAnuncio(item?.expira_em);
 
   const validacaoPeriodo =
     aluguel.inicio && aluguel.fim
@@ -229,6 +232,7 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat }: DetalhesProps
           datasIndisponiveis,
           reservasAtivas,
           hoje: hojeLocal,
+          ultimoDia,
         })
       : null;
 
@@ -250,6 +254,7 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat }: DetalhesProps
       datasIndisponiveis,
       reservasAtivas,
       hoje: formatarDataLocal(),
+      ultimoDia,
     });
     if (!check.valido) {
       setSendMsg({ type: "error", text: check.erro });
@@ -350,6 +355,8 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat }: DetalhesProps
   // Anúncio excluído pelo anunciante: continua acessível pelo Histórico e pelo chat,
   // mas não aceita pedido novo.
   const removido = !!item.excluido_em;
+  // Anúncio com mais de 1 ano (#198): fica visível, mas não aceita pedido nem conversa nova.
+  const expirado = !removido && anuncioExpirado(item.expira_em);
   const diario = Number(item.valor_aluguel_diario);
 
   const TABS = [
@@ -461,6 +468,11 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat }: DetalhesProps
                       Anúncio removido
                     </span>
                   )}
+                  {expirado && (
+                    <span className="bg-amber-50 text-amber-700 text-xs font-semibold px-2.5 py-0.5 rounded-full">
+                      Anúncio expirado
+                    </span>
+                  )}
                 </div>
 
                 {/* Título + Avaliação */}
@@ -551,7 +563,7 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat }: DetalhesProps
                     </div>
                   </div>
                   <div className="flex items-center gap-2 flex-shrink-0">
-                    {user?.id && user.id !== item.idlocador && !removido && (
+                    {user?.id && user.id !== item.idlocador && !removido && !expirado && (
                       <button
                         onClick={handleConversar}
                         disabled={abrindoConversa}
@@ -562,7 +574,7 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat }: DetalhesProps
                         <span>{abrindoConversa ? "Abrindo..." : "Conversar"}</span>
                       </button>
                     )}
-                    {user?.id !== item.idlocador && item.disponivel !== false && !removido && (
+                    {user?.id !== item.idlocador && item.disponivel !== false && !removido && !expirado && (
                       <button
                         onClick={() => { setShowAluguel(true); setSendMsg(null); }}
                         title="Solicitar aluguel"
@@ -655,6 +667,11 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat }: DetalhesProps
           <span className="text-sm text-gray-500 font-semibold flex items-center gap-1.5">
             <XCircle className="w-5 h-5" /> Anúncio removido
           </span>
+        ) : expirado ? (
+          <span className="text-sm text-amber-700 font-semibold flex items-center gap-1.5 text-right">
+            <XCircle className="w-5 h-5 flex-shrink-0" />
+            {user?.id === item.idlocador ? "Expirado: renove em Meus Anúncios" : "Anúncio expirado"}
+          </span>
         ) : user?.id === item.idlocador ? (
           <span className="text-sm text-gray-400 italic">Você é o proprietário</span>
         ) : item.disponivel === false ? (
@@ -741,6 +758,7 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat }: DetalhesProps
                     className="w-full border rounded-lg p-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
                     value={aluguel.inicio}
                     min={hojeLocal}
+                    max={ultimoDia ?? undefined}
                     onChange={(e) => { setAluguel({ ...aluguel, inicio: e.target.value }); setSendMsg(null); }}
                   />
                 </div>
@@ -752,6 +770,7 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat }: DetalhesProps
                     className="w-full border rounded-lg p-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
                     value={aluguel.fim}
                     min={aluguel.inicio && aluguel.inicio >= hojeLocal ? aluguel.inicio : hojeLocal}
+                    max={ultimoDia ?? undefined}
                     onChange={(e) => { setAluguel({ ...aluguel, fim: e.target.value }); setSendMsg(null); }}
                   />
                 </div>

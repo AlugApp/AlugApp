@@ -647,6 +647,44 @@
               "expected_result": "O modal mostra o erro e não grava; diária de R$ 0,01 a R$ 999.999,99 é aceita"
             }
           ]
+        },
+        {
+          "key": "CT-053",
+          "title": "Anúncio vale 1 ano e pode ser renovado",
+          "rf": [
+            "RF043"
+          ],
+          "severity": "normal",
+          "priority": "medium",
+          "type": "functional",
+          "behavior": "positive",
+          "preconditions": "Migration 20261209_anuncio_validade.sql aplicada; conta A com um anúncio; conta B para buscar. Para simular a expiração, um administrador ajusta item.expira_em de um anúncio de teste para ontem pelo SQL Editor.",
+          "steps": [
+            {
+              "action": "Com a conta A, criar um anúncio e abrir Meus Anúncios",
+              "expected_result": "O card mostra \"Vale até\" com a data de daqui a 1 ano"
+            },
+            {
+              "action": "Com o anúncio de teste expirado, abrir Meus Anúncios",
+              "expected_result": "O card mostra o selo \"Expirado\", a foto em cinza, \"Expirou em dd/mm/aaaa\" e o botão \"Renovar por mais 1 ano\""
+            },
+            {
+              "action": "Com a conta B, procurar o anúncio expirado no Início e abrir pelo Favoritos (se salvo)",
+              "expected_result": "Não aparece no Início; nos Favoritos aparece como \"Anúncio expirado\"; a tela do item mostra \"Anúncio expirado\" sem Solicitar nem Conversar"
+            },
+            {
+              "action": "Com a conta A, tocar em \"Renovar por mais 1 ano\"",
+              "expected_result": "Aparece \"Anúncio renovado\" com a nova data; o card volta a \"Vale até\" e o anúncio volta ao Início"
+            },
+            {
+              "action": "Com a conta B, pedir o aluguel com devolução depois do último dia do anúncio",
+              "expected_result": "O calendário não deixa passar do último dia; se forçado, aparece \"O anúncio vale até dd/mm/aaaa: escolha uma devolução até essa data.\""
+            },
+            {
+              "action": "No Início, abrir os filtros e escolher em \"Data do anúncio\" uma data de mais de 1 ano atrás ou a inicial depois da final",
+              "expected_result": "O app avisa (\"Os anúncios valem 1 ano…\" ou \"A data inicial deve ser igual ou anterior à final.\") e não aplica o filtro"
+            }
+          ]
         }
       ]
     },
@@ -2422,6 +2460,54 @@
             "RF042"
           ],
           "file": "src/components/__tests__/FormAnuncio.test.tsx"
+        },
+        {
+          "key": "AUT-113",
+          "title": "expirado, último dia, dias que faltam e quando oferecer a renovação",
+          "rf": [
+            "RF043"
+          ],
+          "file": "src/lib/__tests__/validade.test.ts"
+        },
+        {
+          "key": "AUT-114",
+          "title": "filtro \"Data do anúncio\": de 1 ano atrás até hoje, e a inicial até a final",
+          "rf": [
+            "RF043"
+          ],
+          "file": "src/lib/__tests__/validade.test.ts"
+        },
+        {
+          "key": "AUT-115",
+          "title": "renovar pede a nova data só para o anúncio do próprio locador",
+          "rf": [
+            "RF043"
+          ],
+          "file": "src/lib/__tests__/validade.test.ts"
+        },
+        {
+          "key": "AUT-116",
+          "title": "a devolução não passa do último dia do anúncio",
+          "rf": [
+            "RF043"
+          ],
+          "file": "src/lib/__tests__/validade.test.ts"
+        },
+        {
+          "key": "AUT-117",
+          "title": "favorito de anúncio expirado aparece como \"Anúncio expirado\"",
+          "rf": [
+            "RF043"
+          ],
+          "file": "src/lib/__tests__/validade.test.ts"
+        },
+        {
+          "key": "AUT-118",
+          "title": "anúncio expirado mostra \"Expirado\" e renova por mais 1 ano",
+          "rf": [
+            "RF043"
+          ],
+          "file": "src/pages/__tests__/MeusAnuncios.test.tsx"
         }
       ]
     }

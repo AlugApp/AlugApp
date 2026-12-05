@@ -195,6 +195,8 @@ export function validarPeriodoAluguel(params: {
   hoje?: string;
   maxDias?: number;
   maxAntecedenciaDias?: number;
+  /** Último dia em que o anúncio vale (#198): a devolução não pode passar dele. */
+  ultimoDia?: string | null;
 }): { valido: true; dias: number } | { valido: false; erro: string } {
   const {
     inicio,
@@ -204,6 +206,7 @@ export function validarPeriodoAluguel(params: {
     hoje = formatarDataLocal(),
     maxDias = 365,
     maxAntecedenciaDias = 365,
+    ultimoDia = null,
   } = params;
 
   if (!inicio || !fim) {
@@ -228,6 +231,10 @@ export function validarPeriodoAluguel(params: {
   }
   if (dias > maxDias) {
     return { valido: false, erro: `O período máximo por solicitação é de ${maxDias} dias.` };
+  }
+  if (ultimoDia && ehDataISOValida(ultimoDia) && fim > ultimoDia) {
+    const [a, m, d] = ultimoDia.split('-');
+    return { valido: false, erro: `O anúncio vale até ${d}/${m}/${a}: escolha uma devolução até essa data.` };
   }
   if (rangeContemIndisponivel(datasIndisponiveis, inicio, fim)) {
     return { valido: false, erro: 'O período selecionado contém datas indisponíveis.' };

@@ -12,6 +12,7 @@ import {
 import {
   LIMITES_TEXTO, lerDesconto, lerValor, validarTamanho, validarValorDiaria, valorParaCampo, verificarIndisponibilidade,
 } from "../lib/limites";
+import { anuncioExpirado, formatarDataBR, ultimoDiaAnuncio } from "../lib/anuncios";
 
 type FotoDisplay =
   | { kind: "existing"; id: number; url: string }
@@ -57,6 +58,8 @@ export default function EditarItem({ id, onGoBack }: EditarItemProps) {
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [descontoSemanal, setDescontoSemanal] = useState("10");
   const [descontoMensal, setDescontoMensal] = useState("20");
+  // Até quando o anúncio vale (#198): o calendário e a conferência dos dias livres vão até lá.
+  const [expiraEm, setExpiraEm] = useState<string | null>(null);
 
   const [formData, setFormData] = useState({
     nome: "",
@@ -96,6 +99,7 @@ export default function EditarItem({ id, onGoBack }: EditarItemProps) {
       });
       setAdicionaisSelecionados(Array.isArray(item.adicionais) ? item.adicionais : []);
       setDatasIndisponiveis(Array.isArray(item.datas_indisponiveis) ? item.datas_indisponiveis : []);
+      setExpiraEm(item.expira_em ?? null);
 
       // Recalcula o % de desconto a partir dos preços armazenados
       const baseDiario = Number(item.valor_aluguel_diario);
@@ -117,8 +121,9 @@ export default function EditarItem({ id, onGoBack }: EditarItemProps) {
   const isOutros = categoriaSelecionada?.nome_categoria?.toLowerCase() === "outros";
 
   const diario = lerValor(formData.valor_aluguel_diario);
-  // Conferência da indisponibilidade até 1 ano a partir de hoje (#197).
-  const [fimAnuncio] = useState(() => fimPadraoAnuncio());
+  // Conferência da indisponibilidade até o fim do anúncio (#197, #198).
+  const fimAnuncio = ultimoDiaAnuncio(expiraEm) ?? fimPadraoAnuncio();
+  const expirado = anuncioExpirado(expiraEm);
   const { semanalFinal, mensalFinal } = calcularPrecosPeriodo(diario, lerDesconto(descontoSemanal), lerDesconto(descontoMensal));
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
@@ -287,6 +292,12 @@ export default function EditarItem({ id, onGoBack }: EditarItemProps) {
           {msg && (
             <div className={`p-4 rounded-xl text-sm font-medium text-center ${msg.type === "success" ? "bg-green-50 text-green-700" : "bg-red-50 text-red-600"}`}>
               {msg.text}
+            </div>
+          )}
+
+          {expirado && (
+            <div role="status" className="p-4 rounded-xl text-sm font-medium bg-amber-50 text-amber-800 border border-amber-200">
+              Este anúncio expirou em {formatarDataBR(fimAnuncio)} e não aparece no Início. Para voltar, use "Renovar por mais 1 ano" em Meus Anúncios.
             </div>
           )}
 

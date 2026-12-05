@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import Cabecalho from "../components/Cabecalho";
 import { LIMITES_TEXTO, lerValor, sanitizarValor, validarFaixaPreco } from "../lib/limites";
+import { ehErroColunaAusente, limitesFiltroDataAnuncio, validarFiltroDataAnuncio } from "../lib/anuncios";
 import BotaoFavorito from "../components/BotaoFavorito";
 import { useAuth } from "../contexts/AuthContext";
 import { useFavoritos } from "../contexts/FavoritosContext";
@@ -99,32 +100,41 @@ export default function Home({ onGoToAnnounce, onGoToPerfil, onGoToMyAnnouncemen
   const loadItems = async () => {
     setLoading(true);
 
-    let query = supabase
-      .from("item")
-      .select("*, categoria(nome_categoria)")
-      .neq("disponivel", false)
-      .is("excluido_em", null);
+    // Anúncio vale 1 ano (#198): o expirado sai do Início. Sem a coluna (app
+    // publicado antes da migration), a busca segue sem esse filtro.
+    const montarConsulta = (comValidade: boolean) => {
+      let query = supabase
+        .from("item")
+        .select("*, categoria(nome_categoria)")
+        .neq("disponivel", false)
+        .is("excluido_em", null);
+      if (comValidade) query = query.gt("expira_em", new Date().toISOString());
 
-    if (categoryFilter !== "todas") query = query.eq("idcategoria", Number(categoryFilter));
-    if (searchText.trim()) query = query.or(`nome.ilike.%${searchText.trim()}%,descricao.ilike.%${searchText.trim()}%`);
+      if (categoryFilter !== "todas") query = query.eq("idcategoria", Number(categoryFilter));
+      if (searchText.trim()) query = query.or(`nome.ilike.%${searchText.trim()}%,descricao.ilike.%${searchText.trim()}%`);
 
-    const campoPreco = campoPrecoDB[periodo];
-    // Faixa inválida (mínimo acima do máximo) não filtra: a tela mostra o aviso (#197).
-    if (!validarFaixaPreco(precoMin, precoMax)) {
-      if (precoMin !== "") query = (query as any).gte(campoPreco, lerValor(precoMin));
-      if (precoMax !== "") query = (query as any).lte(campoPreco, lerValor(precoMax));
-    }
-    if (dataInicio) query = query.gte("created_at", dataInicio);
-    if (dataFim) query = query.lte("created_at", `${dataFim}T23:59:59`);
+      const campoPreco = campoPrecoDB[periodo];
+      // Faixa inválida (mínimo acima do máximo) não filtra: a tela mostra o aviso (#197).
+      if (!validarFaixaPreco(precoMin, precoMax)) {
+        if (precoMin !== "") query = (query as any).gte(campoPreco, lerValor(precoMin));
+        if (precoMax !== "") query = (query as any).lte(campoPreco, lerValor(precoMax));
+      }
+      if (!validarFiltroDataAnuncio(dataInicio, dataFim)) {
+        if (dataInicio) query = query.gte("created_at", dataInicio);
+        if (dataFim) query = query.lte("created_at", `${dataFim}T23:59:59`);
+      }
 
-    switch (ordenacao) {
-      case "recente": query = query.order("created_at", { ascending: false }); break;
-      case "preco_asc": query = (query as any).order(campoPreco, { ascending: true }); break;
-      case "preco_desc": query = (query as any).order(campoPreco, { ascending: false }); break;
-      case "az": query = query.order("nome", { ascending: true }); break;
-    }
+      switch (ordenacao) {
+        case "recente": query = query.order("created_at", { ascending: false }); break;
+        case "preco_asc": query = (query as any).order(campoPreco, { ascending: true }); break;
+        case "preco_desc": query = (query as any).order(campoPreco, { ascending: false }); break;
+        case "az": query = query.order("nome", { ascending: true }); break;
+      }
+      return query;
+    };
 
-    const { data: itemsData, error } = await query;
+    let { data: itemsData, error } = await montarConsulta(true);
+    if (ehErroColunaAusente(error)) ({ data: itemsData, error } = await montarConsulta(false));
     if (error || !itemsData) { setLoading(false); return; }
 
     const { data: fotos } = await supabase
@@ -142,6 +152,10 @@ export default function Home({ onGoToAnnounce, onGoToPerfil, onGoToMyAnnouncemen
     setItems(itemsWithPhotos);
     setLoading(false);
   };
+
+  // Filtro "Data do anúncio" (#198): de 1 ano atrás até hoje, e "de" até "até".
+  const limitesDataAnuncio = limitesFiltroDataAnuncio();
+  const erroDataAnuncio = validarFiltroDataAnuncio(dataInicio, dataFim);
 
   // Filtragem de proximidade client-side sobre os itens já carregados
   const proximityActive = !!(proximoRaio && userLat != null && userLon != null);
@@ -345,12 +359,19 @@ export default function Home({ onGoToAnnounce, onGoToPerfil, onGoToMyAnnouncemen
             <div>
               <label className="block text-sm font-semibold text-gray-700 mb-2">Data do anúncio</label>
               <div className="flex gap-3 items-center">
-                <input type="date" value={dataInicio} onChange={(e) => setDataInicio(e.target.value)}
+                <input type="date" aria-label="Anunciado a partir de" value={dataInicio} onChange={(e) => setDataInicio(e.target.value)}
+                  min={limitesDataAnuncio.min} max={dataFim || limitesDataAnuncio.max}
                   className="flex-1 border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
                 <span className="text-gray-400 text-sm">até</span>
-                <input type="date" value={dataFim} onChange={(e) => setDataFim(e.target.value)}
+                <input type="date" aria-label="Anunciado até" value={dataFim} onChange={(e) => setDataFim(e.target.value)}
+                  min={dataInicio || limitesDataAnuncio.min} max={limitesDataAnuncio.max}
                   className="flex-1 border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
               </div>
+              {erroDataAnuncio ? (
+                <p role="alert" className="text-xs text-red-500 mt-1.5">{erroDataAnuncio}</p>
+              ) : (
+                <p className="text-[11px] text-gray-400 mt-1.5">Os anúncios valem 1 ano: de {limitesDataAnuncio.min.split("-").reverse().join("/")} até hoje.</p>
+              )}
             </div>
 
             <div>
