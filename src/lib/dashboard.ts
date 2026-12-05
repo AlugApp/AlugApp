@@ -1,12 +1,14 @@
 // ─── Dashboard: períodos, filtros e indicadores ───────────────────────────────
 // Regras puras usadas pela tela Dashboard. A data de referência de um aluguel é
 // o início previsto (data_inicio_prevista), como no restante dos relatórios.
+// Receita e aluguéis confirmados contam só o que teve pagamento aprovado no
+// Mercado Pago: a situação do pedido sozinha não basta (#195).
 
 import { diferencaDiasISO, STATUS_DASHBOARD_ATIVOS } from './aluguel';
 
 export type PapelDashboard = 'locador' | 'locatario';
 export type MetricaSerie = 'valor' | 'quantidade';
-export type FiltroSituacao = 'todas' | 'confirmados' | 'em_curso' | 'concluidos' | 'pendentes' | 'encerrados';
+export type FiltroSituacao = 'todas' | 'confirmados' | 'em_curso' | 'concluidos' | 'pendentes' | 'encerrados' | 'sem_pagamento';
 
 export type Periodo =
   | { tipo: 'mes'; ano: number; mes: number } // mes: 0–11
@@ -25,6 +27,8 @@ export interface AluguelDashboard {
   status: string;
   item_nome: string;
   categoria: string;
+  /** Pagamento aprovado no Mercado Pago (transacao_aluguel em STATUS_PAGAMENTO_CONFIRMADO). */
+  pago: boolean;
 }
 
 export interface FiltrosDashboard {
@@ -38,7 +42,13 @@ export const MESES = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho'
 export const MESES_ABREV = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
 
 const CONFIRMADOS = new Set<string>(STATUS_DASHBOARD_ATIVOS);
-export const STATUS_POR_SITUACAO: Record<Exclude<FiltroSituacao, 'todas'>, ReadonlySet<string>> = {
+
+/** Mesma regra do banco para pagamento aprovado (gatilho do fluxo de aluguel). */
+export const STATUS_PAGAMENTO_CONFIRMADO: ReadonlySet<string> = new Set(['pago', 'reembolsado_parcial']);
+
+/** Situações que só valem com pagamento aprovado: sem ele, o aluguel não entra nelas. */
+const EXIGE_PAGAMENTO = new Set<FiltroSituacao>(['confirmados', 'em_curso', 'concluidos']);
+export const STATUS_POR_SITUACAO: Record<Exclude<FiltroSituacao, 'todas' | 'sem_pagamento'>, ReadonlySet<string>> = {
   confirmados: CONFIRMADOS,
   em_curso: new Set(['aprovado', 'aguardando_entrega', 'em_andamento', 'aguardando_devolucao']),
   concluidos: new Set(['concluido']),
@@ -53,6 +63,7 @@ export const ROTULOS_SITUACAO: Record<FiltroSituacao, string> = {
   concluidos: 'Concluídos',
   pendentes: 'Aguardando aceite ou pagamento',
   encerrados: 'Cancelados e recusados',
+  sem_pagamento: 'Sem pagamento confirmado',
 };
 
 // ── Datas ─────────────────────────────────────────────────────────────────────
@@ -160,8 +171,19 @@ export function noPeriodo(data: string, p: Periodo): boolean {
 
 // ── Filtros ───────────────────────────────────────────────────────────────────
 
-export function situacaoConfere(status: string, situacao: FiltroSituacao): boolean {
-  return situacao === 'todas' || STATUS_POR_SITUACAO[situacao].has(status);
+export function situacaoConfere(s: Pick<AluguelDashboard, 'status' | 'pago'>, situacao: FiltroSituacao): boolean {
+  if (situacao === 'todas') return true;
+  if (situacao === 'sem_pagamento') return semPagamento(s);
+  if (!STATUS_POR_SITUACAO[situacao].has(s.status)) return false;
+  return !EXIGE_PAGAMENTO.has(situacao) || s.pago;
+}
+
+/**
+ * Pedido que avançou para aprovado, entrega ou concluído sem pagamento aprovado
+ * no Mercado Pago (teste ou mudança feita fora do app). Não conta como receita.
+ */
+export function semPagamento(s: Pick<AluguelDashboard, 'status' | 'pago'>): boolean {
+  return CONFIRMADOS.has(s.status) && !s.pago;
 }
 
 /** Aplica os filtros; `ignorar` permite calcular as opções de um filtro sem ele mesmo. */
@@ -174,7 +196,7 @@ export function filtrarAlugueis(
     if (!ignorar.includes('periodo') && !noPeriodo(s.data_inicio_prevista, f.periodo)) return false;
     if (!ignorar.includes('categoria') && f.categoria !== null && s.categoria !== f.categoria) return false;
     if (!ignorar.includes('iditem') && f.iditem !== null && s.iditem !== f.iditem) return false;
-    if (!ignorar.includes('situacao') && !situacaoConfere(s.status, f.situacao)) return false;
+    if (!ignorar.includes('situacao') && !situacaoConfere(s, f.situacao)) return false;
     return true;
   });
 }
@@ -194,11 +216,14 @@ export function opcoesDeFiltro(lista: AluguelDashboard[], f: FiltrosDashboard) {
   });
 
   const base = filtrarAlugueis(lista, f, ['situacao']);
-  const situacoes = (Object.keys(ROTULOS_SITUACAO) as FiltroSituacao[]).map((sit) => ({
-    valor: sit,
-    rotulo: ROTULOS_SITUACAO[sit],
-    quantidade: base.filter((s) => situacaoConfere(s.status, sit)).length,
-  }));
+  const situacoes = (Object.keys(ROTULOS_SITUACAO) as FiltroSituacao[])
+    .map((sit) => ({
+      valor: sit,
+      rotulo: ROTULOS_SITUACAO[sit],
+      quantidade: base.filter((s) => situacaoConfere(s, sit)).length,
+    }))
+    // "Sem pagamento confirmado" só aparece quando existe (ou está escolhido).
+    .filter((o) => o.valor !== 'sem_pagamento' || o.quantidade > 0 || f.situacao === 'sem_pagamento');
 
   const ordenar = <T,>(a: Opcao<T>, b: Opcao<T>) => b.quantidade - a.quantidade || a.rotulo.localeCompare(b.rotulo, 'pt-BR');
   return {
@@ -224,17 +249,20 @@ export interface Indicadores {
   concluidos: number;
   cancelados: number;
   rejeitados: number;
+  /** Pedidos que avançaram sem pagamento aprovado: ficam fora da receita e da taxa. */
+  semPagamento: number;
 }
 
 const valorDe = (s: AluguelDashboard) => Number(s.valor_total_previsto) || 0;
 
 export function calcularIndicadores(lista: AluguelDashboard[]): Indicadores {
-  const confirmados = lista.filter((s) => CONFIRMADOS.has(s.status));
-  const conta = (sit: Exclude<FiltroSituacao, 'todas'>) => lista.filter((s) => STATUS_POR_SITUACAO[sit].has(s.status));
+  const conta = (sit: Exclude<FiltroSituacao, 'todas'>) => lista.filter((s) => situacaoConfere(s, sit));
+  const confirmados = conta('confirmados');
   const valorConfirmado = confirmados.reduce((acc, s) => acc + valorDe(s), 0);
   const dias = confirmados.reduce((acc, s) => acc + Math.max(0, diferencaDiasISO(s.data_inicio_prevista, s.data_fim_prevista) ?? 0), 0);
   const pendentes = conta('pendentes').length;
-  const decididas = lista.length - pendentes;
+  const qtdSemPagamento = lista.filter(semPagamento).length;
+  const decididas = lista.length - pendentes - qtdSemPagamento;
   return {
     solicitacoes: lista.length,
     confirmados: confirmados.length,
@@ -249,6 +277,7 @@ export function calcularIndicadores(lista: AluguelDashboard[]): Indicadores {
     concluidos: conta('concluidos').length,
     cancelados: lista.filter((s) => s.status === 'cancelado').length,
     rejeitados: lista.filter((s) => s.status === 'rejeitado').length,
+    semPagamento: qtdSemPagamento,
   };
 }
 
@@ -275,7 +304,7 @@ export interface PontoSerie {
  * de até 36 meses, e por ano em intervalos maiores ou em "todo o período".
  */
 export function serieTemporal(lista: AluguelDashboard[], p: Periodo, hoje: Date = new Date()): PontoSerie[] {
-  const confirmados = lista.filter((s) => CONFIRMADOS.has(s.status));
+  const confirmados = lista.filter((s) => situacaoConfere(s, 'confirmados'));
   const somar = (pontos: PontoSerie[], chaveDe: (d: string) => string) => {
     const idx = new Map(pontos.map((pt, i) => [pt.chave, i]));
     confirmados.forEach((s) => {
@@ -346,7 +375,7 @@ export interface LinhaRanking { chave: string; rotulo: string; valor: number; qu
 export function ranking(lista: AluguelDashboard[], por: 'categoria' | 'item', limite = 5): LinhaRanking[] {
   const mapa = new Map<string, LinhaRanking>();
   let total = 0;
-  lista.filter((s) => CONFIRMADOS.has(s.status)).forEach((s) => {
+  lista.filter((s) => situacaoConfere(s, 'confirmados')).forEach((s) => {
     const chave = por === 'categoria' ? s.categoria : String(s.iditem ?? 'removido');
     const rotulo = por === 'categoria' ? s.categoria : s.item_nome;
     const linha = mapa.get(chave) ?? { chave, rotulo, valor: 0, quantidade: 0, participacao: 0 };
@@ -370,7 +399,7 @@ export function resumoPorAno(lista: AluguelDashboard[]): LinhaAno[] {
     if (!ano) return;
     const l = mapa.get(ano) ?? { ano, solicitacoes: 0, confirmados: 0, valor: 0, ticket: 0 };
     l.solicitacoes += 1;
-    if (CONFIRMADOS.has(s.status)) {
+    if (situacaoConfere(s, 'confirmados')) {
       l.confirmados += 1;
       l.valor += valorDe(s);
     }

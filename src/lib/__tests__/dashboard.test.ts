@@ -11,6 +11,7 @@ import {
   ranking,
   resumoPorAno,
   rotuloPeriodo,
+  semPagamento,
   serieTemporal,
   variacao,
 } from '../dashboard';
@@ -26,6 +27,7 @@ const al = (id: number, inicio: string, status: string, valor: number, extra: Pa
   status,
   item_nome: 'Furadeira',
   categoria: 'Ferramentas',
+  pago: true,
   ...extra,
 });
 
@@ -62,6 +64,7 @@ describe('Dashboard: períodos, filtros e indicadores (RF031)', () => {
     expect(op.categorias.map((c) => c.valor)).toEqual(['Camping', 'Ferramentas']);
     expect(op.itens.map((i) => i.rotulo)).toEqual(['Barraca', 'Furadeira']);
     expect(op.situacoes.find((s) => s.valor === 'pendentes')?.quantidade).toBe(1);
+    expect(op.situacoes.some((s) => s.valor === 'sem_pagamento')).toBe(false);
 
     const comCategoria = { ...f, categoria: 'Camping' };
     expect(opcoesDeFiltro(lista, comCategoria).itens.map((i) => i.rotulo)).toEqual(['Barraca']);
@@ -134,5 +137,40 @@ describe('Dashboard: períodos, filtros e indicadores (RF031)', () => {
     expect(formatarMoedaCompacta(950)).toBe('R$ 950');
     expect(formatarMoedaCompacta(1250)).toBe('R$ 1,3 mil');
     expect(formatarMoedaCompacta(3400000)).toBe('R$ 3,4 mi');
+  });
+
+  test('[AUT-104] pedido que avançou sem pagamento aprovado fica fora da receita, das séries, dos rankings e da taxa', () => {
+    const lista = [
+      al(1, '2026-12-01', 'concluido', 100),
+      al(2, '2026-12-02', 'concluido', 80, { pago: false }),
+      al(3, '2026-12-03', 'aguardando_entrega', 50, { pago: false }),
+      al(4, '2026-12-04', 'rejeitado', 999, { pago: false }),
+    ];
+    const ind = calcularIndicadores(lista);
+    expect(ind.solicitacoes).toBe(4);
+    expect(ind.confirmados).toBe(1);
+    expect(ind.valorConfirmado).toBe(100);
+    expect(ind.valorConcluido).toBe(100);
+    expect(ind.valorEmCurso).toBe(0);
+    expect(ind.concluidos).toBe(1);
+    expect(ind.emCurso).toBe(0);
+    expect(ind.semPagamento).toBe(2);
+    // 1 confirmado entre 2 decididos: o recusado conta; os sem pagamento ficam de fora.
+    expect(ind.taxaConfirmacao).toBe(50);
+    expect(lista.map(semPagamento)).toEqual([false, true, true, false]);
+
+    expect(serieTemporal(lista, { tipo: 'mes', ano: 2026, mes: 11 }).reduce((acc, p) => acc + p.valor, 0)).toBe(100);
+    expect(ranking(lista, 'item')).toEqual([expect.objectContaining({ valor: 100, quantidade: 1, participacao: 100 })]);
+    expect(resumoPorAno(lista)).toEqual([expect.objectContaining({ ano: 2026, solicitacoes: 4, confirmados: 1, valor: 100 })]);
+
+    const ids = (situacao: FiltrosDashboard['situacao']) =>
+      filtrarAlugueis(lista, { ...semFiltro({ tipo: 'tudo' }), situacao }).map((s) => s.idsolicitacao);
+    expect(ids('todas')).toEqual([1, 2, 3, 4]);
+    expect(ids('confirmados')).toEqual([1]);
+    expect(ids('concluidos')).toEqual([1]);
+    expect(ids('em_curso')).toEqual([]);
+    expect(ids('encerrados')).toEqual([4]);
+    expect(ids('sem_pagamento')).toEqual([2, 3]);
+    expect(opcoesDeFiltro(lista, semFiltro({ tipo: 'tudo' })).situacoes.find((s) => s.valor === 'sem_pagamento')?.quantidade).toBe(2);
   });
 });

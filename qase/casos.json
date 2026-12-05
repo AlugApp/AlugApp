@@ -1171,6 +1171,10 @@
             {
               "action": "Trocar o ano selecionado",
               "expected_result": "Gráfico mensal e KPIs anuais atualizados"
+            },
+            {
+              "action": "Com um aluguel que chegou a concluído sem pagamento aprovado no Mercado Pago (pedido de teste), abrir o Dashboard na visão Locador",
+              "expected_result": "O aluguel aparece em \"Aluguéis no período\" com \"Sem pagamento\" e em \"Sem pagamento confirmado\" na situação; fica fora da receita, dos aluguéis confirmados, do gráfico, dos rankings e da taxa de confirmação"
             }
           ]
         }
@@ -2296,6 +2300,22 @@
             "RF041"
           ],
           "file": "src/components/__tests__/BottomNav.test.tsx"
+        },
+        {
+          "key": "AUT-104",
+          "title": "pedido que avançou sem pagamento aprovado fica fora da receita, das séries, dos rankings e da taxa",
+          "rf": [
+            "RF031"
+          ],
+          "file": "src/lib/__tests__/dashboard.test.ts"
+        },
+        {
+          "key": "AUT-105",
+          "title": "pedido concluído sem pagamento aprovado aparece marcado e não entra na receita",
+          "rf": [
+            "RF031"
+          ],
+          "file": "src/pages/__tests__/Dashboard.test.tsx"
         }
       ]
     }

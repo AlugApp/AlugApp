@@ -5,9 +5,9 @@ import { ouvirSolicitacoes } from "../lib/realtime";
 import { precisaAcaoUsuario, STATUS_ALUGUEL_CONFIG } from "../lib/aluguel";
 import {
   AluguelDashboard, FiltroSituacao, FiltrosDashboard, MetricaSerie, PapelDashboard, Periodo, PontoSerie,
-  MESES, ROTULOS_SITUACAO, anosDisponiveis, calcularIndicadores, deslocarPeriodo, filtrarAlugueis,
+  MESES, ROTULOS_SITUACAO, STATUS_PAGAMENTO_CONFIRMADO, anosDisponiveis, calcularIndicadores, deslocarPeriodo, filtrarAlugueis,
   formatarMoeda, formatarMoedaCompacta, formatarPercentual, opcoesDeFiltro, periodoAnterior, periodoPadrao,
-  ranking, resumoPorAno, rotuloPeriodo, serieTemporal, variacao, chaveMes,
+  ranking, resumoPorAno, rotuloPeriodo, semPagamento, serieTemporal, variacao, chaveMes,
 } from "../lib/dashboard";
 import {
   ChevronLeft, ChevronRight, SlidersHorizontal, X, ArrowUpRight, ArrowDownRight, RefreshCw, CircleAlert,
@@ -51,14 +51,40 @@ const COR_STATUS: Record<string, string> = {
   concluido: "bg-emerald-500", cancelado: "bg-gray-400", rejeitado: "bg-gray-400",
 };
 
-function StatusTag({ status }: { status: string }) {
+function StatusTag({ status, semPagamento = false }: { status: string; semPagamento?: boolean }) {
   const rotulo = STATUS_ALUGUEL_CONFIG[status]?.label ?? status;
   return (
-    <span className="inline-flex items-center gap-1.5 text-xs text-gray-700 whitespace-nowrap">
-      <span className={`w-1.5 h-1.5 rounded-full ${COR_STATUS[status] ?? "bg-gray-400"}`} aria-hidden="true" />
-      {rotulo}
+    <span className="inline-flex flex-col items-start gap-0.5">
+      <span className="inline-flex items-center gap-1.5 text-xs text-gray-700 whitespace-nowrap">
+        <span className={`w-1.5 h-1.5 rounded-full ${COR_STATUS[status] ?? "bg-gray-400"}`} aria-hidden="true" />
+        {rotulo}
+      </span>
+      {semPagamento && (
+        <span
+          className="text-[11px] font-medium text-amber-700 whitespace-nowrap"
+          title="Não conta na receita: o pagamento não foi aprovado pelo Mercado Pago"
+        >
+          Sem pagamento
+        </span>
+      )}
     </span>
   );
+}
+
+/** Pedidos com pagamento aprovado no Mercado Pago (#195). A RLS só mostra os do próprio usuário. */
+async function buscarPedidosPagos(ids: number[]): Promise<Set<number>> {
+  const pagos = new Set<number>();
+  for (let i = 0; i < ids.length; i += 150) {
+    const { data, error } = await supabase
+      .from("transacao_aluguel")
+      .select("idsolicitacao, status_pagamento")
+      .in("idsolicitacao", ids.slice(i, i + 150));
+    if (error) throw new Error(error.message);
+    ((data as any[]) ?? []).forEach((t) => {
+      if (STATUS_PAGAMENTO_CONFIRMADO.has(t.status_pagamento)) pagos.add(t.idsolicitacao);
+    });
+  }
+  return pagos;
 }
 
 const cardCls = "bg-white rounded-xl border border-gray-200";
@@ -320,10 +346,13 @@ export default function Dashboard({ onGoHome, onGoToMyAnnouncements, onGoToChat,
       const reais = ((sols.data as any[]) ?? []).filter((s) => !s.eh_moderacao && s.status !== "moderacao");
       const idsPessoas = Array.from(new Set(reais.map((s) => (s.idlocador === idUsuario ? s.idlocatario : s.idlocador)).filter(Boolean)));
       const nomes = new Map<number, string>();
-      if (idsPessoas.length) {
-        const { data } = await supabase.from("perfil_publico").select("id, fullName").in("id", idsPessoas);
-        ((data as any[]) ?? []).forEach((u) => nomes.set(u.id, u.fullName));
-      }
+      const [pessoas, pagos] = await Promise.all([
+        idsPessoas.length
+          ? supabase.from("perfil_publico").select("id, fullName").in("id", idsPessoas)
+          : Promise.resolve({ data: [] as any[] }),
+        buscarPedidosPagos(reais.map((s) => s.idsolicitacao)),
+      ]);
+      ((pessoas.data as any[]) ?? []).forEach((u) => nomes.set(u.id, u.fullName));
 
       setAlugueis(reais.map((s) => {
         const item = Array.isArray(s.item) ? s.item[0] : s.item;
@@ -338,6 +367,7 @@ export default function Dashboard({ onGoHome, onGoToMyAnnouncements, onGoToChat,
           data_fim_prevista: s.data_fim_prevista,
           valor_total_previsto: s.valor_total_previsto,
           status: s.status,
+          pago: pagos.has(s.idsolicitacao),
           item_nome: item?.nome ?? (s.iditem ? `Item #${s.iditem}` : "Item removido"),
           categoria: cat?.nome_categoria ?? "Sem categoria",
           outra_parte: nomes.get(outra) ?? (s.idlocador === idUsuario ? "Locatário" : "Locador"),
@@ -435,7 +465,9 @@ export default function Dashboard({ onGoHome, onGoToMyAnnouncements, onGoToChat,
     { sit: "em_curso" as FiltroSituacao, rotulo: "Em curso", qtd: ind.emCurso, cor: "bg-blue-500" },
     { sit: "pendentes" as FiltroSituacao, rotulo: "Aguardando aceite ou pagamento", qtd: ind.pendentes, cor: "bg-blue-200" },
     { sit: "encerrados" as FiltroSituacao, rotulo: "Cancelados e recusados", qtd: ind.cancelados + ind.rejeitados, cor: "bg-gray-300" },
-  ];
+    // Pedidos que avançaram sem pagamento aprovado (#195): só aparecem quando existem.
+    { sit: "sem_pagamento" as FiltroSituacao, rotulo: "Sem pagamento confirmado", qtd: ind.semPagamento, cor: "bg-amber-400" },
+  ].filter((d) => d.sit !== "sem_pagamento" || d.qtd > 0);
 
   // ── Render ──
   return (
@@ -613,7 +645,7 @@ export default function Dashboard({ onGoHome, onGoToMyAnnouncements, onGoToChat,
                 delta={pct(ind.confirmados, indAnt.confirmados)}
                 deltaRotulo={rotuloDelta(pct(ind.confirmados, indAnt.confirmados))}
                 colorirDelta={ehLocador}
-                detalhe={`de ${ind.solicitacoes} solicitaç${ind.solicitacoes === 1 ? "ão" : "ões"}`}
+                detalhe={`de ${ind.solicitacoes} solicitaç${ind.solicitacoes === 1 ? "ão" : "ões"}${ind.semPagamento ? ` · ${ind.semPagamento} sem pagamento` : ""}`}
               />
               <Indicador
                 rotulo={ehLocador ? "Ticket médio" : "Gasto médio por aluguel"}
@@ -794,10 +826,10 @@ export default function Dashboard({ onGoHome, onGoToMyAnnouncements, onGoToChat,
                           <span className="text-sm text-gray-900 truncate">{s.item_nome}</span>
                           <span className="text-sm font-medium text-gray-900 tabular-nums text-right md:hidden">{formatarMoeda(Number(s.valor_total_previsto))}</span>
                           <span className="text-xs md:text-sm text-gray-500 md:text-gray-700 truncate">{s.outra_parte}<span className="md:hidden"> · {fmtData(s.data_inicio_prevista)} a {fmtData(s.data_fim_prevista)}</span></span>
-                          <span className="md:hidden justify-self-end"><StatusTag status={s.status} /></span>
+                          <span className="md:hidden justify-self-end"><StatusTag status={s.status} semPagamento={semPagamento(s)} /></span>
                           <span className="hidden md:block text-sm text-gray-700 tabular-nums">{fmtData(s.data_inicio_prevista)} a {fmtData(s.data_fim_prevista)}</span>
                           <span className="hidden md:block text-sm text-gray-900 tabular-nums text-right">{formatarMoeda(Number(s.valor_total_previsto))}</span>
-                          <span className="hidden md:block"><StatusTag status={s.status} /></span>
+                          <span className="hidden md:block"><StatusTag status={s.status} semPagamento={semPagamento(s)} /></span>
                         </button>
                       </li>
                     ))}
