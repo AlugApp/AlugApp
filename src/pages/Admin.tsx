@@ -18,6 +18,7 @@ import {
 } from '../lib/admin';
 import { STATUS_ALUGUEL_CONFIG } from '../lib/aluguel';
 import { avisar, confirmar } from '../lib/dialogo';
+import Cabecalho from '../components/Cabecalho';
 import {
   Shield,
   ShieldAlert,
@@ -612,6 +613,7 @@ export default function Admin({
 
   return (
     <div className="min-h-screen bg-slate-50 pb-20">
+      <Cabecalho />
       {/* Header Escuro com Estilo Premium */}
       <div className="bg-slate-900 text-white shadow-lg sticky top-0 z-30 border-b border-slate-800">
         <div className="max-w-6xl mx-auto px-4 py-4">

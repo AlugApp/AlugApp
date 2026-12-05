@@ -7,6 +7,7 @@ import {
   Package, Search, SlidersHorizontal, X, CirclePlus,
   MapPin, LocateFixed, Loader2,
 } from "lucide-react";
+import Cabecalho from "../components/Cabecalho";
 
 
 interface HomeProps {
@@ -219,23 +220,17 @@ export default function Home({ onGoToAnnounce, onGoToPerfil, onGoToMyAnnouncemen
     <div className="min-h-screen bg-gray-100 pb-20">
 
       {/* HEADER */}
-      <header className="bg-white px-4 py-3 md:px-0 md:py-0 flex justify-between items-center shadow-sm md:pr-4">
-        <div className="flex items-center">
-          <img src="/AlugApp-Azul.png" alt="AlugApp" className="w-10 h-10 md:w-20 md:h-20" />
-          <span className="text-lg md:text-2xl font-bold text-blue-600 ml-1 md:-ml-0">AlugApp</span>
-        </div>
-        <div className="flex items-center gap-3 md:gap-4">
-          <NotificacoesBell onGoToChat={onGoToChat} onGoToPerfil={onGoToPerfil} onGoToPagamentos={onGoToPagamentos} />
-          <button
-            onClick={onGoToAnnounce}
-            aria-label="Anunciar Item"
-            className="flex items-center gap-2 bg-blue-700 text-white p-2.5 sm:px-5 sm:py-2.5 rounded-full font-semibold text-sm hover:bg-blue-800 active:bg-blue-900 transition"
-          >
-            <CirclePlus className="w-5 h-5" />
-            <span className="hidden sm:inline">Anunciar Item</span>
-          </button>
-        </div>
-      </header>
+      <Cabecalho>
+        <NotificacoesBell onGoToChat={onGoToChat} onGoToPerfil={onGoToPerfil} onGoToPagamentos={onGoToPagamentos} />
+        <button
+          onClick={onGoToAnnounce}
+          aria-label="Anunciar Item"
+          className="flex items-center gap-2 bg-blue-700 text-white p-2.5 sm:px-5 sm:py-2.5 rounded-full font-semibold text-sm hover:bg-blue-800 active:bg-blue-900 transition"
+        >
+          <CirclePlus className="w-5 h-5" />
+          <span className="hidden sm:inline">Anunciar Item</span>
+        </button>
+      </Cabecalho>
 
       <div className="max-w-6xl mx-auto px-4 py-6">
 

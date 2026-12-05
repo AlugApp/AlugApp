@@ -2125,6 +2125,22 @@
             "RF028"
           ],
           "file": "src/lib/__tests__/conversas.test.ts"
+        },
+        {
+          "key": "AUT-089",
+          "title": "logo e nome do AlugApp levam ao Início e as ações da tela ficam à direita",
+          "rf": [
+            "RNF002"
+          ],
+          "file": "src/components/__tests__/Cabecalho.test.tsx"
+        },
+        {
+          "key": "AUT-090",
+          "title": "fora do App o logo aparece e não quebra a tela",
+          "rf": [
+            "RNF002"
+          ],
+          "file": "src/components/__tests__/Cabecalho.test.tsx"
         }
       ]
     }

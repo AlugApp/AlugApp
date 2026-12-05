@@ -9,6 +9,7 @@ import {
   ordenarMensagensCronologicamente,
 } from '../lib/chatMensagens';
 import { ArrowLeft, Send, ShieldCheck } from 'lucide-react';
+import Cabecalho from '../components/Cabecalho';
 
 /**
  * Canal Direto de Moderação (issue #96).
@@ -118,6 +119,7 @@ export default function ModeracaoChat({ canal, onVoltar }: ModeracaoChatProps) {
 
   return (
     <div className="fixed top-0 left-0 right-0 bottom-16 bg-gray-50 flex flex-col">
+      <Cabecalho />
       <header className="flex-shrink-0 bg-white border-b border-gray-200 px-4 py-3 flex items-center gap-3">
         <button onClick={onVoltar} className="p-2 hover:bg-gray-100 rounded-full" aria-label="Voltar">
           <ArrowLeft className="w-5 h-5 text-gray-700" />

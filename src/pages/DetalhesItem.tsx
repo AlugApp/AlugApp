@@ -14,6 +14,7 @@ import AvaliacoesUsuario from "../components/AvaliacoesUsuario";
 import { abrirConversaItem, CHAVE_ABRIR_CONVERSA } from "../lib/conversas";
 import { avisar } from "../lib/dialogo";
 import { ArrowLeft, Star, MessageSquare, Package, ShoppingBag, ChevronLeft, ChevronRight, CheckCircle, XCircle, Calendar } from "lucide-react";
+import Cabecalho from "../components/Cabecalho";
 
 interface DetalhesProps {
   id: number;
@@ -347,10 +348,7 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat }: DetalhesProps
     <div className="min-h-screen md:h-screen bg-gray-50 flex flex-col md:overflow-hidden pb-32">
 
       {/* HEADER */}
-      <header className="bg-white px-4 py-3 md:px-0 md:py-0 flex items-center shadow-sm flex-shrink-0">
-        <img src="/AlugApp-Azul.png" alt="AlugApp" className="w-10 h-10 md:w-16 md:h-16" />
-        <span className="text-lg md:text-xl font-bold text-blue-600 ml-1 md:-ml-0">AlugApp</span>
-      </header>
+      <Cabecalho />
 
       <div className="flex flex-col md:flex-row flex-1 md:overflow-hidden">
 

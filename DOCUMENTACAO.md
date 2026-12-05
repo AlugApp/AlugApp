@@ -37,12 +37,14 @@ src/
 ├── types.ts                      # Tipos globais (mínimo)
 ├── components/
 │   ├── BottomNav.tsx             # Barra de navegação inferior fixa (badge pendentes locador/locatário)
+│   ├── Cabecalho.tsx             # Cabeçalho padrão: logo e nome levam ao Início; ações da tela à direita (#189)
 │   ├── DialogoHost.tsx           # Janelas de confirmação e aviso do app (montado em index.tsx)
 │   └── NotificacoesBell.tsx      # Sino com histórico persistente e Realtime (notificacoes_app)
 ├── config/
 │   └── revoked_admins.json       # Lista estática de administradores revogados via script CLI
 ├── contexts/
-│   └── AuthContext.tsx           # Sessão, perfil, isAdmin (RPC no banco), is_banned, signOut
+│   ├── AuthContext.tsx           # Sessão, perfil, isAdmin (RPC no banco), is_banned, signOut
+│   └── NavegacaoContext.tsx      # Atalhos de navegação (ir para o Início) usados pelo cabeçalho
 ├── lib/
 │   ├── supabaseClient.ts         # Instância única do cliente Supabase
 │   ├── admin.ts                  # Funções de moderação, RBAC, Edge Function e auditoria server-side
@@ -376,6 +378,11 @@ O projeto não usa React Router; a navegação é controlada pelo estado `mode` 
 ---
 
 ## 6. Telas e Funcionalidades
+
+### Cabeçalho padrão (`components/Cabecalho.tsx`, #189)
+- Todas as telas do app usam o mesmo cabeçalho branco com o logo e o nome do AlugApp no canto superior esquerdo: Início, Meus Anúncios, Dashboard, Chat (lista, conversa e canal de moderação), Perfil, Editar Perfil, Histórico, Detalhes do item, Criar e Editar Anúncio e Painel Admin.
+- Logo e nome formam um único botão ("AlugApp: ir para o Início"): leva ao Início e, se a pessoa já estiver nele, volta ao topo. O App fornece a ação pelo `NavegacaoContext`, sem repassar callbacks por página.
+- As ações de cada tela (sino de notificações, Anunciar Item) entram como filhos do componente e ficam à direita. O título e os controles próprios de cada tela continuam logo abaixo do cabeçalho.
 
 ### Janelas de confirmação e aviso (`lib/dialogo.ts`, `components/DialogoHost.tsx`)
 - O app não usa `window.confirm` nem `window.alert`, que mostram "alugapp.vercel.app diz" com o visual do navegador. Use `await confirmar({ titulo, mensagem, textoConfirmar, tom })` (devolve `true`/`false`) e `await avisar({ titulo, mensagem, tom })`.

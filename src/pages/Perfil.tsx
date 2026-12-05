@@ -10,6 +10,7 @@ import {
   User, ChevronRight,
   Eye, EyeOff, X, Trash2,
 } from "lucide-react";
+import Cabecalho from "../components/Cabecalho";
 
 type Tab = "informacoes" | "seguranca" | "pagamentos";
 type MessageState = { type: "success" | "error"; text: string } | null;
@@ -292,10 +293,7 @@ export default function Perfil({ onGoBack, onLogout, onGoToEditar, onGoToMyAnnou
     <div className="min-h-screen bg-gray-100 flex flex-col">
 
       {/* HEADER */}
-      <header className="bg-white px-4 py-3 md:px-0 md:py-0 flex items-center shadow-sm flex-shrink-0">
-        <img src="/AlugApp-Azul.png" alt="AlugApp" className="w-10 h-10 md:w-20 md:h-20" />
-        <span className="text-lg md:text-2xl font-bold text-blue-600 ml-1 md:-ml-0">AlugApp</span>
-      </header>
+      <Cabecalho />
 
       {/* SCROLLABLE CONTENT */}
       <div className="flex-1 overflow-y-auto pb-24 px-4 py-6">

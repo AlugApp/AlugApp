@@ -22,6 +22,7 @@ import Chat from './pages/Chat';
 import Admin from './pages/Admin';
 import Historico from './pages/Historico';
 import BottomNav from './components/BottomNav';
+import { NavegacaoProvider } from './contexts/NavegacaoContext';
 import { avisar } from './lib/dialogo';
 
 // ─── Tipos ────────────────────────────────────────────────────────────────────
@@ -560,8 +561,14 @@ const AppContent: React.FC = () => {
     );
   };
 
+  // Logo do cabeçalho (#189): leva ao Início; já no Início, volta ao topo.
+  const irParaInicio = () => {
+    navigate('home');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   return (
-    <>
+    <NavegacaoProvider value={{ irParaInicio }}>
       {renderContent()}
       <BottomNav mode={mode} navigate={navigate} />
 
@@ -602,7 +609,7 @@ const AppContent: React.FC = () => {
           </div>
         ))}
       </div>
-    </>
+    </NavegacaoProvider>
   );
 };
 

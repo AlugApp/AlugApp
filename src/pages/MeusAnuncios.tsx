@@ -14,6 +14,7 @@ import {
   PlusCircle,
   Trash2,
 } from "lucide-react";
+import Cabecalho from "../components/Cabecalho";
 
 interface MeusAnunciosProps {
   onGoBack: () => void;
@@ -110,20 +111,16 @@ export default function MeusAnuncios({ onGoBack, onGoToPerfil, onGoToAnnounce, o
   return (
     <div className="min-h-screen bg-gray-100 pb-20">
       {/* HEADER */}
-      <header className="bg-white px-4 py-3 md:px-0 md:py-0 flex justify-between items-center shadow-sm">
-        <div className="flex items-center">
-          <img src="/AlugApp-Azul.png" alt="AlugApp" className="w-10 h-10 md:w-20 md:h-20" />
-          <span className="text-lg md:text-2xl font-bold text-blue-600 ml-1 md:-ml-0">AlugApp</span>
-        </div>
+      <Cabecalho>
         <button
           onClick={onGoToAnnounce}
           aria-label="Anunciar Item"
-          className="md:mr-4 flex items-center gap-2 bg-blue-700 text-white p-2.5 sm:px-5 sm:py-2.5 rounded-full font-semibold text-sm hover:bg-blue-800 active:bg-blue-900 transition"
+          className="flex items-center gap-2 bg-blue-700 text-white p-2.5 sm:px-5 sm:py-2.5 rounded-full font-semibold text-sm hover:bg-blue-800 active:bg-blue-900 transition"
         >
           <PlusCircle className="w-5 h-5" />
           <span className="hidden sm:inline">Anunciar Item</span>
         </button>
-      </header>
+      </Cabecalho>
 
       <div className="max-w-6xl mx-auto px-4 py-6">
         <h2 className="text-xl md:text-2xl font-bold text-gray-900 mb-6">Meus Anúncios</h2>

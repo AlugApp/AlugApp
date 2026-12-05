@@ -16,6 +16,7 @@ import {
   formatarDataCurta, formatarDataHora, formatarReais, grupoStatusPagamento, ordenarAlugueis,
   ordenarPagamentos, resumirPagamentos, situacaoPagamentoAluguel, traduzirMotivoPagamento,
 } from '../lib/historico';
+import Cabecalho from '../components/Cabecalho';
 
 interface HistoricoProps {
   onGoBack: () => void;
@@ -238,6 +239,7 @@ export default function Historico({ onGoBack, onAbrirConversa, onOpenItem, onGoH
   // ── Render ──
   return (
     <div className="min-h-screen bg-gray-50 pb-24">
+      <Cabecalho />
       <header className="bg-white border-b border-gray-100 shadow-sm md:sticky md:top-0 z-30">
         <div className="max-w-6xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2 min-w-0">
