@@ -5,6 +5,7 @@ import { useGeolocation } from "../hooks/useGeolocation";
 import { geocodeAddress, buildAddressQuery } from "../lib/geocoding";
 import { calcularPrecosPeriodo } from "../lib/aluguel";
 import { ArrowLeft, Plus, X, ChevronLeft, ChevronRight, MapPin } from "lucide-react";
+import Cabecalho from "../components/Cabecalho";
 
 interface Categoria {
   idcategoria: number;
@@ -319,6 +320,7 @@ export default function AnunciarItem({ onGoBack }: AnunciarItemProps) {
 
   return (
     <div className="min-h-screen bg-gray-100 flex flex-col">
+      <Cabecalho />
 
       {/* HEADER */}
       <header className="bg-white shadow-sm flex items-center gap-3 px-6 py-4 flex-shrink-0">

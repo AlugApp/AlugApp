@@ -40,6 +40,7 @@ import {
 } from 'lucide-react';
 import ModeracaoChat, { CanalModeracao } from './ModeracaoChat';
 import { confirmar } from '../lib/dialogo';
+import Cabecalho from '../components/Cabecalho';
 
 interface Solicitacao {
   idsolicitacao: number;
@@ -823,6 +824,7 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements }: 
 
     return (
       <div className="fixed top-0 left-0 right-0 bottom-16 bg-gray-50 flex flex-col">
+        <Cabecalho />
         {/* Header */}
         <header className="flex-shrink-0 bg-white border-b border-gray-200 px-4 py-3 flex items-center gap-3">
           <button
@@ -1557,6 +1559,7 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements }: 
 
   return (
     <div className="min-h-screen bg-white pb-20">
+      <Cabecalho />
       <header className="bg-white border-b border-gray-100 px-4 py-4 sticky top-0 z-10 shadow-sm">
         <h1 className="text-xl font-bold text-gray-900">Chat</h1>
       </header>

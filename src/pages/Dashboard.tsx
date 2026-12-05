@@ -12,6 +12,7 @@ import {
 import {
   ChevronLeft, ChevronRight, SlidersHorizontal, X, ArrowUpRight, ArrowDownRight, RefreshCw, CircleAlert,
 } from "lucide-react";
+import Cabecalho from "../components/Cabecalho";
 
 interface DashboardProps {
   onGoHome: () => void;
@@ -439,6 +440,7 @@ export default function Dashboard({ onGoHome, onGoToMyAnnouncements, onGoToChat,
   // ── Render ──
   return (
     <div className="min-h-screen bg-gray-50 pb-24">
+      <Cabecalho />
       <header className="bg-white border-b border-gray-200">
         <div className="max-w-6xl mx-auto px-4 pt-4 pb-3 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
           <div className="min-w-0">

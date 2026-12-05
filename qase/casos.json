@@ -718,6 +718,52 @@
               "expected_result": "Item volta a ficar disponível"
             }
           ]
+        },
+        {
+          "key": "CT-051",
+          "title": "Salvar anúncios nos Favoritos e encontrar depois",
+          "rf": [
+            "RF041"
+          ],
+          "severity": "normal",
+          "priority": "medium",
+          "type": "functional",
+          "behavior": "positive",
+          "preconditions": "Migration 20261207_favoritos.sql aplicada; duas contas (A anuncia, B navega); ao menos dois anúncios de categorias diferentes de A.",
+          "steps": [
+            {
+              "action": "Com a conta B, no Início, passar o mouse sobre um card (no celular, olhar o card) e tocar no coração",
+              "expected_result": "O coração fica vermelho e aparece \"Salvo nos Favoritos · Ver lista\""
+            },
+            {
+              "action": "Tocar em \"Ver lista\"",
+              "expected_result": "Abre a tela Favoritos com o item, a categoria, a diária e \"Salvo em\" com a data de hoje"
+            },
+            {
+              "action": "Salvar um segundo item de outra categoria e filtrar pelos chips de categoria; trocar a ordem para \"Favoritados há mais tempo\"",
+              "expected_result": "Os chips mostram a contagem de cada categoria e a lista obedece ao filtro e à ordem"
+            },
+            {
+              "action": "Tocar em um card",
+              "expected_result": "Abre o anúncio com Solicitar e Conversar; o voltar retorna aos Favoritos"
+            },
+            {
+              "action": "Com a conta A, baixar a diária do item salvo",
+              "expected_result": "A conta B recebe a notificação \"Baixou o preço de …\" e o card mostra \"Baixou R$ X\"; Meus Anúncios de A mostra \"1 pessoa salvou nos favoritos\""
+            },
+            {
+              "action": "Com a conta B, tirar o item dos favoritos e tocar em \"Desfazer\"",
+              "expected_result": "O item some na hora e volta no mesmo lugar, com a data original"
+            },
+            {
+              "action": "Com a conta A, abrir o próprio anúncio",
+              "expected_result": "Não aparece coração no próprio anúncio"
+            }
+          ],
+          "tags": [
+            "alfa",
+            "beta"
+          ]
         }
       ]
     },
@@ -1980,7 +2026,7 @@
         },
         {
           "key": "AUT-071",
-          "title": "mostra os aluguéis como locatário e como locador, sem os canais de moderação",
+          "title": "mostra os itens que aluguei e os meus itens alugados, sem os canais de moderação",
           "rf": [
             "RF024"
           ],
@@ -1988,16 +2034,16 @@
         },
         {
           "key": "AUT-072",
-          "title": "lista tentativas recusadas e aprovadas só dos aluguéis do próprio usuário",
+          "title": "lista pagamentos recusados e aprovados só dos aluguéis do próprio usuário",
           "rf": [
             "RF039",
             "RNF003"
           ],
-          "file": "src/pages/__tests__/Historico.test.tsx"
+          "file": "src/pages/__tests__/HistoricoPagamentos.test.tsx"
         },
         {
           "key": "AUT-073",
-          "title": "abre o detalhe do aluguel com as tentativas e leva à conversa",
+          "title": "abre o detalhe do aluguel com os pagamentos e leva à conversa",
           "rf": [
             "RF024",
             "RF028"
@@ -2125,6 +2171,119 @@
             "RF028"
           ],
           "file": "src/lib/__tests__/conversas.test.ts"
+        },
+        {
+          "key": "AUT-089",
+          "title": "logo e nome do AlugApp levam ao Início e as ações da tela ficam à direita",
+          "rf": [
+            "RNF002"
+          ],
+          "file": "src/components/__tests__/Cabecalho.test.tsx"
+        },
+        {
+          "key": "AUT-090",
+          "title": "fora do App o logo aparece e não quebra a tela",
+          "rf": [
+            "RNF002"
+          ],
+          "file": "src/components/__tests__/Cabecalho.test.tsx"
+        },
+        {
+          "key": "AUT-091",
+          "title": "cada pagamento leva ao aluguel e à conversa",
+          "rf": [
+            "RF039",
+            "RF024"
+          ],
+          "file": "src/pages/__tests__/HistoricoPagamentos.test.tsx"
+        },
+        {
+          "key": "AUT-092",
+          "title": "vindo do Histórico de pagamentos, abre o aluguel pedido no papel certo",
+          "rf": [
+            "RF024"
+          ],
+          "file": "src/pages/__tests__/Historico.test.tsx"
+        },
+        {
+          "key": "AUT-093",
+          "title": "quem só recebeu pagamentos abre direto em \"Pagamentos recebidos\"",
+          "rf": [
+            "RF039"
+          ],
+          "file": "src/pages/__tests__/HistoricoPagamentos.test.tsx"
+        },
+        {
+          "key": "AUT-094",
+          "title": "situação do anúncio salvo e quanto a diária baixou",
+          "rf": [
+            "RF041"
+          ],
+          "file": "src/lib/__tests__/favoritos.test.ts"
+        },
+        {
+          "key": "AUT-095",
+          "title": "filtra por categoria, busca sem acento e só disponíveis; conta por categoria",
+          "rf": [
+            "RF041"
+          ],
+          "file": "src/lib/__tests__/favoritos.test.ts"
+        },
+        {
+          "key": "AUT-096",
+          "title": "ordena pela data em que favoritou, pelo preço e pelo nome",
+          "rf": [
+            "RF041"
+          ],
+          "file": "src/lib/__tests__/favoritos.test.ts"
+        },
+        {
+          "key": "AUT-097",
+          "title": "reconhece quando a tabela de favoritos ainda não existe no banco",
+          "rf": [
+            "RF041"
+          ],
+          "file": "src/lib/__tests__/favoritos.test.ts"
+        },
+        {
+          "key": "AUT-098",
+          "title": "favorita, avisa com \"Ver lista\", desfavorita e desfaz mantendo a data original",
+          "rf": [
+            "RF041"
+          ],
+          "file": "src/components/__tests__/BotaoFavorito.test.tsx"
+        },
+        {
+          "key": "AUT-099",
+          "title": "some no próprio anúncio e sem a tabela no banco; volta atrás se o banco recusar",
+          "rf": [
+            "RF041"
+          ],
+          "file": "src/components/__tests__/BotaoFavorito.test.tsx"
+        },
+        {
+          "key": "AUT-100",
+          "title": "lista os salvos com situação e preço menor; filtra por categoria e ordena pela data",
+          "rf": [
+            "RF041"
+          ],
+          "file": "src/pages/__tests__/Favoritos.test.tsx"
+        },
+        {
+          "key": "AUT-101",
+          "title": "abre o anúncio ao tocar no card; desfavoritar tira da lista na hora e \"Desfazer\" devolve",
+          "rf": [
+            "RF041"
+          ],
+          "file": "src/pages/__tests__/Favoritos.test.tsx"
+        },
+        {
+          "key": "AUT-102",
+          "title": "sem favoritos, explica como salvar e leva ao Início",
+          "rf": [
+            "RF041"
+          ],
+          "file": "src/pages/__tests__/Favoritos.test.tsx"
         }
       ]
     }

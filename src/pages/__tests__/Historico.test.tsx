@@ -82,37 +82,23 @@ beforeEach(() => {
   montarDados();
 });
 
-describe('Tela Histórico (RF024, RF039)', () => {
-  test('[AUT-071] mostra os aluguéis como locatário e como locador, sem os canais de moderação', async () => {
+describe('Tela Histórico de aluguéis (RF024, #190)', () => {
+  test('[AUT-071] mostra os itens que aluguei e os meus itens alugados, sem os canais de moderação', async () => {
     render(<Historico {...props()} />);
 
     expect(await screen.findByText('Furadeira')).toBeInTheDocument();
     expect(screen.getByText('Locador: Ana Locadora')).toBeInTheDocument();
     expect(screen.queryByText('Bicicleta')).toBeNull();
 
-    await userEvent.click(screen.getByRole('button', { name: /Como locador/ }));
+    expect(screen.getByRole('heading', { name: 'Histórico de aluguéis' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /Meus itens alugados/ }));
     expect(await screen.findByText('Bicicleta')).toBeInTheDocument();
     expect(screen.getByText('Locatário: Bruno Locatário')).toBeInTheDocument();
     expect(screen.queryByText('Furadeira')).toBeNull();
     expect(sessionStorage.getItem('hist_papel')).toBe('locador');
   });
 
-  test('[AUT-072] lista tentativas recusadas e aprovadas só dos aluguéis do próprio usuário', async () => {
-    sessionStorage.setItem('hist_aba', 'pagamentos');
-    render(<Historico {...props()} />);
-
-    expect(await screen.findByText('Saldo ou limite insuficiente')).toBeInTheDocument();
-    expect(screen.getByText('Mercado Pago nº 111')).toBeInTheDocument();
-    expect(screen.getByText('Mercado Pago nº 112')).toBeInTheDocument();
-    expect(screen.queryByText('Mercado Pago nº 221')).toBeNull();
-    expect(mockFiltrosIn['pagamento.idsolicitacao']).toEqual([1, 2]);
-
-    await userEvent.click(screen.getByRole('button', { name: /^Recusadas/ }));
-    expect(screen.queryByText('Mercado Pago nº 112')).toBeNull();
-    expect(screen.getByText('Mercado Pago nº 111')).toBeInTheDocument();
-  });
-
-  test('[AUT-073] abre o detalhe do aluguel com as tentativas e leva à conversa', async () => {
+  test('[AUT-073] abre o detalhe do aluguel com os pagamentos e leva à conversa', async () => {
     const p = props();
     render(<Historico {...p} />);
 
@@ -122,12 +108,26 @@ describe('Tela Histórico (RF024, RF039)', () => {
     expect(card).toHaveAttribute('aria-expanded', 'true');
 
     const detalhe = document.getElementById('hist-det-1') as HTMLElement;
-    expect(within(detalhe).getByText('Tentativas de pagamento (2)')).toBeInTheDocument();
+    expect(within(detalhe).getByText('Pagamentos (2)')).toBeInTheDocument();
     expect(within(detalhe).getByText('Cartão de crédito Visa •••• 4242')).toBeInTheDocument();
 
     await userEvent.click(within(detalhe).getByRole('button', { name: /Abrir conversa/ }));
     expect(p.onAbrirConversa).toHaveBeenCalledWith(1);
     await userEvent.click(within(detalhe).getByRole('button', { name: /Ver anúncio/ }));
     expect(p.onOpenItem).toHaveBeenCalledWith(10);
+  });
+
+  test('[AUT-092] vindo do Histórico de pagamentos, abre o aluguel pedido no papel certo', async () => {
+    sessionStorage.setItem('hist_abrir', '2');
+    const p = { ...props(), onVerPagamentos: jest.fn() };
+    render(<Historico {...p} />);
+
+    const card = await screen.findByRole('button', { name: /Bicicleta/ });
+    expect(card).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('button', { name: /Meus itens alugados/ })).toHaveAttribute('aria-pressed', 'true');
+    expect(sessionStorage.getItem('hist_abrir')).toBeNull();
+
+    await userEvent.click(screen.getByRole('button', { name: /Procurando um pagamento/ }));
+    expect(p.onVerPagamentos).toHaveBeenCalled();
   });
 });
