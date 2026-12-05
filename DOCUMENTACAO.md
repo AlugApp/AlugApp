@@ -42,6 +42,7 @@ src/
 │   ├── DialogoHost.tsx           # Janelas de confirmação e aviso do app (montado em index.tsx)
 │   ├── FormAnuncio.tsx           # Peças do Anunciar e do Editar: valor da diária, cartões de desconto, contador e calendário de indisponibilidade (#197)
 │   ├── HistoricoPecas.tsx        # Peças comuns aos dois históricos: barra de título, seletor de papel, KPIs e filtros (#190)
+│   ├── PerfilPublico.tsx         # Perfil público por cima do Chat ou da tela do item: foto, nome, tempo no AlugApp, nota, avaliações e anúncios ativos (#200)
 │   └── NotificacoesBell.tsx      # Sino com histórico persistente e Realtime (notificacoes_app)
 ├── config/
 │   └── revoked_admins.json       # Lista estática de administradores revogados via script CLI
@@ -65,6 +66,7 @@ src/
 │   ├── notificacoes.ts           # Mapeamento visual e helpers das notificações persistentes
 │   ├── dashboard.ts              # Dashboard: períodos (mês, ano, intervalo, tudo), filtros dinâmicos, indicadores só com pagamento aprovado, série e rankings
 │   ├── historico.ts              # Histórico: filtros por papel e situação, resumos e motivos de recusa do MP
+│   ├── perfilPublico.ts          # Perfil público: leitura da view perfil_publico, anúncios ativos e "há quanto tempo no AlugApp" (#200)
 │   ├── favoritos.ts              # Favoritos: leitura e gravação, filtros, ordem pelo último salvo e preço menor (#191)
 │   ├── limites.ts                # Limites dos campos (#197): tamanho dos textos, faixa de valores e desconto, filtro de preço e regra dos dias livres
 │   ├── pagamentos.ts             # Helpers Mercado Pago (Orders, PCI-DSS ultimos4, invocação Edge)
@@ -111,7 +113,11 @@ supabase/
     ├── 20261126_admin_blindagem.sql            # RPCs de admin, banimento server-side, admin_audit_logs e blindagem moderação
     ├── 20261205_conversa_antes_do_aluguel.sql  # conversa_item + mensagem_conversa, RPC abrir_conversa_item e fechamento automático (#184)
     ├── 20261206_gatilhos_security_invoker.sql  # Religa as regras do aluguel e do chat que não rodavam por security definer (#187)
-    └── 20261207_favoritos.sql                  # Tabela favorito, RLS, totais sem nomes e aviso de preço menor (#191)
+    ├── 20261207_favoritos.sql                  # Tabela favorito, RLS, totais sem nomes e aviso de preço menor (#191)
+    ├── 20261208_limites_campos.sql             # Limites de texto e de valores no anúncio, avaliação, pedido e perfil (#197)
+    ├── 20261209_anuncio_validade.sql           # item.expira_em: anúncio vale 1 ano, renovação e pedido só dentro da validade (#198)
+    ├── 20261210_conversa_apagar_silenciar.sql  # conversa_preferencia: apagar e silenciar conversa sem apagar mensagens (#199)
+    └── 20261211_perfil_publico_membro_desde.sql # perfil_publico ganha o mês de entrada no AlugApp (#200)
 ```
 
 ---
@@ -134,6 +140,8 @@ supabase/
 | `cep`, `rua`, `numero`, `complemento`, `bairro`, `cidade`, `estado` | text | Endereço |
 | `avatar_url` | text | URL do avatar |
 | `is_banned` | boolean | Suspensão controlada **exclusivamente no servidor** via `admin_definir_banimento` (protegida contra autoalteração em `fn_users_protege_colunas`) |
+
+> **View `perfil_publico` (#200):** o que qualquer pessoa vê de outra: `id`, `auth_id`, `fullName`, `avatar_url` e `membro_desde` (primeiro dia do mês de entrada, nunca a data exata; migration `20261211_perfil_publico_membro_desde.sql`). Roda com os privilégios do dono (`security_invoker = false`) e não expõe e-mail, telefone, CPF nem endereço.
 
 #### `admins` e `admin_audit_logs` — Governança e Auditoria Administrativa
 | Tabela | Colunas principais | Regras de acesso |
@@ -445,6 +453,7 @@ O projeto não usa React Router; a navegação é controlada pelo estado `mode` 
 - Exibe cálculo com economia semanal/mensal e valida datas contra fuso local e regras recorrentes `REC:<0-6>`.
 - Persiste `observacoes` no `INSERT` e cria mensagem inicial censurada no chat quando preenchido.
 - **Conversar com o anunciante (#184):** ao lado de **Solicitar**, o botão **Conversar** abre (ou reaproveita) a conversa sobre o item pela RPC `abrir_conversa_item` e leva direto ao Chat, sem pedir aluguel nem escolher datas. Não aparece para o dono do anúncio, para quem não entrou na conta nem em anúncio removido. Se o banco recusar, o motivo aparece numa janela do app.
+- **Perfil do anunciante (#200):** o bloco "Proprietário" mostra a foto e abre o mesmo perfil público do Chat; tocar em outro anúncio dele troca o item, e o voltar continua levando para a tela de origem.
 - **Favoritar (#191):** coração no canto superior direito da foto e, ao lado da avaliação, "N pessoas salvaram" (só o número, pela RPC `total_favoritos_item`). Em anúncio removido o coração só aparece para quem já tinha salvo, para poder tirar.
 
 ### 6.7–6.9 Anúncios (`CadastrarItem.tsx`, `EditarItem.tsx`, `MeusAnuncios.tsx`)
@@ -504,6 +513,7 @@ Duas telas separadas, com linguagem do dia a dia: uma responde "o que eu aluguei
 ### 6.13 `Chat.tsx`
 - **Ações por etapa do aluguel:** aceite/recusa, botão **"Pagar com Mercado Pago"** (Checkout Pro via Orders API), **"Cancelar e Solicitar Estorno"** (estorno oficial via `mp-estornar-pagamento` com aviso visual de confirmação), foto antes da entrega, confirmação com foto no recebimento, devolução em duas etapas (`em_andamento` → `aguardando_devolucao` → `concluido`) e modal de **Avaliação pós-aluguel (1–5 estrelas)**.
 - **Conversa antes do aluguel (#184):** aparece junto das outras conversas com a mesma pessoa. Quem perguntou vê a conversa em **Minhas Requisições**; o anunciante a vê em **Pedidos Recebidos** a partir da primeira mensagem, com a marca "Conversa antes do aluguel" na lista. Na conversa, um card mostra o item e a situação (**Aberta** ou **Encerrada**). Enquanto houver aluguel em andamento com a pessoa, a mensagem vai para ele; sem aluguel em andamento, vai para a conversa aberta. Quando o aluguel do item é concluído (depois da devolução) ou o anúncio é excluído, a conversa fecha e o campo mostra "Conversa encerrada"; as mensagens continuam visíveis. Se a tabela ainda não existir no banco, o Chat segue funcionando só com os aluguéis.
+- **Perfil público (#200, `components/PerfilPublico.tsx`):** tocar na foto ou no nome no topo da conversa abre o perfil da pessoa por cima do Chat: foto, nome, "No AlugApp desde <mês> de <ano> · há N meses", nota média, as 5 avaliações mais recentes e os anúncios ativos (sem removidos nem expirados; "Alugado no momento" quando for o caso). Tocar num anúncio abre a tela do item. **Voltar** (ou Esc) fecha o perfil e a pessoa continua na mesma conversa. Não tem ícone na barra inferior.
 - **Apagar e silenciar (#199, `lib/conversaPreferencia.ts`):** o botão ⋮ à direita do nome, no topo da conversa, abre **Silenciar conversa** (ou **Voltar a avisar**) e **Apagar conversa**. Silenciar tira o aviso de mensagem nova daquela pessoa (`App.tsx`) e mostra o sino cortado na lista e no topo; as mensagens continuam chegando. Apagar pede confirmação, tira a conversa da lista e esconde o que veio antes, só para quem apagou: nada sai do banco e a outra pessoa continua vendo tudo. Com pedido pendente ou aluguel em andamento com a pessoa, apagar é recusado (no app e no banco). Como no WhatsApp, a conversa volta quando chega mensagem, pedido ou conversa nova, mostrando só o que veio depois (com o aviso "Você apagou esta conversa em …"). Se a migration `20261210_conversa_apagar_silenciar.sql` ainda não foi aplicada, o menu não aparece.
 - **Mensagens hierarquizadas:** separadores por dia (`Hoje`, `Ontem`, data completa), bolhas ordenadas cronologicamente pelo carimbo do servidor (`criado_em` + `idmensagem`) e exibição explícita da data/hora de envio em cada mensagem (`Enviada Hoje às HH:MM`).
 - **Canal Direto de Moderação (`ModeracaoChat.tsx` + `public.mensagem_moderacao`):** administradores iniciam conversa direta pelo botão **"Conversar"** do Painel Admin em tabela dedicada, sem criar solicitações em `solicitacao_aluguel`, com ordenação cronológica e horário explícito de envio (`chatMensagens.ts`) e blindagem no servidor.

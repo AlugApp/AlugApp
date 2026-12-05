@@ -11,6 +11,7 @@ import {
 } from "../lib/aluguel";
 import { censurarTexto } from "../lib/censura";
 import AvaliacoesUsuario from "../components/AvaliacoesUsuario";
+import PerfilPublico from "../components/PerfilPublico";
 import { abrirConversaItem, CHAVE_ABRIR_CONVERSA } from "../lib/conversas";
 import { avisar } from "../lib/dialogo";
 import { ArrowLeft, Star, MessageSquare, Package, ShoppingBag, ChevronLeft, ChevronRight, CheckCircle, XCircle, Calendar, Heart } from "lucide-react";
@@ -25,6 +26,8 @@ interface DetalhesProps {
   id: number;
   onGoBack: () => void;
   onGoToChat?: () => void;
+  /** Abre outro anúncio (vindo do perfil do anunciante, #200). */
+  onOpenItem?: (id: number) => void;
 }
 
 const MESES = ["Janeiro","Fevereiro","Março","Abril","Maio","Junho","Julho","Agosto","Setembro","Outubro","Novembro","Dezembro"];
@@ -121,12 +124,15 @@ function CalendarioLeitura({
   );
 }
 
-export default function DetalhesItem({ id, onGoBack, onGoToChat }: DetalhesProps) {
+export default function DetalhesItem({ id, onGoBack, onGoToChat, onOpenItem }: DetalhesProps) {
   const { profile: myProfile, user } = useAuth();
   const [item, setItem] = useState<any>(null);
   const [fotos, setFotos] = useState<string[]>([]);
   const [fotoIndex, setFotoIndex] = useState(0);
   const [owner, setOwner] = useState<any>(null);
+  // Perfil público do anunciante (#200), por cima desta tela.
+  const [perfilAberto, setPerfilAberto] = useState(false);
+  useEffect(() => setPerfilAberto(false), [id]);
   const [ownerRating, setOwnerRating] = useState<number | null>(null);
   const [ownerRatingCount, setOwnerRatingCount] = useState(0);
   const [reservasAtivas, setReservasAtivas] = useState<ReservaAtiva[]>([]);
@@ -192,7 +198,7 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat }: DetalhesProps
       if (itemResult?.idlocador) {
         const { data: ownerResult } = await supabase
           .from("perfil_publico")
-          .select("id, fullName")
+          .select("id, fullName, avatar_url")
           .eq("auth_id", itemResult.idlocador)
           .maybeSingle();
 
@@ -551,17 +557,27 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat }: DetalhesProps
 
                 {/* Proprietário */}
                 <div className="flex items-center justify-between gap-2 border rounded-xl p-3 flex-shrink-0">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="w-9 h-9 rounded-full bg-blue-600 flex items-center justify-center flex-shrink-0">
-                      <svg className="w-5 h-5 text-white" fill="currentColor" viewBox="0 0 24 24">
-                        <path d="M12 12c2.7 0 4.8-2.1 4.8-4.8S14.7 2.4 12 2.4 7.2 4.5 7.2 7.2 9.3 12 12 12zm0 2.4c-3.2 0-9.6 1.6-9.6 4.8v2.4h19.2v-2.4c0-3.2-6.4-4.8-9.6-4.8z" />
-                      </svg>
-                    </div>
-                    <div className="min-w-0">
-                      <p className="font-semibold text-gray-900 text-sm truncate">{owner?.fullName || "—"}</p>
-                      <p className="text-xs text-gray-500">Proprietário</p>
-                    </div>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => owner?.id && setPerfilAberto(true)}
+                    disabled={!owner?.id}
+                    aria-label={owner?.fullName ? `Ver perfil de ${owner.fullName}` : "Ver perfil do proprietário"}
+                    className="flex items-center gap-2.5 min-w-0 text-left rounded-lg -m-1 p-1 hover:bg-gray-50 transition disabled:hover:bg-transparent"
+                  >
+                    <span className="w-9 h-9 rounded-full bg-blue-600 flex items-center justify-center flex-shrink-0 overflow-hidden">
+                      {owner?.avatar_url ? (
+                        <img src={owner.avatar_url} alt="" className="w-full h-full object-cover" />
+                      ) : (
+                        <svg className="w-5 h-5 text-white" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                          <path d="M12 12c2.7 0 4.8-2.1 4.8-4.8S14.7 2.4 12 2.4 7.2 4.5 7.2 7.2 9.3 12 12 12zm0 2.4c-3.2 0-9.6 1.6-9.6 4.8v2.4h19.2v-2.4c0-3.2-6.4-4.8-9.6-4.8z" />
+                        </svg>
+                      )}
+                    </span>
+                    <span className="block min-w-0">
+                      <span className="block font-semibold text-gray-900 text-sm truncate">{owner?.fullName || "—"}</span>
+                      <span className="block text-xs text-gray-500">Proprietário{owner?.id ? " · ver perfil" : ""}</span>
+                    </span>
+                  </button>
                   <div className="flex items-center gap-2 flex-shrink-0">
                     {user?.id && user.id !== item.idlocador && !removido && !expirado && (
                       <button
@@ -688,6 +704,14 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat }: DetalhesProps
           </button>
         )}
       </div>
+
+      {perfilAberto && owner?.id && (
+        <PerfilPublico
+          idUsuario={owner.id}
+          onFechar={() => setPerfilAberto(false)}
+          onOpenItem={(outro) => (outro === id ? setPerfilAberto(false) : onOpenItem?.(outro))}
+        />
+      )}
 
       {/* MODAL ALUGUEL */}
       {showAluguel && (

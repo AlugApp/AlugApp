@@ -10,7 +10,7 @@ const mockTabelas: Record<string, any[]> = {
   ],
   conversa_item: [],
   item: [{ iditem: 9, nome: 'Furadeira' }],
-  perfil_publico: [{ id: 5, fullName: 'Bruno Lima', avatar_url: null }],
+  perfil_publico: [{ id: 5, auth_id: 'uuid-bruno', fullName: 'Bruno Lima', avatar_url: null, membro_desde: '2026-03-01' }],
   fotoitem: [],
   avaliacao: [],
   mensagem: [{ idmensagem: 1, idsolicitacao: 30, idremetente: 5, conteudo: 'Obrigado!', criado_em: '2026-11-03T10:00:00Z' }],
@@ -24,7 +24,9 @@ jest.mock('../../lib/supabaseClient', () => ({
     from: (tabela: string) => {
       const c: any = {};
       let gravado: any = null;
-      ['select', 'or', 'order', 'in', 'eq', 'limit', 'single', 'maybeSingle'].forEach((m) => { c[m] = () => c; });
+      let unico = false;
+      ['select', 'or', 'order', 'in', 'eq', 'is', 'gt', 'limit', 'single'].forEach((m) => { c[m] = () => c; });
+      c.maybeSingle = () => { unico = true; return c; };
       c.upsert = (linha: any) => {
         mockGravacoes.push(linha);
         gravado = {
@@ -33,7 +35,11 @@ jest.mock('../../lib/supabaseClient', () => ({
         };
         return c;
       };
-      c.then = (ok: any, ko: any) => Promise.resolve(gravado ? { data: gravado, error: null } : { data: mockTabelas[tabela] ?? [], error: null }).then(ok, ko);
+      c.then = (ok: any, ko: any) => {
+        const linhas = mockTabelas[tabela] ?? [];
+        const data = gravado ?? (unico ? linhas[0] ?? null : linhas);
+        return Promise.resolve({ data, error: null }).then(ok, ko);
+      };
       return c;
     },
     rpc: () => Promise.resolve({ data: null, error: null }),
@@ -53,7 +59,7 @@ jest.mock('../../components/Cabecalho', () => () => null);
 import Chat from '../Chat';
 import { confirmar } from '../../lib/dialogo';
 
-// RF044 — Apagar e silenciar conversa no Chat (issue #199)
+// RF044 e RF045 — Menu da conversa (issue #199) e perfil público (issue #200)
 describe('Chat: menu da conversa (#199)', () => {
   test('[AUT-122] silenciar marca a conversa e apagar tira da lista sem apagar mensagens', async () => {
     // O CRA limpa a implementação dos mocks antes de cada teste.
@@ -74,5 +80,20 @@ describe('Chat: menu da conversa (#199)', () => {
     await waitFor(() => expect(screen.queryByText('Bruno Lima')).toBeNull());
     expect(mockGravacoes[1]).toEqual({ idusuario: 2, idoutro: 5, oculta: true });
     expect(screen.getByText('Nenhum pedido recebido ainda.')).toBeInTheDocument();
+  });
+
+  test('[AUT-126] tocar na foto ou no nome no topo da conversa abre o perfil e o voltar mantém a conversa', async () => {
+    mockTabelas.conversa_preferencia = [];
+    render(<Chat onGoBack={jest.fn()} onGoToPerfil={jest.fn()} onGoToMyAnnouncements={jest.fn()} onOpenItem={jest.fn()} />);
+    fireEvent.click(await screen.findByText('Bruno Lima'));
+    await screen.findByText('Obrigado!');
+
+    fireEvent.click(screen.getByRole('button', { name: /^Ver perfil de Bruno Lima/ }));
+    const perfil = await screen.findByRole('dialog', { name: 'Perfil de Bruno Lima' });
+    expect(within(perfil).getByText(/No AlugApp desde março de 2026/)).toBeInTheDocument();
+
+    fireEvent.click(within(perfil).getByRole('button', { name: 'Voltar' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByText('Obrigado!')).toBeInTheDocument();
   });
 });

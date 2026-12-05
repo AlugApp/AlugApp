@@ -1263,6 +1263,40 @@
               "expected_result": "A conversa volta para a lista de A só com o que é novo e o aviso \"Você apagou esta conversa em …\"; as mensagens antigas continuam no banco"
             }
           ]
+        },
+        {
+          "key": "CT-055",
+          "title": "Abrir o perfil público pela conversa e pela tela do item",
+          "rf": [
+            "RF045"
+          ],
+          "severity": "normal",
+          "priority": "medium",
+          "type": "functional",
+          "behavior": "positive",
+          "preconditions": "Migration 20261211_perfil_publico_membro_desde.sql aplicada; contas A e B com uma conversa no Chat; B tem anúncios e avaliações recebidas.",
+          "steps": [
+            {
+              "action": "Com a conta A, abrir a conversa com B e tocar na foto ou no nome de B no topo",
+              "expected_result": "Abre o perfil de B com foto, nome, \"No AlugApp desde <mês> de <ano> · há …\", nota média, avaliações recentes e anúncios ativos; a barra inferior continua igual, sem ícone novo"
+            },
+            {
+              "action": "Conferir os anúncios listados",
+              "expected_result": "Aparecem só os anúncios no ar (sem removidos nem expirados); o que está alugado mostra \"Alugado no momento\"; não aparece e-mail, telefone, CPF nem endereço"
+            },
+            {
+              "action": "Tocar em \"Voltar\"",
+              "expected_result": "O perfil fecha e a conversa com B continua aberta no mesmo ponto"
+            },
+            {
+              "action": "Abrir o perfil de novo e tocar num anúncio",
+              "expected_result": "Abre a tela do item"
+            },
+            {
+              "action": "Na tela de um item de B, tocar no bloco \"Proprietário\"",
+              "expected_result": "Abre o mesmo perfil; tocar em outro anúncio de B troca o item, e o voltar leva à tela de onde veio"
+            }
+          ]
         }
       ]
     },
@@ -2576,6 +2610,38 @@
           "title": "silenciar marca a conversa e apagar tira da lista sem apagar mensagens",
           "rf": [
             "RF044"
+          ],
+          "file": "src/pages/__tests__/ChatPreferencias.test.tsx"
+        },
+        {
+          "key": "AUT-123",
+          "title": "há quanto tempo a pessoa está no AlugApp (só mês e ano)",
+          "rf": [
+            "RF045"
+          ],
+          "file": "src/lib/__tests__/perfilPublico.test.ts"
+        },
+        {
+          "key": "AUT-124",
+          "title": "lê só a view pública e lista os anúncios ativos (sem removidos nem expirados)",
+          "rf": [
+            "RF045"
+          ],
+          "file": "src/lib/__tests__/perfilPublico.test.ts"
+        },
+        {
+          "key": "AUT-125",
+          "title": "mostra foto, nome, tempo no AlugApp, nota média, avaliações e anúncios ativos",
+          "rf": [
+            "RF045"
+          ],
+          "file": "src/components/__tests__/PerfilPublico.test.tsx"
+        },
+        {
+          "key": "AUT-126",
+          "title": "tocar na foto ou no nome no topo da conversa abre o perfil e o voltar mantém a conversa",
+          "rf": [
+            "RF045"
           ],
           "file": "src/pages/__tests__/ChatPreferencias.test.tsx"
         }

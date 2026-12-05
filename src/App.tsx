@@ -455,6 +455,12 @@ const AppContent: React.FC = () => {
           id={selectedItemId}
           onGoBack={() => navigate(prevMode)}
           onGoToChat={() => navigate('chat')}
+          onOpenItem={(outro) => {
+            // Outro anúncio do mesmo anunciante (#200): o voltar continua indo para a tela de origem.
+            sessionStorage.setItem('app_item_id', String(outro));
+            setSelectedItemId(outro);
+            window.scrollTo({ top: 0 });
+          }}
         />
       );
     }
@@ -560,6 +566,7 @@ const AppContent: React.FC = () => {
           onGoBack={() => navigate('home')}
           onGoToPerfil={() => navigate('perfil')}
           onGoToMyAnnouncements={() => navigate('my-announcements')}
+          onOpenItem={(id) => goToDetails(id)}
         />
       );
     }

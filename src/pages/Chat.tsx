@@ -58,6 +58,7 @@ import {
   temAluguelEmAberto,
 } from '../lib/conversaPreferencia';
 import Cabecalho from '../components/Cabecalho';
+import PerfilPublico from '../components/PerfilPublico';
 import { LIMITES_TEXTO } from '../lib/limites';
 
 interface Solicitacao {
@@ -121,6 +122,8 @@ interface ChatProps {
   onGoBack: () => void;
   onGoToPerfil: () => void;
   onGoToMyAnnouncements: () => void;
+  /** Abre um anúncio a partir do perfil público da pessoa (#200). */
+  onOpenItem?: (id: number) => void;
 }
 
 const fmtBRL = (v: number) =>
@@ -147,7 +150,7 @@ function groupByOther(
   });
 }
 
-export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements }: ChatProps) {
+export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, onOpenItem }: ChatProps) {
   const { profile, isAdmin } = useAuth();
 
   const [solicitacoes, setSolicitacoes] = useState<Solicitacao[]>([]);
@@ -193,6 +196,8 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements }: 
   const [prefs, setPrefs] = useState<Map<number, PreferenciaConversa>>(new Map());
   const [prefsDisponivel, setPrefsDisponivel] = useState(false);
   const [menuConversa, setMenuConversa] = useState(false);
+  // Perfil público (#200): tocar na foto ou no nome no topo da conversa.
+  const [perfilAberto, setPerfilAberto] = useState<number | null>(null);
 
   // ── Carregar todas as solicitações ─────────────────────────────────────────
   const load = useCallback(async (silent = false) => {
@@ -504,6 +509,7 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements }: 
     setActionSuccess(null);
     setMsgInput('');
     setMenuConversa(false);
+    setPerfilAberto(null);
   };
 
   // Abre a conversa criada pelo botão "Conversar" da tela do item.
@@ -937,24 +943,31 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements }: 
           >
             <ArrowLeft className="w-5 h-5 text-gray-700" />
           </button>
-          <div className="w-10 h-10 rounded-full bg-blue-100 flex items-center justify-center overflow-hidden flex-shrink-0">
-            {otherUser?.avatar_url ? (
-              <img src={otherUser.avatar_url} alt="Avatar" className="w-full h-full object-cover" />
-            ) : (
-              <span className="text-blue-600 font-bold text-base">
-                {otherUser?.fullName?.charAt(0) || '?'}
+          <button
+            type="button"
+            onClick={() => setPerfilAberto(selectedConversa.otherId)}
+            aria-label={`Ver perfil de ${otherUser?.fullName || 'Usuário'}${pref?.silenciada ? ' (conversa silenciada)' : ''}`}
+            className="flex items-center gap-3 flex-1 min-w-0 text-left rounded-xl -my-1 py-1 -ml-1 pl-1 hover:bg-gray-50 transition"
+          >
+            <span className="w-10 h-10 rounded-full bg-blue-100 flex items-center justify-center overflow-hidden flex-shrink-0">
+              {otherUser?.avatar_url ? (
+                <img src={otherUser.avatar_url} alt="" className="w-full h-full object-cover" />
+              ) : (
+                <span className="text-blue-600 font-bold text-base">
+                  {otherUser?.fullName?.charAt(0) || '?'}
+                </span>
+              )}
+            </span>
+            <span className="block flex-1 min-w-0">
+              <span className="text-sm font-bold text-gray-900 flex items-center gap-1.5">
+                <span className="truncate">{otherUser?.fullName || 'Usuário'}</span>
+                {pref?.silenciada && <BellOff className="w-3.5 h-3.5 text-gray-400 flex-shrink-0" aria-label="Conversa silenciada" />}
               </span>
-            )}
-          </div>
-          <div className="flex-1 min-w-0">
-            <h2 className="text-sm font-bold text-gray-900 flex items-center gap-1.5">
-              <span className="truncate">{otherUser?.fullName || 'Usuário'}</span>
-              {pref?.silenciada && <BellOff className="w-3.5 h-3.5 text-gray-400 flex-shrink-0" aria-label="Conversa silenciada" />}
-            </h2>
-            <p className="text-xs text-gray-500 truncate">
-              {papelDoOutro}{resumoConversa ? ` · ${resumoConversa}` : ''}
-            </p>
-          </div>
+              <span className="block text-xs text-gray-500 truncate">
+                {papelDoOutro}{resumoConversa ? ` · ${resumoConversa}` : ''}
+              </span>
+            </span>
+          </button>
           {prefsDisponivel && (
             <div className="relative flex-shrink-0">
               <button
@@ -1700,6 +1713,9 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements }: 
               </div>
             </form>
           </div>
+        )}
+        {perfilAberto !== null && (
+          <PerfilPublico idUsuario={perfilAberto} onFechar={() => setPerfilAberto(null)} onOpenItem={onOpenItem} />
         )}
       </div>
     );
