@@ -4,6 +4,11 @@ import { supabase } from './lib/supabaseClient';
 import { conversaSilenciada } from './lib/conversaPreferencia';
 import { initDeepLinks } from './lib/deepLink';
 import { NotificacaoApp, obterVisualNotificacao } from './lib/notificacoes';
+import {
+  CategoriaNotificacao, categoriaDoStatus, categoriaDoTipo, deveAvisarMensagemConversa, mostrarNotificacaoNavegador,
+  notificacaoPermitida,
+} from './lib/preferenciasNotificacao';
+import { PreferenciasNotificacaoContext, usePreferenciasNotificacaoEstado } from './contexts/PreferenciasNotificacaoContext';
 import { limparUrlRetornoMP } from './lib/pagamentos';
 import { ouvirSolicitacoes } from './lib/realtime';
 import Home from './pages/Home';
@@ -131,6 +136,23 @@ const AppContent: React.FC = () => {
     setTimeout(() => setToasts(prev => prev.filter(t => t.id !== id)), 6000);
   }, []);
 
+  // ── Preferências de notificação (#202) ──────────────────────────────────────
+  // Escolhidas no Perfil → Notificações. O ref deixa os canais Realtime abertos
+  // lerem a escolha atual sem precisar reconectar a cada troca.
+  const prefsNotificacao = usePreferenciasNotificacaoEstado(profile?.id ? Number(profile.id) : null);
+  const prefsNotifRef = useRef(prefsNotificacao.prefs);
+  prefsNotifRef.current = prefsNotificacao.prefs;
+
+  /** Aviso de evento: respeita a configuração e, com o site em outra aba, também avisa pelo navegador. */
+  const notificar = useCallback(
+    (categoria: CategoriaNotificacao | null, message: string, type: Toast['type'] = 'info', subtitle?: string) => {
+      if (!notificacaoPermitida(prefsNotifRef.current, categoria)) return;
+      showToast(message, type, subtitle);
+      void mostrarNotificacaoNavegador(message, subtitle);
+    },
+    [showToast]
+  );
+
   useEffect(() => {
     if (!profile?.id || !session) return;
 
@@ -162,7 +184,7 @@ const AppContent: React.FC = () => {
                     : n.tipo;
             markToastSent(`sol:${n.idsolicitacao}:${mappedStatus}`);
           }
-          showToast(n.titulo, visual.toastType, n.mensagem);
+          notificar(categoriaDoTipo(n.tipo), n.titulo, visual.toastType, n.mensagem);
         }
       )
       .subscribe();
@@ -182,7 +204,7 @@ const AppContent: React.FC = () => {
           ]);
           const nome = userRes.data?.fullName || 'Alguém';
           const item = itemRes.data?.nome || 'item';
-          showToast(`${nome} solicitou "${item}"`, 'info', 'Acesse o Chat para aceitar ou recusar o pedido.');
+          notificar('pedidos', `${nome} solicitou "${item}"`, 'info', 'Acesse o Chat para aceitar ou recusar o pedido.');
         },
       { eventos: ['INSERT'], papeis: ['idlocador'] },
     );
@@ -214,19 +236,21 @@ const AppContent: React.FC = () => {
           }
 
           if (wasToastRecentlySent(`sol:${newSol.idsolicitacao}:${newSol.status}`)) return;
+          const categoria = categoriaDoStatus(newSol.status, foiEstornado);
 
           // Notificações para o LOCATÁRIO (locador mudou o status)
           if (isLocatario) {
             if (newSol.status === 'aguardando_pagamento')
-              showToast(`Pedido de "${item}" aceito!`, 'success', 'Acesse o Chat para realizar o pagamento via Mercado Pago.');
+              notificar(categoria, `Pedido de "${item}" aceito!`, 'success', 'Acesse o Chat para realizar o pagamento via Mercado Pago.');
             else if (newSol.status === 'aprovado')
-              showToast(`Pagamento de "${item}" confirmado!`, 'success', 'Aguarde o locador registrar o estado do item.');
+              notificar(categoria, `Pagamento de "${item}" confirmado!`, 'success', 'Aguarde o locador registrar o estado do item.');
             else if (newSol.status === 'aguardando_entrega')
-              showToast(`"${item}" está pronto para entrega!`, 'success', 'Acesse o Chat e confirme o recebimento com uma foto.');
+              notificar(categoria, `"${item}" está pronto para entrega!`, 'success', 'Acesse o Chat e confirme o recebimento com uma foto.');
             else if (newSol.status === 'rejeitado')
-              showToast(`Pedido de "${item}" recusado`, 'info', 'O locador não pôde aceitar desta vez.');
+              notificar(categoria, `Pedido de "${item}" recusado`, 'info', 'O locador não pôde aceitar desta vez.');
             else if (newSol.status === 'cancelado')
-              showToast(
+              notificar(
+                categoria,
                 foiEstornado ? `Estorno de "${item}" confirmado!` : `Aluguel de "${item}" cancelado`,
                 foiEstornado ? 'success' : 'info',
                 foiEstornado
@@ -234,7 +258,7 @@ const AppContent: React.FC = () => {
                   : 'A solicitação foi encerrada.'
               );
             else if (newSol.status === 'concluido')
-              showToast(`Aluguel de "${item}" concluído!`, 'success', 'Obrigado por usar o AlugApp! Você já pode avaliar no Chat.');
+              notificar(categoria, `Aluguel de "${item}" concluído!`, 'success', 'Obrigado por usar o AlugApp! Você já pode avaliar no Chat.');
           }
 
           // Notificações para o LOCADOR (locatário mudou o status ou pagamento confirmou)
@@ -242,15 +266,16 @@ const AppContent: React.FC = () => {
             const userRes = await supabase.from('perfil_publico').select('fullName').eq('id', newSol.idlocatario).single();
             const nome = userRes.data?.fullName || 'Locatário';
             if (newSol.status === 'aprovado')
-              showToast(`${nome} pagou o aluguel de "${item}"!`, 'success', 'Acesse o Chat e registre a foto antes da entrega.');
+              notificar(categoria, `${nome} pagou o aluguel de "${item}"!`, 'success', 'Acesse o Chat e registre a foto antes da entrega.');
             else if (newSol.status === 'em_andamento')
-              showToast(`${nome} confirmou o recebimento de "${item}"`, 'success', 'O item está em uso. Aguarde a devolução.');
+              notificar(categoria, `${nome} confirmou o recebimento de "${item}"`, 'success', 'O item está em uso. Aguarde a devolução.');
             else if (newSol.status === 'aguardando_devolucao')
-              showToast(`${nome} informou a devolução de "${item}"`, 'info', 'Confira o item e confirme a devolução no Chat.');
+              notificar(categoria, `${nome} informou a devolução de "${item}"`, 'info', 'Confira o item e confirme a devolução no Chat.');
             else if (newSol.status === 'concluido')
-              showToast(`Aluguel de "${item}" concluído!`, 'success', 'Você já pode avaliar o locatário no Chat.');
+              notificar(categoria, `Aluguel de "${item}" concluído!`, 'success', 'Você já pode avaliar o locatário no Chat.');
             else if (newSol.status === 'cancelado')
-              showToast(
+              notificar(
+                categoria,
                 foiEstornado ? `Aluguel de "${item}" cancelado com estorno` : `${nome} cancelou o pedido de "${item}"`,
                 foiEstornado ? 'warning' : 'info',
                 foiEstornado ? 'O pagamento foi reembolsado e o item liberado.' : 'A solicitação foi encerrada.'
@@ -284,19 +309,64 @@ const AppContent: React.FC = () => {
           const userRes = await supabase.from('perfil_publico').select('fullName').eq('id', msg.idremetente).single();
           const nome = userRes.data?.fullName || 'Alguém';
           const preview = msg.conteudo?.length > 60 ? msg.conteudo.slice(0, 60) + '…' : msg.conteudo;
-          showToast(`Mensagem de ${nome}`, 'info', preview);
+          notificar('mensagens', `Mensagem de ${nome}`, 'info', preview);
         }
       )
       .subscribe((status, err) => {
         console.log('[Notif] msgChannel status:', status, err ?? '');
       });
 
+    // Conversa antes do aluguel (#184/#202): mensagem nova avisa a outra pessoa.
+    // A primeira pergunta do interessado já chega pelo sino (conversa_nova).
+    const convChannel = supabase.channel(`app-conversa-notifs-${profile.id}`)
+      .on('postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'mensagem_conversa' },
+        async (payload) => {
+          const msg = payload.new as any;
+          const eu = Number(profile.id);
+          const remetente = Number(msg?.idremetente);
+          if (!msg || remetente === eu) return;
+          const { data: conversa } = await supabase
+            .from('conversa_item')
+            .select('iditem, idlocador, idinteressado')
+            .eq('idconversa', msg.idconversa)
+            .maybeSingle();
+          if (!conversa) return;
+          const { data: anteriores } = await supabase
+            .from('mensagem_conversa')
+            .select('idmensagem')
+            .eq('idconversa', msg.idconversa)
+            .eq('idremetente', remetente)
+            .neq('idmensagem', msg.idmensagem)
+            .limit(1);
+          const avisa = deveAvisarMensagemConversa({
+            eu,
+            remetente,
+            conversa: { idlocador: Number(conversa.idlocador), idinteressado: Number(conversa.idinteressado) },
+            primeiraDoRemetente: (anteriores?.length ?? 0) === 0,
+          });
+          if (!avisa) return;
+          // Conversa silenciada (#199): a mensagem chega, mas sem aviso.
+          if (await conversaSilenciada(eu, remetente)) return;
+          const [userRes, itemRes] = await Promise.all([
+            supabase.from('perfil_publico').select('fullName').eq('id', remetente).maybeSingle(),
+            supabase.from('item').select('nome').eq('iditem', conversa.iditem).maybeSingle(),
+          ]);
+          const nome = userRes.data?.fullName || 'Alguém';
+          const item = itemRes.data?.nome;
+          const texto = msg.conteudo?.length > 60 ? msg.conteudo.slice(0, 60) + '…' : msg.conteudo;
+          notificar('mensagens', `Mensagem de ${nome}`, 'info', item ? `Sobre "${item}": ${texto}` : texto);
+        }
+      )
+      .subscribe();
+
     return () => {
       supabase.removeChannel(notifChannel);
       supabase.removeChannel(solChannel);
       supabase.removeChannel(msgChannel);
+      supabase.removeChannel(convChannel);
     };
-  }, [profile?.id, session, showToast]);
+  }, [profile?.id, session, notificar]);
   const [mode, setMode] = useState<AppMode>(() => {
     const saved = sessionStorage.getItem('app_mode') as AppMode | null;
     return saved && VALID_MODES.includes(saved) ? saved : 'home';
@@ -623,11 +693,12 @@ const AppContent: React.FC = () => {
   return (
     <NavegacaoProvider value={{ irParaInicio, irParaFavoritos }}>
       <FavoritosProvider idusuario={profile?.id ?? null}>
+      <PreferenciasNotificacaoContext.Provider value={prefsNotificacao}>
         {renderContent()}
         <BottomNav mode={mode} navigate={navigate} favoritosPeloInicio={origemFavoritos === 'home'} />
 
         {/* Toast notifications */}
-        <div className="fixed top-4 right-4 z-[200] flex flex-col gap-2 pointer-events-none">
+        <div role="status" aria-live="polite" className="fixed top-4 right-4 z-[200] flex flex-col gap-2 pointer-events-none">
           {toasts.map(t => (
             <div
               key={t.id}
@@ -655,6 +726,8 @@ const AppContent: React.FC = () => {
                 )}
               </div>
               <button
+                type="button"
+                aria-label="Fechar aviso"
                 onClick={() => setToasts(prev => prev.filter(x => x.id !== t.id))}
                 className="text-gray-300 hover:text-gray-500 flex-shrink-0 text-base leading-none"
               >
@@ -663,6 +736,7 @@ const AppContent: React.FC = () => {
             </div>
           ))}
         </div>
+      </PreferenciasNotificacaoContext.Provider>
       </FavoritosProvider>
     </NavegacaoProvider>
   );

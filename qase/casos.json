@@ -1297,6 +1297,52 @@
               "expected_result": "Abre o mesmo perfil; tocar em outro anúncio de B troca o item, e o voltar leva à tela de onde veio"
             }
           ]
+        },
+        {
+          "key": "CT-056",
+          "title": "Configurar as notificações no Perfil e receber os avisos no site e no app",
+          "rf": [
+            "RF046"
+          ],
+          "severity": "normal",
+          "priority": "high",
+          "type": "functional",
+          "behavior": "positive",
+          "preconditions": "Migration 20261212_notificacao_preferencia.sql aplicada; contas A e B; B tem um anúncio no ar; A abre o AlugApp no site (Chrome no computador) e B em outro navegador ou no app.",
+          "steps": [
+            {
+              "action": "Com a conta A, abrir Perfil → Segurança e tocar em \"Notificações\"",
+              "expected_result": "Abre a tela Notificações por cima do Perfil, com Pedidos e aluguéis, Pagamentos, Mensagens e Favoritos ligados; o botão no Perfil mostra \"Todas ligadas\"; a barra inferior continua igual"
+            },
+            {
+              "action": "Desligar \"Mensagens\" e voltar ao Perfil",
+              "expected_result": "Aparece \"Salvo na sua conta.\"; o botão no Perfil passa a mostrar \"1 desligada\""
+            },
+            {
+              "action": "Com a conta B, mandar uma mensagem para A pela conversa do anúncio",
+              "expected_result": "A não recebe o aviso na tela; a mensagem aparece no Chat normalmente"
+            },
+            {
+              "action": "Com A, ligar \"Mensagens\" de novo e entrar com a mesma conta no app (ou em outro navegador)",
+              "expected_result": "A escolha aparece igual no outro aparelho (fica na conta)"
+            },
+            {
+              "action": "Com B, responder de novo na conversa",
+              "expected_result": "A recebe \"Mensagem de B\" com o nome do anúncio e o começo do texto"
+            },
+            {
+              "action": "No site, com A, ligar \"Avisos do navegador\", permitir as notificações e tocar em \"Testar aviso\"",
+              "expected_result": "O navegador pede a permissão uma vez; depois aparece o aviso do sistema \"Os avisos do navegador estão funcionando.\""
+            },
+            {
+              "action": "Com A em outra aba do navegador, B faz um pedido de aluguel do anúncio de A (ou manda mensagem)",
+              "expected_result": "Aparece o aviso do sistema do navegador; tocar nele traz a aba do AlugApp para a frente; o sino mostra a notificação"
+            },
+            {
+              "action": "No app Android, com A, abrir Perfil → Segurança → Notificações",
+              "expected_result": "A tela mostra os quatro tipos e o quadro \"No aplicativo\"; não aparece a opção do navegador"
+            }
+          ]
         }
       ]
     },
@@ -2644,6 +2690,86 @@
             "RF045"
           ],
           "file": "src/pages/__tests__/ChatPreferencias.test.tsx"
+        },
+        {
+          "key": "AUT-127",
+          "title": "cada aviso pertence a um tipo da configuração, e tipo desligado não mostra aviso",
+          "rf": [
+            "RF046"
+          ],
+          "file": "src/lib/__tests__/preferenciasNotificacao.test.ts"
+        },
+        {
+          "key": "AUT-128",
+          "title": "a escolha é lida e salva na conta e, sem a tabela no banco, fica no aparelho",
+          "rf": [
+            "RF046"
+          ],
+          "file": "src/lib/__tests__/preferenciasNotificacao.test.ts"
+        },
+        {
+          "key": "AUT-129",
+          "title": "mensagem na conversa antes do aluguel avisa a outra pessoa, sem repetir a primeira pergunta",
+          "rf": [
+            "RF046"
+          ],
+          "file": "src/lib/__tests__/preferenciasNotificacao.test.ts"
+        },
+        {
+          "key": "AUT-130",
+          "title": "no app Android e em navegador sem suporte não há aviso do sistema",
+          "rf": [
+            "RF046"
+          ],
+          "file": "src/lib/__tests__/preferenciasNotificacao.test.ts"
+        },
+        {
+          "key": "AUT-131",
+          "title": "pede a permissão, liga neste aparelho e só avisa com o site fora de vista",
+          "rf": [
+            "RF046"
+          ],
+          "file": "src/lib/__tests__/preferenciasNotificacao.test.ts"
+        },
+        {
+          "key": "AUT-132",
+          "title": "permissão negada pelo navegador não liga o aviso",
+          "rf": [
+            "RF046"
+          ],
+          "file": "src/lib/__tests__/preferenciasNotificacao.test.ts"
+        },
+        {
+          "key": "AUT-133",
+          "title": "mostra a escolha da conta, salva ao tocar e fecha pelo Voltar ou Esc",
+          "rf": [
+            "RF046"
+          ],
+          "file": "src/components/__tests__/ConfigNotificacoes.test.tsx"
+        },
+        {
+          "key": "AUT-134",
+          "title": "no site liga o aviso do navegador; no app e com o aviso bloqueado explica o que fazer",
+          "rf": [
+            "RF046"
+          ],
+          "file": "src/components/__tests__/ConfigNotificacoes.test.tsx"
+        },
+        {
+          "key": "AUT-135",
+          "title": "o botão Notificações do Perfil mostra o resumo e abre a tela de configuração",
+          "rf": [
+            "RF046"
+          ],
+          "file": "src/pages/__tests__/PerfilNotificacoes.test.tsx"
+        },
+        {
+          "key": "AUT-136",
+          "title": "o aviso na tela segue a escolha do Perfil e a resposta na conversa antes do aluguel avisa",
+          "rf": [
+            "RF046"
+          ],
+          "file": "src/AppNotificacoes.test.tsx"
         }
       ]
     }
