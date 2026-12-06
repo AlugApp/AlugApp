@@ -38,6 +38,7 @@ src/
 ├── components/
 │   ├── BotaoFavorito.tsx         # Coração de favoritar (cards do Início, tela do item e Favoritos) (#191)
 │   ├── BottomNav.tsx             # Barra de navegação inferior fixa (badge pendentes locador/locatário)
+│   ├── ConfigNotificacoes.tsx    # Tela Notificações aberta pelo Perfil: liga/desliga por tipo e aviso do navegador (#202)
 │   ├── Cabecalho.tsx             # Cabeçalho padrão: logo e nome levam ao Início; ações da tela à direita (#189)
 │   ├── DialogoHost.tsx           # Janelas de confirmação e aviso do app (montado em index.tsx)
 │   ├── FormAnuncio.tsx           # Peças do Anunciar e do Editar: valor da diária, cartões de desconto, contador e calendário de indisponibilidade (#197)
@@ -49,7 +50,8 @@ src/
 ├── contexts/
 │   ├── AuthContext.tsx           # Sessão, perfil, isAdmin (RPC no banco), is_banned, signOut
 │   ├── FavoritosContext.tsx      # Favoritos do usuário: troca otimista e aviso "Salvo nos Favoritos" / "Desfazer" (#191)
-│   └── NavegacaoContext.tsx      # Atalhos de navegação (Início e Favoritos) usados pelo cabeçalho e pelos avisos
+│   ├── NavegacaoContext.tsx      # Atalhos de navegação (Início e Favoritos) usados pelo cabeçalho e pelos avisos
+│   └── PreferenciasNotificacaoContext.tsx # Escolha de avisos do usuário, lida pelo App e alterada no Perfil (#202)
 ├── lib/
 │   ├── supabaseClient.ts         # Instância única do cliente Supabase
 │   ├── admin.ts                  # Funções de moderação, RBAC, Edge Function e auditoria server-side
@@ -64,6 +66,7 @@ src/
 │   ├── dialogo.ts                # confirmar() e avisar(): janelas do app no lugar de window.confirm/alert
 │   ├── geocoding.ts              # Geocodificação de endereços (Nominatim)
 │   ├── notificacoes.ts           # Mapeamento visual e helpers das notificações persistentes
+│   ├── preferenciasNotificacao.ts # Tipos de aviso, escolha na conta (com cópia no aparelho) e aviso do navegador (#202)
 │   ├── dashboard.ts              # Dashboard: períodos (mês, ano, intervalo, tudo), filtros dinâmicos, indicadores só com pagamento aprovado, série e rankings
 │   ├── historico.ts              # Histórico: filtros por papel e situação, resumos e motivos de recusa do MP
 │   ├── perfilPublico.ts          # Perfil público: leitura da view perfil_publico, anúncios ativos e "há quanto tempo no AlugApp" (#200)
@@ -117,7 +120,8 @@ supabase/
     ├── 20261208_limites_campos.sql             # Limites de texto e de valores no anúncio, avaliação, pedido e perfil (#197)
     ├── 20261209_anuncio_validade.sql           # item.expira_em: anúncio vale 1 ano, renovação e pedido só dentro da validade (#198)
     ├── 20261210_conversa_apagar_silenciar.sql  # conversa_preferencia: apagar e silenciar conversa sem apagar mensagens (#199)
-    └── 20261211_perfil_publico_membro_desde.sql # perfil_publico ganha o mês de entrada no AlugApp (#200)
+    ├── 20261211_perfil_publico_membro_desde.sql # perfil_publico ganha o mês de entrada no AlugApp (#200)
+    └── 20261212_notificacao_preferencia.sql    # notificacao_preferencia: quais avisos cada pessoa quer receber (#202)
 ```
 
 ---
@@ -466,7 +470,8 @@ O projeto não usa React Router; a navegação é controlada pelo estado `mode` 
 ### 6.10 `Perfil.tsx` e `EditarPerfil.tsx`
 - **Aba Informações:** exibe dados pessoais, CPF descriptografado e KPIs.
 - **Aba Pagamentos:** explica o pagamento pelo Mercado Pago e tem o botão **Histórico de pagamentos**.
-- **Aba Segurança:** alteração de senha, MFA TOTP (`enroll` / `verify` / `unenroll`) e exclusão da própria conta.
+- **Aba Segurança:** alteração de senha, **Notificações**, MFA TOTP (`enroll` / `verify` / `unenroll`) e exclusão da própria conta.
+- **Notificações (#202, `components/ConfigNotificacoes.tsx`):** o botão mostra "Todas ligadas" ou quantas estão desligadas e abre a tela por cima do Perfil (Voltar ou Esc fecham; sem ícone na barra inferior). Liga e desliga quatro tipos: **Pedidos e aluguéis**, **Pagamentos**, **Mensagens** e **Favoritos**. A escolha fica na conta (`notificacao_preferencia`) e vale no site e no app; desligar tira o aviso que aparece na tela, e o sino continua guardando tudo. No site há ainda **Avisos do navegador**: pede a permissão do navegador e, com o AlugApp em outra aba, mostra o aviso do sistema (`public/sw-notificacoes.js`, service worker sem cache, só para o aviso; "Testar aviso" confere na hora). Essa opção vale só naquele navegador. Se o navegador bloqueou, a tela explica como liberar; no app Android, explica que os avisos aparecem com o app aberto. Sem a migration `20261212_notificacao_preferencia.sql`, a escolha fica só no aparelho e a tela avisa.
 - **Ações Rápidas:** atalho **Painel de Administração** (apenas para `isAdmin`), **Favoritos** (com o total salvo), **Histórico de aluguéis** (`Historico.tsx`), **Histórico de pagamentos** (`HistoricoPagamentos.tsx`) e **Sair da Conta**.
 
 ### 6.11 Históricos de aluguéis e de pagamentos (`Historico.tsx`, `HistoricoPagamentos.tsx`, #190)
@@ -588,8 +593,11 @@ REACT_APP_ENCRYPTION_KEY=<chave-AES-cpf>
 - No chat, toda mensagem recebe `criado_em := now()` no banco, censura `*`, bloqueio contra edição (`UPDATE` proibido) e exibição cronológica agrupada por dia com carimbo explícito de envio.
 
 ### 10.6 Fluxo de Notificações na Plataforma
-- Triggers `AFTER INSERT / UPDATE` em `solicitacao_aluguel` e `transacao_aluguel` inserem registros persistentes em `public.notificacoes_app`.
+- Triggers `AFTER INSERT / UPDATE` em `solicitacao_aluguel` e `transacao_aluguel` (e a primeira pergunta em `mensagem_conversa`, e o preço menor de um favorito) inserem registros persistentes em `public.notificacoes_app`.
 - O cliente escuta via Realtime (`NotificacoesBell` + `App.tsx`) para exibir badge, lista cronológica e toast único na tela.
+- **Configuração (#202):** antes de mostrar o toast, `App.tsx` confere o tipo do aviso (`categoriaDoTipo` / `categoriaDoStatus` em `lib/preferenciasNotificacao.ts`) contra a escolha do Perfil → Notificações. Tipo desligado não mostra toast nem aviso do navegador; o sino guarda tudo. Conversa silenciada no Chat (#199) também não avisa.
+- **Mensagens:** mensagem nova no chat do aluguel (`mensagem`) e na conversa antes do aluguel (`mensagem_conversa`) avisam a outra pessoa. A primeira pergunta do interessado chega ao anunciante pelo sino (`conversa_nova`) e não repete o toast.
+- **Site × app:** com a tela à vista, o aviso é o toast; no site, com o AlugApp em outra aba e "Avisos do navegador" ligado, aparece o aviso do sistema. O app Android mostra os avisos com o app aberto (o WebView não tem aviso do navegador). Aviso com o app e o site fechados (push) não existe: ver seção 11.
 
 ### 10.7 Fluxo Administrativo Zero Trust (Promoção e Revogação de Admin)
 ```
@@ -613,6 +621,7 @@ Admin (e-mail/senha ou Google OAuth) clica "Tornar Admin" ou "Revogar Admin"
 | Favoritos | **Implementado** (coração nos cards e na tela do item, tela Favoritos e aviso de preço menor) |
 | Avaliação pós-aluguel | **Implementado** (modal M11 no Chat + moderação no Admin) |
 | Notificações persistentes na plataforma (in-app) | **Implementado** (`notificacoes_app` + `NotificacoesBell` + Realtime) |
+| Configuração das notificações no Perfil | **Implementado** (liga/desliga por tipo na conta e aviso do navegador no site, #202) |
 | Envio automático de e-mail transacional / Web Push externo | Pendente (requer provedor SMTP/Resend e tokens de push externos) |
 | Central de Ajuda | Botão visual em `Perfil.tsx` aguardando tela dedicada |
 

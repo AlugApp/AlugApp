@@ -11,7 +11,10 @@ import {
   Eye, EyeOff, X, Trash2, Receipt, Heart,
 } from "lucide-react";
 import Cabecalho from "../components/Cabecalho";
+import ConfigNotificacoes from "../components/ConfigNotificacoes";
 import { useFavoritos } from "../contexts/FavoritosContext";
+import { usePreferenciasNotificacao } from "../contexts/PreferenciasNotificacaoContext";
+import { contarDesligadas } from "../lib/preferenciasNotificacao";
 
 type Tab = "informacoes" | "seguranca" | "pagamentos";
 type MessageState = { type: "success" | "error"; text: string } | null;
@@ -77,6 +80,9 @@ export default function Perfil({ onGoBack, onLogout, onGoToEditar, onGoToMyAnnou
   const [aluguelCount, setAluguelCount] = useState<number | null>(null);
   const [avaliacaoMedia, setAvaliacaoMedia] = useState<number | null>(null);
   const [showAjuda, setShowAjuda] = useState(false);
+  const [showNotificacoes, setShowNotificacoes] = useState(false);
+  const prefsNotificacao = usePreferenciasNotificacao();
+  const notificacoesDesligadas = prefsNotificacao ? contarDesligadas(prefsNotificacao.prefs) : 0;
 
   useEffect(() => {
     if (!user?.id || !profile?.id) return;
@@ -487,10 +493,26 @@ export default function Perfil({ onGoBack, onLogout, onGoToEditar, onGoToMyAnnou
                     Alterar Senha
                   </button>
 
-                  {/* Notificações */}
-                  <button className="w-full flex items-center gap-3 border rounded-xl px-4 py-3 text-sm text-gray-700 hover:bg-gray-50 transition">
-                    <Bell className="w-5 h-5 text-gray-500" />
-                    Notificações
+                  {/* Notificações (#202): abre a tela de configuração por cima do Perfil */}
+                  <button
+                    type="button"
+                    onClick={() => setShowNotificacoes(true)}
+                    className="w-full flex items-center justify-between gap-3 border rounded-xl px-4 py-3 text-sm text-gray-700 hover:bg-gray-50 transition"
+                  >
+                    <span className="flex items-center gap-3">
+                      <Bell className="w-5 h-5 text-gray-500" />
+                      Notificações
+                    </span>
+                    <span className="flex items-center gap-2">
+                      <span className={`font-semibold text-xs px-2 py-0.5 rounded-full ${
+                        notificacoesDesligadas === 0 ? "bg-green-100 text-green-700" : "bg-amber-100 text-amber-700"
+                      }`}>
+                        {notificacoesDesligadas === 0
+                          ? "Todas ligadas"
+                          : notificacoesDesligadas === 1 ? "1 desligada" : `${notificacoesDesligadas} desligadas`}
+                      </span>
+                      <ChevronRight className="w-4 h-4 text-gray-400" />
+                    </span>
                   </button>
 
                   {/* Política de Privacidade */}
@@ -613,6 +635,7 @@ export default function Perfil({ onGoBack, onLogout, onGoToEditar, onGoToMyAnnou
       </div>
 
       {showAjuda && <CentralAjuda onClose={() => setShowAjuda(false)} />}
+      {showNotificacoes && <ConfigNotificacoes onFechar={() => setShowNotificacoes(false)} />}
 
       {/* ─── MODAL DELETAR CONTA ─────────────────────────────────────────────── */}
       {showDeleteModal && (
