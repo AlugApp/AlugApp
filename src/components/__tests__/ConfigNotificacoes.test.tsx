@@ -95,7 +95,7 @@ describe('Tela Notificações (#202)', () => {
   });
 
   test('[AUT-134] no site liga o aviso do navegador; no app e com o aviso bloqueado explica o que fazer', async () => {
-    // Navegador que permite: liga e mostra "Testar aviso"
+    // Navegador que permite: liga o aviso neste aparelho
     instalarNotification('default', 'granted');
     const { unmount } = render(
       <ComPreferencias>
@@ -107,7 +107,6 @@ describe('Tela Notificações (#202)', () => {
     expect(chave).toHaveAttribute('aria-checked', 'false');
     fireEvent.click(chave);
     await waitFor(() => expect(chave).toHaveAttribute('aria-checked', 'true'));
-    expect(screen.getByRole('button', { name: 'Testar aviso' })).toBeInTheDocument();
     expect(screen.getByText('Aviso do navegador ligado neste aparelho.')).toBeInTheDocument();
     unmount();
 

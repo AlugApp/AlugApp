@@ -1331,8 +1331,8 @@
               "expected_result": "A recebe \"Mensagem de B\" com o nome do anúncio e o começo do texto"
             },
             {
-              "action": "No site, com A, ligar \"Avisos do navegador\", permitir as notificações e tocar em \"Testar aviso\"",
-              "expected_result": "O navegador pede a permissão uma vez; depois aparece o aviso do sistema \"Os avisos do navegador estão funcionando.\""
+              "action": "No site, com A, ligar \"Avisos do navegador\" e permitir as notificações",
+              "expected_result": "O navegador pede a permissão uma vez e a chave \"Avisos do navegador\" fica ligada"
             },
             {
               "action": "Com A em outra aba do navegador, B faz um pedido de aluguel do anúncio de A (ou manda mensagem)",

@@ -7,7 +7,7 @@ import Cabecalho from './Cabecalho';
 import { usePreferenciasNotificacao } from '../contexts/PreferenciasNotificacaoContext';
 import {
   CATEGORIAS_NOTIFICACAO, CategoriaNotificacao, PREFERENCIAS_PADRAO, PermissaoNavegador,
-  desligarNavegador, ligarNavegador, mostrarNotificacaoNavegador, navegadorLigado, permissaoNavegador,
+  desligarNavegador, ligarNavegador, navegadorLigado, permissaoNavegador,
   suporteNavegador,
 } from '../lib/preferenciasNotificacao';
 
@@ -117,15 +117,6 @@ export default function ConfigNotificacoes({ onFechar }: { onFechar: () => void 
     if (r === 'ligado') setStatus({ tom: 'ok', texto: 'Aviso do navegador ligado neste aparelho.' });
   };
 
-  const testarAviso = async () => {
-    const ok = await mostrarNotificacaoNavegador('AlugApp', 'Os avisos do navegador estão funcionando.', { mesmoVisivel: true });
-    setStatus(
-      ok
-        ? { tom: 'ok', texto: 'Aviso de teste enviado. Se não apareceu, confira se o sistema está em "Não perturbe".' }
-        : { tom: 'erro', texto: 'O navegador não mostrou o aviso. Confira a permissão de notificações do site.' }
-    );
-  };
-
   return (
     <div
       role="dialog"
@@ -215,15 +206,6 @@ export default function ConfigNotificacoes({ onFechar }: { onFechar: () => void 
                 O navegador bloqueou os avisos do AlugApp. Para liberar, toque no cadeado ao lado do endereço do site,
                 permita as notificações e volte aqui.
               </p>
-            )}
-            {suporte === 'ok' && navLigado && (
-              <button
-                type="button"
-                onClick={testarAviso}
-                className="mt-3 text-xs font-semibold text-blue-600 hover:underline"
-              >
-                Testar aviso
-              </button>
             )}
           </section>
         )}
