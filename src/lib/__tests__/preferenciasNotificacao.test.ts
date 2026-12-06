@@ -169,9 +169,7 @@ describe('Configuração das notificações (#202)', () => {
       // Com o AlugApp à vista, o pop-up do app basta
       visibilidade = 'visible';
       await expect(mostrarNotificacaoNavegador('Outra')).resolves.toBe(false);
-      // ... a não ser no "Testar aviso"
-      await expect(mostrarNotificacaoNavegador('Teste', undefined, { mesmoVisivel: true })).resolves.toBe(true);
-      expect(criados).toHaveLength(2);
+      expect(criados).toHaveLength(1);
 
       desligarNavegador();
       expect(navegadorLigado()).toBe(false);

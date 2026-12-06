@@ -263,15 +263,10 @@ export function desligarNavegador(): void {
 /**
  * Mostra o aviso do sistema quando o AlugApp está aberto mas fora de vista
  * (outra aba ou janela minimizada). Com a tela à vista, o pop-up do app basta.
- * `mesmoVisivel` é para o botão "Testar aviso" da tela Notificações.
  */
-export async function mostrarNotificacaoNavegador(
-  titulo: string,
-  corpo?: string,
-  { mesmoVisivel = false }: { mesmoVisivel?: boolean } = {}
-): Promise<boolean> {
+export async function mostrarNotificacaoNavegador(titulo: string, corpo?: string): Promise<boolean> {
   if (!navegadorLigado()) return false;
-  if (!mesmoVisivel && typeof document !== 'undefined' && document.visibilityState === 'visible') return false;
+  if (typeof document !== 'undefined' && document.visibilityState === 'visible') return false;
   const opcoes: NotificationOptions = { body: corpo, icon: '/logo192.png', badge: '/logo192.png', tag: titulo };
   try {
     const registro = 'serviceWorker' in navigator ? await navigator.serviceWorker.getRegistration() : undefined;
