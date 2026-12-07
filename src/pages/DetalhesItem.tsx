@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { supabase } from "../lib/supabaseClient";
 import { useAuth } from "../contexts/AuthContext";
 import {
@@ -18,6 +18,7 @@ import { ArrowLeft, Star, MessageSquare, Package, ShoppingBag, ChevronLeft, Chev
 import Cabecalho from "../components/Cabecalho";
 import BotaoFavorito from "../components/BotaoFavorito";
 import { useFavoritos } from "../contexts/FavoritosContext";
+import { AreaFoto, areaDaFotoContida, fracoesDaPosicao } from "../lib/fotoContida";
 import { totalFavoritosItem } from "../lib/favoritos";
 import { LIMITES_TEXTO } from "../lib/limites";
 import { anuncioExpirado, ultimoDiaAnuncio } from "../lib/anuncios";
@@ -129,6 +130,42 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat, onOpenItem }: D
   const [item, setItem] = useState<any>(null);
   const [fotos, setFotos] = useState<string[]>([]);
   const [fotoIndex, setFotoIndex] = useState(0);
+  // Voltar, favorito e setas ficam nos cantos da foto, não do espaço em volta
+  // dela: a faixa vazia muda com a janela e com o zoom do navegador (#208).
+  const fotoRef = useRef<HTMLImageElement | null>(null);
+  const observadorRef = useRef<ResizeObserver | null>(null);
+  const [areaFoto, setAreaFoto] = useState<AreaFoto | null>(null);
+  const medirFoto = useCallback(() => {
+    const img = fotoRef.current;
+    const [posX, posY] = img ? fracoesDaPosicao(getComputedStyle(img).objectPosition) : [0.5, 0.5];
+    const area = img
+      ? areaDaFotoContida(img.clientWidth, img.clientHeight, img.naturalWidth, img.naturalHeight, posX, posY)
+      : null;
+    const nova = area && img
+      ? {
+          top: Math.round(img.offsetTop + area.top),
+          left: Math.round(img.offsetLeft + area.left),
+          width: Math.round(area.width),
+          height: Math.round(area.height),
+        }
+      : null;
+    setAreaFoto((atual) =>
+      atual && nova && atual.top === nova.top && atual.left === nova.left
+        && atual.width === nova.width && atual.height === nova.height
+        ? atual
+        : nova,
+    );
+  }, []);
+  const ligarMolduraFoto = useCallback((moldura: HTMLDivElement | null) => {
+    observadorRef.current?.disconnect();
+    observadorRef.current = null;
+    if (moldura && typeof ResizeObserver !== "undefined") {
+      const observador = new ResizeObserver(() => medirFoto());
+      observador.observe(moldura);
+      observadorRef.current = observador;
+    }
+  }, [medirFoto]);
+  useEffect(() => { medirFoto(); }, [medirFoto, fotos, fotoIndex]);
   const [owner, setOwner] = useState<any>(null);
   // Perfil público do anunciante (#200), por cima desta tela.
   const [perfilAberto, setPerfilAberto] = useState(false);
@@ -380,55 +417,72 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat, onOpenItem }: D
       <div className="flex flex-col md:flex-row flex-1 md:overflow-hidden">
 
         {/* IMAGEM */}
-        <div className="relative w-full aspect-square md:aspect-auto md:w-5/12 md:h-full md:flex-shrink-0 bg-white">
-          <button
-            onClick={onGoBack}
-            aria-label="Voltar"
-            className="absolute top-4 left-4 z-10 w-10 h-10 bg-white rounded-full shadow-md flex items-center justify-center"
-          >
-            <ArrowLeft className="w-5 h-5 text-gray-700" />
-          </button>
-          <div className="absolute top-4 right-4 z-10">
-            <BotaoFavorito
-              iditem={item.iditem}
-              nome={item.nome}
-              variante="detalhe"
-              ehMeu={!!user?.id && user.id === item.idlocador}
-              podeFavoritar={!removido}
-            />
-          </div>
+        <div ref={ligarMolduraFoto} className="relative w-full aspect-square md:aspect-auto md:w-5/12 md:h-full md:flex-shrink-0 bg-white">
           {fotos.length > 0 ? (
-            <img src={fotos[fotoIndex]} className="w-full h-full object-contain bg-white" alt={item.nome} />
+            <img
+              ref={fotoRef}
+              src={fotos[fotoIndex]}
+              onLoad={medirFoto}
+              onError={medirFoto}
+              className="block w-full h-full object-contain md:object-top bg-white"
+              alt={item.nome}
+            />
           ) : (
             <div className="w-full h-full flex items-center justify-center">
               <Package className="w-24 h-24 text-gray-400" />
             </div>
           )}
-          {fotos.length > 1 && (
-            <>
-              <button
-                onClick={() => setFotoIndex((i) => (i - 1 + fotos.length) % fotos.length)}
-                className="absolute left-3 top-1/2 -translate-y-1/2 w-9 h-9 bg-white rounded-full shadow-md flex items-center justify-center hover:bg-gray-50 transition"
-              >
-                <ChevronLeft className="w-5 h-5 text-gray-700" />
-              </button>
-              <button
-                onClick={() => setFotoIndex((i) => (i + 1) % fotos.length)}
-                className="absolute right-3 top-1/2 -translate-y-1/2 w-9 h-9 bg-white rounded-full shadow-md flex items-center justify-center hover:bg-gray-50 transition"
-              >
-                <ChevronRight className="w-5 h-5 text-gray-700" />
-              </button>
-              <div className="absolute bottom-3 left-1/2 -translate-x-1/2 flex gap-1.5">
-                {fotos.map((_, i) => (
-                  <button
-                    key={i}
-                    onClick={() => setFotoIndex(i)}
-                    className={`w-2 h-2 rounded-full transition ${i === fotoIndex ? "bg-blue-600" : "bg-gray-300"}`}
-                  />
-                ))}
-              </div>
-            </>
-          )}
+          {/* Camada do tamanho da foto: os botões acompanham a foto em qualquer zoom. */}
+          <div
+            data-testid="controles-foto"
+            className={`absolute z-10 pointer-events-none ${areaFoto ? "" : "inset-0"}`}
+            style={areaFoto ?? undefined}
+          >
+            <button
+              onClick={onGoBack}
+              aria-label="Voltar"
+              className="pointer-events-auto absolute top-4 left-4 w-10 h-10 bg-white rounded-full shadow-md flex items-center justify-center"
+            >
+              <ArrowLeft className="w-5 h-5 text-gray-700" />
+            </button>
+            <div className="pointer-events-auto absolute top-4 right-4">
+              <BotaoFavorito
+                iditem={item.iditem}
+                nome={item.nome}
+                variante="detalhe"
+                ehMeu={!!user?.id && user.id === item.idlocador}
+                podeFavoritar={!removido}
+              />
+            </div>
+            {fotos.length > 1 && (
+              <>
+                <button
+                  onClick={() => setFotoIndex((i) => (i - 1 + fotos.length) % fotos.length)}
+                  aria-label="Foto anterior"
+                  className="pointer-events-auto absolute left-3 top-1/2 -translate-y-1/2 w-9 h-9 bg-white rounded-full shadow-md flex items-center justify-center hover:bg-gray-50 transition"
+                >
+                  <ChevronLeft className="w-5 h-5 text-gray-700" />
+                </button>
+                <button
+                  onClick={() => setFotoIndex((i) => (i + 1) % fotos.length)}
+                  aria-label="Próxima foto"
+                  className="pointer-events-auto absolute right-3 top-1/2 -translate-y-1/2 w-9 h-9 bg-white rounded-full shadow-md flex items-center justify-center hover:bg-gray-50 transition"
+                >
+                  <ChevronRight className="w-5 h-5 text-gray-700" />
+                </button>
+                <div className="pointer-events-auto absolute bottom-3 left-1/2 -translate-x-1/2 flex gap-1.5">
+                  {fotos.map((_, i) => (
+                    <button
+                      key={i}
+                      onClick={() => setFotoIndex(i)}
+                      aria-label={`Foto ${i + 1}`}
+                      className={`w-2 h-2 rounded-full transition ${i === fotoIndex ? "bg-blue-600" : "bg-gray-300"}`}
+                    />
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
         </div>
 
         {/* PAINEL DIREITO */}

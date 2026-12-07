@@ -34,6 +34,7 @@ export default function EditarPerfil({ onGoBack, onGoHome, onGoToMyAnnouncements
   const [avatarUploading, setAvatarUploading] = useState(false);
   const [avatarPreview, setAvatarPreview] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ type: "success" | "error"; text: string } | null>(null);
+  const [msgFoto, setMsgFoto] = useState<string | null>(null);
   const [showEmailChange, setShowEmailChange] = useState(false);
   const [newEmail, setNewEmail] = useState("");
   const [emailMsg, setEmailMsg] = useState<{ type: "success" | "error"; text: string } | null>(null);
@@ -60,12 +61,13 @@ const [form, setForm] = useState({
     const file = e.target.files?.[0];
     if (!file || !user) return;
     e.target.value = '';
+    setMsgFoto(null);
     const erroFoto = validarImagem(file);
-    if (erroFoto) { setMsg({ type: 'error', text: erroFoto }); return; }
+    if (erroFoto) { setMsgFoto(erroFoto); return; }
     setAvatarUploading(true);
     const path = `${user.id}.${extensaoDaImagem(file)}`;
     const { error: upErr } = await supabase.storage.from('avatars').upload(path, file, { upsert: true });
-    if (upErr) { setMsg({ type: 'error', text: 'Erro ao enviar foto.' }); setAvatarUploading(false); return; }
+    if (upErr) { setMsgFoto('Erro ao enviar foto.'); setAvatarUploading(false); return; }
     const { data: { publicUrl } } = supabase.storage.from('avatars').getPublicUrl(path);
     await supabase.from('users').update({ avatar_url: publicUrl }).eq('auth_id', user.id);
     setAvatarPreview(publicUrl);
@@ -239,14 +241,6 @@ return (
                 <ArrowLeft className="w-4 h-4" />
                 Voltar
               </button>
-              <button
-                form="editar-form"
-                type="submit"
-                disabled={saving}
-                className="bg-white text-blue-700 font-semibold text-sm px-5 py-1.5 rounded-lg hover:bg-blue-50 transition disabled:opacity-60"
-              >
-                {saving ? "Salvando..." : "Salvar"}
-              </button>
             </div>
 
             {/* Avatar + título */}
@@ -287,11 +281,9 @@ return (
           {/* FORMULÁRIO */}
           <div className="bg-white rounded-xl shadow-sm p-6">
 
-            {msg && (
-              <div className={`mb-5 p-3 rounded-xl text-sm text-center font-medium ${
-                msg.type === "success" ? "bg-green-50 text-green-700" : "bg-red-50 text-red-600"
-              }`}>
-                {msg.text}
+            {msgFoto && (
+              <div role="alert" className="mb-5 p-3 rounded-xl text-sm text-center font-medium bg-red-50 text-red-600">
+                {msgFoto}
               </div>
             )}
 
@@ -540,6 +532,33 @@ return (
                   placeholder="Conte um pouco sobre você..."
                   className={`${inputClass} min-h-[100px] resize-none`}
                 />
+              </div>
+
+              {msg && (
+                <div role={msg.type === "error" ? "alert" : "status"} className={`p-3 rounded-xl text-sm text-center font-medium ${
+                  msg.type === "success" ? "bg-green-50 text-green-700" : "bg-red-50 text-red-600"
+                }`}>
+                  {msg.text}
+                </div>
+              )}
+
+              {/* Salvar fica no fim do formulário, depois do último campo (#208). */}
+              <div className="flex gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={onGoBack}
+                  className="flex-1 h-12 border border-gray-200 rounded-xl text-gray-700 font-semibold text-sm hover:bg-gray-50 transition"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="flex-1 h-12 bg-blue-600 text-white rounded-xl font-semibold text-sm hover:bg-blue-700 transition disabled:opacity-60 flex items-center justify-center gap-2"
+                >
+                  {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
+                  {saving ? "Salvando..." : "Salvar Alterações"}
+                </button>
               </div>
 
             </form>

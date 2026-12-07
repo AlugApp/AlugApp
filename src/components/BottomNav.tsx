@@ -71,8 +71,10 @@ export default function BottomNav({ mode, navigate, favoritosPeloInicio = false 
     return false;
   };
 
+  // Cinco colunas iguais: no celular os ícones ficam no mesmo lugar que no
+  // computador, sem o nome mais comprido ("Meus Anúncios") empurrar os vizinhos (#208).
   return (
-    <nav className="fixed bottom-0 left-0 right-0 bg-white border-t border-gray-200 h-16 flex justify-around items-center px-4 z-50">
+    <nav className="fixed bottom-0 left-0 right-0 bg-white border-t border-gray-200 h-16 grid grid-cols-5 items-stretch px-1 sm:px-4 z-50">
       {items.map(({ key, label, icon: Icon }) => {
         const active = isActive(key);
         const showBadge = key === 'chat' && pendingCount > 0;
@@ -82,7 +84,7 @@ export default function BottomNav({ mode, navigate, favoritosPeloInicio = false 
             key={key}
             onClick={() => navigate(key as AppMode)}
             aria-current={active ? 'page' : undefined}
-            className={`flex flex-col items-center gap-0.5 transition ${
+            className={`flex flex-col items-center justify-center gap-0.5 min-w-0 transition ${
               active ? 'text-blue-600' : 'text-gray-400 hover:text-gray-600'
             }`}
           >
@@ -94,7 +96,7 @@ export default function BottomNav({ mode, navigate, favoritosPeloInicio = false 
                 </span>
               )}
             </div>
-            <span className={`text-xs ${active ? 'font-medium' : ''}`}>{label}</span>
+            <span className={`text-[11px] max-[340px]:text-[10px] sm:text-xs leading-tight whitespace-nowrap ${active ? 'font-medium' : ''}`}>{label}</span>
           </button>
         );
       })}

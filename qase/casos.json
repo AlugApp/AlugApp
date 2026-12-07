@@ -2821,6 +2821,30 @@
             "RF005"
           ],
           "file": "src/contexts/__tests__/AuthContextSair.test.tsx"
+        },
+        {
+          "key": "AUT-143",
+          "title": "calcula onde a foto aparece (deitada, em pé, no topo ou no centro) para prender os botões nos cantos dela",
+          "rf": [
+            "RF022"
+          ],
+          "file": "src/lib/__tests__/fotoContida.test.ts"
+        },
+        {
+          "key": "AUT-144",
+          "title": "Salvar e Cancelar ficam no fim do formulário, depois da Biografia, e não há outro Salvar no topo",
+          "rf": [
+            "RF001"
+          ],
+          "file": "src/pages/__tests__/EditarPerfil.test.tsx"
+        },
+        {
+          "key": "AUT-145",
+          "title": "cinco colunas iguais e nomes numa linha só, sem o nome mais comprido empurrar os vizinhos",
+          "rf": [
+            "RNF002"
+          ],
+          "file": "src/components/__tests__/BottomNav.test.tsx"
         }
       ]
     }
