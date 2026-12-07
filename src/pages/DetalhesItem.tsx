@@ -12,8 +12,7 @@ import {
 import { censurarTexto } from "../lib/censura";
 import AvaliacoesUsuario from "../components/AvaliacoesUsuario";
 import PerfilPublico from "../components/PerfilPublico";
-import { abrirConversaItem, CHAVE_ABRIR_CONVERSA } from "../lib/conversas";
-import { avisar } from "../lib/dialogo";
+import { CHAVE_NOVA_CONVERSA, NovaConversa } from "../lib/conversas";
 import { ArrowLeft, Star, MessageSquare, Package, ShoppingBag, ChevronLeft, ChevronRight, CheckCircle, XCircle, Calendar, Heart } from "lucide-react";
 import Cabecalho from "../components/Cabecalho";
 import BotaoFavorito from "../components/BotaoFavorito";
@@ -179,7 +178,6 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat, onOpenItem }: D
   const [aluguel, setAluguel] = useState({ inicio: "", fim: "", observacoes: "" });
   const [sending, setSending] = useState(false);
   const [sendMsg, setSendMsg] = useState<{ type: "success" | "error"; text: string } | null>(null);
-  const [abrindoConversa, setAbrindoConversa] = useState(false);
   // Favoritos (#191): quantas pessoas salvaram o item (só o número).
   const favoritos = useFavoritos();
   const salvoPorMim = !!favoritos?.ehFavorito(id);
@@ -191,17 +189,19 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat, onOpenItem }: D
     return () => { vivo = false; };
   }, [id, favoritos?.ativo, salvoPorMim]);
 
-  // Conversa antes do aluguel (#184): abre (ou reaproveita) e leva ao Chat já nela.
-  const handleConversar = async () => {
-    if (abrindoConversa || !item) return;
-    setAbrindoConversa(true);
-    const resultado = await abrirConversaItem(item.iditem);
-    setAbrindoConversa(false);
-    if (!resultado.ok) {
-      await avisar({ titulo: "Não foi possível abrir a conversa", mensagem: resultado.mensagem, tom: "erro" });
-      return;
-    }
-    sessionStorage.setItem(CHAVE_ABRIR_CONVERSA, String(resultado.idconversa));
+  // Conversa antes do aluguel (#184): leva ao Chat já nela. Nada é criado no
+  // banco aqui; a conversa nasce quando a primeira mensagem é enviada (#210).
+  const handleConversar = () => {
+    if (!item || !owner?.id) return;
+    const nova: NovaConversa = {
+      iditem: item.iditem,
+      idlocador: Number(owner.id),
+      nomeItem: item.nome,
+      fotoItem: fotos[0],
+      nomeLocador: owner.fullName,
+      avatarLocador: owner.avatar_url ?? undefined,
+    };
+    sessionStorage.setItem(CHAVE_NOVA_CONVERSA, JSON.stringify(nova));
     onGoToChat?.();
   };
 
@@ -636,12 +636,12 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat, onOpenItem }: D
                     {user?.id && user.id !== item.idlocador && !removido && !expirado && (
                       <button
                         onClick={handleConversar}
-                        disabled={abrindoConversa}
+                        disabled={!owner?.id}
                         title="Tirar dúvidas com o anunciante antes de alugar"
                         className="px-3 py-2 rounded-xl border border-blue-600 text-blue-600 text-xs font-semibold flex items-center gap-1.5 hover:bg-blue-50 transition disabled:opacity-50"
                       >
                         <MessageSquare className="w-3.5 h-3.5" />
-                        <span>{abrindoConversa ? "Abrindo..." : "Conversar"}</span>
+                        <span>Conversar</span>
                       </button>
                     )}
                     {user?.id !== item.idlocador && item.disponivel !== false && !removido && !expirado && (

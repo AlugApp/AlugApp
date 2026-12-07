@@ -2677,7 +2677,7 @@
         },
         {
           "key": "AUT-125",
-          "title": "mostra foto, nome, tempo no AlugApp, nota média, avaliações e anúncios ativos",
+          "title": "mostra foto, nome, tempo no AlugApp, nota média com o total de avaliações e anúncios ativos",
           "rf": [
             "RF045"
           ],
@@ -2845,6 +2845,38 @@
             "RNF002"
           ],
           "file": "src/components/__tests__/BottomNav.test.tsx"
+        },
+        {
+          "key": "AUT-146",
+          "title": "das avaliações mostra só a média e o total, sem a lista de comentários (#210)",
+          "rf": [
+            "RF045"
+          ],
+          "file": "src/components/__tests__/PerfilPublico.test.tsx"
+        },
+        {
+          "key": "AUT-147",
+          "title": "conversa sem mensagem não aparece; o rascunho do \"Conversar\" entra até a primeira mensagem e recebe ela (#210)",
+          "rf": [
+            "RF028"
+          ],
+          "file": "src/lib/__tests__/conversas.test.ts"
+        },
+        {
+          "key": "AUT-148",
+          "title": "abre a conversa sem criar nada no banco, e sair sem escrever não deixa conversa na lista",
+          "rf": [
+            "RF028"
+          ],
+          "file": "src/pages/__tests__/ChatConversaNova.test.tsx"
+        },
+        {
+          "key": "AUT-149",
+          "title": "a primeira mensagem cria a conversa e ela passa a aparecer na lista",
+          "rf": [
+            "RF028"
+          ],
+          "file": "src/pages/__tests__/ChatConversaNova.test.tsx"
         }
       ]
     }

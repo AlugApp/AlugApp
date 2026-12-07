@@ -10,6 +10,10 @@ import { STATUS_CHAT_ATIVO } from './aluguel';
  * mesma pessoa. Fecha quando o aluguel daquele item é concluído (depois da
  * devolução) ou quando o anúncio é excluído.
  * Regras no banco: supabase/migrations/20261205_conversa_antes_do_aluguel.sql.
+ *
+ * Tocar em "Conversar" não cria nada no banco (#210): o Chat abre um rascunho
+ * e a conversa só é criada quando a primeira mensagem é enviada. Conversa sem
+ * nenhuma mensagem não aparece na lista de nenhum dos dois lados.
  */
 
 export interface ConversaItem {
@@ -21,10 +25,87 @@ export interface ConversaItem {
   encerrada_em: string | null;
 }
 
-/** sessionStorage: conversa que o Chat deve abrir ao carregar (vinda da tela do item). */
-export const CHAVE_ABRIR_CONVERSA = 'open_chat_conversa_id';
+/** sessionStorage: conversa nova que o Chat deve abrir ao carregar (vinda do "Conversar" da tela do item). */
+export const CHAVE_NOVA_CONVERSA = 'open_chat_nova_conversa';
+
+/** O que a tela do item passa ao Chat para abrir a conversa nova. */
+export interface NovaConversa {
+  iditem: number;
+  /** id do anunciante em public.users. */
+  idlocador: number;
+  nomeItem: string;
+  fotoItem?: string;
+  nomeLocador: string;
+  avatarLocador?: string;
+}
 
 export const conversaAberta = (c: Pick<ConversaItem, 'encerrada_em'>) => !c.encerrada_em;
+
+/** Rascunho = conversa ainda não criada no banco. Usa id negativo para não colidir com os ids reais. */
+export const ehRascunho = (idconversa: number) => idconversa < 0;
+
+/** Lê o que a tela do item guardou; devolve null se estiver faltando algo. */
+export function lerNovaConversa(bruto: string | null): NovaConversa | null {
+  if (!bruto) return null;
+  try {
+    const d = JSON.parse(bruto);
+    const iditem = Number(d?.iditem);
+    const idlocador = Number(d?.idlocador);
+    if (!Number.isInteger(iditem) || iditem <= 0 || !Number.isInteger(idlocador) || idlocador <= 0) return null;
+    const texto = (v: unknown) => (typeof v === 'string' && v.trim() ? v : undefined);
+    return {
+      iditem,
+      idlocador,
+      nomeItem: texto(d.nomeItem) ?? 'Anúncio',
+      fotoItem: texto(d.fotoItem),
+      nomeLocador: texto(d.nomeLocador) ?? 'Usuário',
+      avatarLocador: texto(d.avatarLocador),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Conversa em rascunho, no formato que o Chat usa, até a primeira mensagem. */
+export function criarRascunho(nova: NovaConversa, meuId: number, agora: Date = new Date()) {
+  return {
+    idconversa: -nova.iditem,
+    iditem: nova.iditem,
+    idinteressado: meuId,
+    idlocador: nova.idlocador,
+    criado_em: agora.toISOString(),
+    encerrada_em: null as string | null,
+    item: { nome: nova.nomeItem, foto_url: nova.fotoItem },
+    locador_user: { fullName: nova.nomeLocador, avatar_url: nova.avatarLocador },
+    interessado_user: null,
+  };
+}
+
+/** Ordem de criação; o rascunho é sempre a mais nova. */
+const ordemConversa = (c: Pick<ConversaItem, 'idconversa'>) =>
+  ehRascunho(c.idconversa) ? Number.MAX_SAFE_INTEGER : c.idconversa;
+
+/** Para sort: da mais antiga para a mais nova (o rascunho fica por último). */
+export const maisAntigaPrimeiro = (a: Pick<ConversaItem, 'idconversa'>, b: Pick<ConversaItem, 'idconversa'>) =>
+  ordemConversa(a) - ordemConversa(b);
+
+/**
+ * Conversas que aparecem no Chat: só as que já têm mensagem, mais o rascunho
+ * aberto agora pela tela do item. Se já existe conversa aberta com mensagem
+ * sobre o mesmo item, o rascunho não entra e o Chat abre a que já existe.
+ */
+export function conversasVisiveis<C extends ConversaItem>(
+  conversas: C[],
+  comMensagem: ReadonlySet<number>,
+  rascunho: C | null
+): C[] {
+  const visiveis = conversas.filter((c) => comMensagem.has(c.idconversa));
+  if (!rascunho) return visiveis;
+  const jaExiste = visiveis.some(
+    (c) => c.iditem === rascunho.iditem && c.idinteressado === rascunho.idinteressado && conversaAberta(c)
+  );
+  return jaExiste ? visiveis : [...visiveis, rascunho];
+}
 
 export type ResultadoAbrirConversa = { ok: true; idconversa: number } | { ok: false; mensagem: string };
 
@@ -61,7 +142,7 @@ export function destinoDaMensagem(
     .find((s) => STATUS_CHAT_ATIVO.has(s.status));
   if (aluguel) return { tipo: 'aluguel', idsolicitacao: aluguel.idsolicitacao };
 
-  const conversa = [...conversas].sort((a, b) => b.idconversa - a.idconversa).find(conversaAberta);
+  const conversa = [...conversas].sort((a, b) => maisAntigaPrimeiro(b, a)).find(conversaAberta);
   if (conversa) return { tipo: 'conversa', idconversa: conversa.idconversa };
 
   return null;
@@ -102,7 +183,7 @@ export function agruparPorPessoa<
   const lista = Array.from(grupos.values()).map((g) => ({
     ...g,
     solicitacoes: [...g.solicitacoes].sort((a, b) => b.idsolicitacao - a.idsolicitacao),
-    conversas: [...g.conversas].sort((a, b) => b.idconversa - a.idconversa),
+    conversas: [...g.conversas].sort((a, b) => maisAntigaPrimeiro(b, a)),
   }));
 
   const soConversa = lista
