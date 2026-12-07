@@ -16,6 +16,12 @@ import { useFavoritos } from "../contexts/FavoritosContext";
 import { usePreferenciasNotificacao } from "../contexts/PreferenciasNotificacaoContext";
 import { contarDesligadas } from "../lib/preferenciasNotificacao";
 import { validarSenha } from "../lib/validacoes";
+import {
+  buscarMinhaContaRecebedor,
+  ContaRecebedorResumo,
+  iniciarOAuthMercadoPago,
+} from "../lib/pagamentos";
+import { isNativeApp } from "../lib/deepLink";
 
 type Tab = "informacoes" | "seguranca" | "pagamentos";
 type MessageState = { type: "success" | "error"; text: string } | null;
@@ -56,6 +62,27 @@ export default function Perfil({ onGoBack, onLogout, onGoToEditar, onGoToMyAnnou
   const [mfaEnrollData, setMfaEnrollData] = useState<any>(null);
   const [mfaCode, setMfaCode] = useState("");
   const [mfaMsg, setMfaMsg] = useState<MessageState>(null);
+  const [contaMp, setContaMp] = useState<ContaRecebedorResumo | null>(null);
+  const [oauthLoading, setOauthLoading] = useState(false);
+
+  useEffect(() => {
+    buscarMinhaContaRecebedor("mercadopago").then(setContaMp);
+  }, []);
+
+  const handleConectarMp = async () => {
+    if (oauthLoading) return;
+    setOauthLoading(true);
+    const { authorizeUrl, error } = await iniciarOAuthMercadoPago(
+      undefined,
+      isNativeApp() ? "app" : "web"
+    );
+    setOauthLoading(false);
+    if (authorizeUrl) {
+      window.location.assign(authorizeUrl);
+    } else if (error) {
+      setSenhaMsg({ type: "error", text: error });
+    }
+  };
 
   // Carrega fatores MFA quando entra na aba Segurança
   // Também limpa fatores "unverified" que ficaram pendentes de tentativas anteriores
@@ -452,12 +479,57 @@ export default function Perfil({ onGoBack, onLogout, onGoToEditar, onGoToMyAnnou
               {/* PAGAMENTOS */}
               {tab === "pagamentos" && (
                 <div className="space-y-4">
+                  <div className="border border-gray-200 rounded-xl p-4 space-y-3 bg-white">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="text-sm font-semibold text-gray-900">
+                          Conta de Recebimento (Mercado Pago)
+                        </p>
+                        <p className="text-xs text-gray-500 mt-0.5">
+                          Necessária para receber aluguéis diretamente na sua conta (apenas 10% ficam com o AlugApp).
+                        </p>
+                      </div>
+                      <span
+                        className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full whitespace-nowrap ${
+                          contaMp?.conectada
+                            ? "bg-green-100 text-green-700"
+                            : contaMp?.status === "revogada"
+                              ? "bg-red-100 text-red-700"
+                              : "bg-amber-100 text-amber-700"
+                        }`}
+                      >
+                        {contaMp?.conectada
+                          ? "Conectada"
+                          : contaMp?.status === "revogada"
+                            ? "Reconectar"
+                            : "Não conectada"}
+                      </span>
+                    </div>
+                    {contaMp?.conectada && contaMp.resumo?.label && (
+                      <p className="text-xs text-gray-600 bg-gray-50 px-3 py-2 rounded-lg">
+                        Conta vinculada: <strong>{contaMp.resumo.label}</strong>
+                      </p>
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleConectarMp}
+                      disabled={oauthLoading}
+                      className="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition disabled:opacity-60"
+                    >
+                      {oauthLoading
+                        ? "Redirecionando para o Mercado Pago..."
+                        : contaMp?.conectada
+                          ? "Reconectar ou trocar conta Mercado Pago"
+                          : "Conectar conta Mercado Pago"}
+                    </button>
+                  </div>
+
                   <div className="bg-blue-50 border border-blue-200 rounded-xl p-4 flex items-start gap-3">
                     <CreditCard className="w-5 h-5 text-blue-600 flex-shrink-0 mt-0.5" />
                     <div>
                       <p className="text-sm font-semibold text-blue-900">Pagamentos via Mercado Pago</p>
                       <p className="text-xs text-blue-700 mt-0.5">
-                        Os pagamentos de aluguel (Pix, cartão de crédito e saldo) são processados com segurança no checkout oficial do Mercado Pago diretamente pelo Chat quando sua solicitação é aceita.
+                        Os pagamentos de aluguel (Pix e cartão de crédito) são processados com segurança no checkout oficial do Mercado Pago diretamente pelo Chat quando sua solicitação é aceita.
                       </p>
                     </div>
                   </div>

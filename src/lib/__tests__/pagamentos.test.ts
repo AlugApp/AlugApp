@@ -1,7 +1,11 @@
 import {
+  calcularOpcoesPagamento,
+  calcularSplitPagamento,
   extrairAssinaturaMP,
   extrairErroEdgeFunction,
+  formatarCentavosBRL,
   formatarFormaPagamentoMP,
+  formatarPercentualBps,
   formatarStatusPagamentoMP,
   mapearStatusOrderMP,
   montarEventKeyMP,
@@ -9,6 +13,7 @@ import {
   normalizarTimestampMP,
   reaisParaCentavos,
   sanitizarSearchRetornoMP,
+  TARIFAS_FALLBACK_PADRAO,
 } from '../pagamentos';
 
 describe('Helpers de segurança e precisão do Mercado Pago (M12)', () => {
@@ -139,5 +144,89 @@ describe('Helpers de segurança e precisão do Mercado Pago (M12)', () => {
       searchLimpo: '?code=oauth-123',
       removeu: false,
     });
+  });
+
+  test('calcularSplitPagamento calcula gross-up exato com 10% AlugApp + taxa MP em centavos', () => {
+    const pix = calcularSplitPagamento(10000, {
+      aliquotaPlataformaBps: 1000,
+      aliquotaGatewayBps: 99,
+      tarifaFixaCentavos: 0,
+    });
+    expect(pix).toEqual({
+      valorLocadorCentavos: 10000,
+      taxaAlugappCentavos: 1000,
+      taxaGatewayEstimadaCentavos: 110,
+      valorTotalCentavos: 11110,
+    });
+
+    const cartao = calcularSplitPagamento(10000, {
+      aliquotaPlataformaBps: 1000,
+      aliquotaGatewayBps: 498,
+      tarifaFixaCentavos: 0,
+    });
+    expect(cartao).toEqual({
+      valorLocadorCentavos: 10000,
+      taxaAlugappCentavos: 1000,
+      taxaGatewayEstimadaCentavos: 577,
+      valorTotalCentavos: 11577,
+    });
+
+    // Valor mínimo extremo (1 centavo) com tarifa fixa e arredondamento para cima
+    const extremo = calcularSplitPagamento(1, {
+      aliquotaPlataformaBps: 1000,
+      aliquotaGatewayBps: 498,
+      tarifaFixaCentavos: 50,
+    });
+    expect(extremo.valorLocadorCentavos).toBe(1);
+    expect(extremo.valorTotalCentavos).toBeGreaterThanOrEqual(51);
+
+    expect(() =>
+      calcularSplitPagamento(10000, {
+        aliquotaPlataformaBps: 1000,
+        aliquotaGatewayBps: 10000,
+        tarifaFixaCentavos: 0,
+      })
+    ).toThrow();
+  });
+
+  test('calcularOpcoesPagamento ordena, filtra inativas e informa limite de parcelamento', () => {
+    const opcoes = calcularOpcoesPagamento(
+      10000,
+      [
+        { ...TARIFAS_FALLBACK_PADRAO[1], ordem: 2, ativo: true },
+        { ...TARIFAS_FALLBACK_PADRAO[0], ordem: 1, ativo: true },
+        {
+          id: 99,
+          gateway: 'mercadopago',
+          metodo: 'boleto',
+          rotulo: 'Boleto',
+          aliquota_plataforma_bps: 1000,
+          aliquota_gateway_bps: 349,
+          tarifa_fixa_centavos: 0,
+          ativo: false,
+          ordem: 3,
+        },
+      ],
+      { permiteParcelamento: true, maxParcelas: 6 }
+    );
+
+    expect(opcoes.map((o) => o.metodo)).toEqual(['pix', 'cartao_credito']);
+    expect(opcoes[0].valorTotalCentavos).toBe(11110);
+    expect(opcoes[0].detalheParcelamento).toBeNull();
+    expect(opcoes[1].valorTotalCentavos).toBe(11577);
+    expect(opcoes[1].detalheParcelamento).toContain('6x');
+
+    const aVista = calcularOpcoesPagamento(10000, TARIFAS_FALLBACK_PADRAO, {
+      permiteParcelamento: false,
+      maxParcelas: 1,
+    });
+    expect(aVista[1].detalheParcelamento).toContain('1x');
+  });
+
+  test('formatarPercentualBps e formatarCentavosBRL formatam em pt-BR', () => {
+    expect(formatarPercentualBps(99)).toBe('0,99%');
+    expect(formatarPercentualBps(498)).toBe('4,98%');
+    expect(formatarPercentualBps(1000)).toBe('10%');
+    expect(formatarCentavosBRL(11577)).toBe('R$ 115,77');
   });
 });

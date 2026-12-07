@@ -7,7 +7,7 @@ import { calcularPrecosPeriodo, limparDatasPassadas } from "../lib/aluguel";
 import { ArrowLeft, Plus, X, Loader2, MapPin } from "lucide-react";
 import Cabecalho from "../components/Cabecalho";
 import {
-  CampoValorDiaria, CartoesPreco, ContadorCaracteres, IndisponibilidadeAnuncio, dataLocalISO, fimPadraoAnuncio,
+  CampoParcelamentoAnuncio, CampoValorDiaria, CartoesPreco, ContadorCaracteres, IndisponibilidadeAnuncio, dataLocalISO, fimPadraoAnuncio,
 } from "../components/FormAnuncio";
 import {
   LIMITES_TEXTO, lerDesconto, lerValor, validarTamanho, validarValorDiaria, valorParaCampo, verificarIndisponibilidade,
@@ -59,6 +59,8 @@ export default function EditarItem({ id, onGoBack }: EditarItemProps) {
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [descontoSemanal, setDescontoSemanal] = useState("10");
   const [descontoMensal, setDescontoMensal] = useState("20");
+  const [permiteParcelamento, setPermiteParcelamento] = useState(false);
+  const [maxParcelas, setMaxParcelas] = useState(1);
   // Até quando o anúncio vale (#198): o calendário e a conferência dos dias livres vão até lá.
   const [expiraEm, setExpiraEm] = useState<string | null>(null);
 
@@ -100,6 +102,8 @@ export default function EditarItem({ id, onGoBack }: EditarItemProps) {
       });
       setAdicionaisSelecionados(Array.isArray(item.adicionais) ? item.adicionais : []);
       setDatasIndisponiveis(Array.isArray(item.datas_indisponiveis) ? item.datas_indisponiveis : []);
+      setPermiteParcelamento(Boolean(item.permite_parcelamento));
+      setMaxParcelas(Number(item.max_parcelas || 1));
       setExpiraEm(item.expira_em ?? null);
 
       // Recalcula o % de desconto a partir dos preços armazenados
@@ -221,6 +225,8 @@ export default function EditarItem({ id, onGoBack }: EditarItemProps) {
         estado: formData.estado || null,
         adicionais: adicionaisSelecionados.length > 0 ? adicionaisSelecionados : null,
         datas_indisponiveis: datasLimpas.length > 0 ? datasLimpas : null,
+        permite_parcelamento: permiteParcelamento,
+        max_parcelas: permiteParcelamento ? Math.max(2, Math.min(12, maxParcelas)) : 1,
         ...(latitude !== null && { latitude, longitude }),
       })
       .eq("iditem", id)
@@ -410,6 +416,13 @@ export default function EditarItem({ id, onGoBack }: EditarItemProps) {
                   onMensal={setDescontoMensal}
                 />
               )}
+
+              <CampoParcelamentoAnuncio
+                permiteParcelamento={permiteParcelamento}
+                maxParcelas={maxParcelas}
+                onChangePermite={setPermiteParcelamento}
+                onChangeMaxParcelas={setMaxParcelas}
+              />
             </div>
 
             {/* INDISPONIBILIDADE */}

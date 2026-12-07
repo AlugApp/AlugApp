@@ -22,7 +22,21 @@ import {
   lerNovaConversa,
   maisAntigaPrimeiro,
 } from '../lib/conversas';
-import { iniciarPagamentoMercadoPago, solicitarEstornoMercadoPago } from '../lib/pagamentos';
+import {
+  buscarMinhaContaRecebedor,
+  buscarTarifasPagamento,
+  calcularOpcoesPagamento,
+  ContaRecebedorResumo,
+  formatarCentavosBRL,
+  formatarPercentualBps,
+  iniciarOAuthMercadoPago,
+  iniciarPagamentoMercadoPago,
+  locadorSolicitacaoTemContaMP,
+  reaisParaCentavos,
+  solicitarEstornoMercadoPago,
+  TARIFAS_FALLBACK_PADRAO,
+  TarifaPagamentoConfig,
+} from '../lib/pagamentos';
 import { isNativeApp } from '../lib/deepLink';
 import {
   agruparMensagensPorDia,
@@ -84,7 +98,12 @@ interface Solicitacao {
   foto_antes_url?: string | null;
   foto_recebimento_url?: string | null;
   foto_devolucao_url?: string | null;
-  item?: { nome: string; foto_url?: string };
+  item?: {
+    nome: string;
+    foto_url?: string;
+    permite_parcelamento?: boolean;
+    max_parcelas?: number;
+  };
   locador_user?: { fullName: string; avatar_url?: string };
   locatario_user?: { fullName: string; avatar_url?: string };
 }
@@ -104,7 +123,12 @@ type PerfilResumo = { fullName: string; avatar_url?: string };
 
 /** Conversa antes do aluguel (issue #184), com nome e foto do item e os perfis. */
 interface Conversa extends ConversaItem {
-  item?: { nome: string; foto_url?: string };
+  item?: {
+    nome: string;
+    foto_url?: string;
+    permite_parcelamento?: boolean;
+    max_parcelas?: number;
+  };
   locador_user?: PerfilResumo | null;
   interessado_user?: PerfilResumo | null;
 }
@@ -179,6 +203,12 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
   const [responding, setResponding] = useState<number | null>(null);
   const [payingSolId, setPayingSolId] = useState<number | null>(null);
   const [checkoutLinks, setCheckoutLinks] = useState<Record<number, string>>({});
+  const [tarifas, setTarifas] = useState<TarifaPagamentoConfig[]>([...TARIFAS_FALLBACK_PADRAO]);
+  const [selectedMetodos, setSelectedMetodos] = useState<Record<number, string>>({});
+  const [minhaContaMp, setMinhaContaMp] = useState<ContaRecebedorResumo | null>(null);
+  const [locadorMpPorSol, setLocadorMpPorSol] = useState<Record<number, boolean>>({});
+  const [oauthPromptSolId, setOauthPromptSolId] = useState<number | null>(null);
+  const [oauthLoading, setOauthLoading] = useState(false);
 
   const [mensagens, setMensagens] = useState<Mensagem[]>([]);
   const [msgInput, setMsgInput] = useState('');
@@ -263,14 +293,22 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
     );
     const convIds = convData.map((c: any) => c.idconversa);
 
-    const [itemsRes, usersRes, fotosRes, avalsRes, msgConvRes] = await Promise.all([
-      itemIds.length > 0 ? supabase.from('item').select('iditem, nome').in('iditem', itemIds) : Promise.resolve({ data: [] }),
+    let itemsRes: { data: any[] | null; error?: any } = itemIds.length > 0
+      ? await supabase.from('item').select('iditem, nome, permite_parcelamento, max_parcelas').in('iditem', itemIds)
+      : { data: [] };
+    if (itemsRes.error && itemIds.length > 0) {
+      itemsRes = await supabase.from('item').select('iditem, nome').in('iditem', itemIds);
+    }
+
+    const [usersRes, fotosRes, avalsRes, msgConvRes, tarifasCarregadas, contaMp] = await Promise.all([
       supabase.from('perfil_publico').select('id, fullName, avatar_url').in('id', userIds),
       itemIds.length > 0 ? supabase.from('fotoitem').select('iditem, url_foto').in('iditem', itemIds) : Promise.resolve({ data: [] }),
       supabase.from('avaliacao').select('idsolicitacao').eq('idavaliador', profile.id),
       convIds.length > 0
         ? supabase.from('mensagem_conversa').select('idconversa').in('idconversa', convIds)
         : Promise.resolve({ data: [] }),
+      buscarTarifasPagamento(),
+      buscarMinhaContaRecebedor('mercadopago'),
     ]);
 
     // Só cresce: uma leitura que chegue atrasada não esconde a conversa que acabou de ganhar mensagem.
@@ -278,6 +316,8 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
     setComMensagem((prev) =>
       idsComMensagem.every((id) => prev.has(id)) ? prev : new Set([...Array.from(prev), ...idsComMensagem])
     );
+    setTarifas(tarifasCarregadas);
+    setMinhaContaMp(contaMp);
     setConversas(
       convData.map((c: any) => ({
         ...c,
@@ -291,15 +331,32 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
     );
 
     const solReais = sols.filter((s: any) => !s.eh_moderacao && s.status !== 'moderacao');
-    const merged: Solicitacao[] = solReais.map((s: any) => ({
-      ...s,
-      item: {
-        nome: itemsRes.data?.find((i: any) => i.iditem === s.iditem)?.nome ?? '—',
-        foto_url: fotosRes.data?.find((f: any) => f.iditem === s.iditem)?.url_foto,
-      },
-      locador_user: usersRes.data?.find((u: any) => u.id === s.idlocador) ?? null,
-      locatario_user: usersRes.data?.find((u: any) => u.id === s.idlocatario) ?? null,
-    }));
+    const merged: Solicitacao[] = solReais.map((s: any) => {
+      const itemInfo = itemsRes.data?.find((i: any) => i.iditem === s.iditem);
+      return {
+        ...s,
+        item: {
+          nome: itemInfo?.nome ?? '—',
+          foto_url: fotosRes.data?.find((f: any) => f.iditem === s.iditem)?.url_foto,
+          permite_parcelamento: Boolean(itemInfo?.permite_parcelamento),
+          max_parcelas: Number(itemInfo?.max_parcelas ?? 1),
+        },
+        locador_user: usersRes.data?.find((u: any) => u.id === s.idlocador) ?? null,
+        locatario_user: usersRes.data?.find((u: any) => u.id === s.idlocatario) ?? null,
+      };
+    });
+
+    const agPagamento = merged.filter((s) => s.status === 'aguardando_pagamento');
+    if (agPagamento.length > 0) {
+      const checks = await Promise.all(
+        agPagamento.map(async (s) => [s.idsolicitacao, await locadorSolicitacaoTemContaMP(s.idsolicitacao)] as const)
+      );
+      setLocadorMpPorSol((prev) => {
+        const next = { ...prev };
+        for (const [sid, ok] of checks) next[sid] = ok;
+        return next;
+      });
+    }
 
     const avaliadas = new Set<number>();
     (avalsRes.data || []).forEach((a: any) => {
@@ -630,10 +687,37 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
     );
   };
 
+  const handleConectarMercadoPago = async (idsolicitacao?: number) => {
+    if (oauthLoading) return;
+    setOauthLoading(true);
+    setActionError(null);
+    const nativo = isNativeApp();
+    const { authorizeUrl, error } = await iniciarOAuthMercadoPago(
+      idsolicitacao,
+      nativo ? 'app' : 'web'
+    );
+    setOauthLoading(false);
+    if (error || !authorizeUrl) {
+      setActionError(error || 'Não foi possível iniciar a conexão com o Mercado Pago.');
+      return;
+    }
+    window.location.assign(authorizeUrl);
+  };
+
   const handleResponder = async (id: number, novoStatus: 'aguardando_pagamento' | 'rejeitado') => {
     if (responding !== null) return;
     setResponding(id);
     setActionError(null);
+
+    if (novoStatus === 'aguardando_pagamento') {
+      const contaAtual = await buscarMinhaContaRecebedor('mercadopago');
+      setMinhaContaMp(contaAtual);
+      if (!contaAtual.conectada) {
+        setOauthPromptSolId(id);
+        setResponding(null);
+        return;
+      }
+    }
 
     const { error } = await supabase
       .from('solicitacao_aluguel')
@@ -642,22 +726,33 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
       .eq('status', 'pendente');
 
     if (error) {
-      setActionError(`Não foi possível atualizar a solicitação: ${error.message}`);
+      if (error.message.toLowerCase().includes('conecte sua conta mercado pago')) {
+        setOauthPromptSolId(id);
+      } else {
+        setActionError(`Não foi possível atualizar a solicitação: ${error.message}`);
+      }
     } else {
       await load(true);
     }
     setResponding(null);
   };
 
-  const handlePagarMercadoPago = async (idsolicitacao: number) => {
+  const handlePagarMercadoPago = async (idsolicitacao: number, metodoEscolhido: string) => {
     if (payingSolId !== null) return;
     setPayingSolId(idsolicitacao);
     setActionError(null);
 
     const nativo = isNativeApp();
-    const { data, error } = await iniciarPagamentoMercadoPago(idsolicitacao, nativo ? 'app' : 'web');
+    const { data, error, codigo } = await iniciarPagamentoMercadoPago(
+      idsolicitacao,
+      metodoEscolhido,
+      nativo ? 'app' : 'web'
+    );
     if (error || !data?.checkout_url) {
       setActionError(error || 'Não foi possível gerar o link de pagamento.');
+      if (codigo === 'locador_sem_mp') {
+        setLocadorMpPorSol((prev) => ({ ...prev, [idsolicitacao]: false }));
+      }
       setPayingSolId(null);
       return;
     }
@@ -699,18 +794,17 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
     setActionSuccess(null);
 
     if (jaPago) {
-      const { error: refundErr } = await solicitarEstornoMercadoPago(sol.idsolicitacao);
+      const { error: refundErr, codigo } = await solicitarEstornoMercadoPago(sol.idsolicitacao);
       if (!refundErr) {
         await load(true);
         setActionSuccess(
-          'Estorno oficial processado no Mercado Pago! O pedido foi cancelado e o comprovante já está disponível em Perfil → Pagamentos.'
+          'Estorno oficial processado no Mercado Pago! O pedido foi cancelado e o comprovante já está disponível no Histórico de Pagamentos.'
         );
         setResponding(null);
         return;
       }
-      // Se não houver pagamento registrado (ex.: sandbox sem webhook ainda), tenta cancelamento direto
-      if (!refundErr.toLowerCase().includes('nenhum pagamento')) {
-        setActionError(`Erro ao solicitar estorno: ${refundErr}`);
+      if (codigo === 'estorno_bloqueado_moderacao' || !refundErr.toLowerCase().includes('nenhum pagamento')) {
+        setActionError(refundErr);
         setResponding(null);
         return;
       }
@@ -1240,6 +1334,21 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
                       {/* AGUARDANDO PAGAMENTO */}
                       {sol.status === 'aguardando_pagamento' && isLocador && (
                         <div className="space-y-2">
+                          {minhaContaMp && !minhaContaMp.conectada && (
+                            <div className="bg-red-50 border border-red-200 rounded-xl p-3 space-y-2">
+                              <p className="text-xs text-red-800 font-medium">
+                                Conecte sua conta do Mercado Pago para receber este aluguel diretamente (com 10% do AlugApp descontados automaticamente).
+                              </p>
+                              <button
+                                type="button"
+                                onClick={() => handleConectarMercadoPago(sol.idsolicitacao)}
+                                disabled={oauthLoading}
+                                className="w-full py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition disabled:opacity-50"
+                              >
+                                {oauthLoading ? 'Redirecionando...' : 'Conectar Mercado Pago para liberar pagamento'}
+                              </button>
+                            </div>
+                          )}
                           <p className="text-xs text-amber-700 font-medium bg-amber-50 py-2 px-3 rounded-lg flex items-center gap-1.5">
                             <Clock className="w-3.5 h-3.5 flex-shrink-0" />
                             Aceito! Aguardando o locatário efetuar o pagamento via Mercado Pago
@@ -1256,42 +1365,123 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
                           </button>
                         </div>
                       )}
-                      {sol.status === 'aguardando_pagamento' && !isLocador && (
-                        <div className="space-y-2">
-                          <p className="text-xs text-amber-700 font-medium bg-amber-50 py-2 px-3 rounded-lg">
-                            Pedido aceito! Pague pelo Mercado Pago para liberar a entrega
-                            {sol.pagamento_expira_em
-                              ? ` (prazo: ${new Date(sol.pagamento_expira_em).toLocaleString('pt-BR')})`
-                              : '.'}
-                          </p>
-                          <button
-                            onClick={() => handlePagarMercadoPago(sol.idsolicitacao)}
-                            disabled={isPaying || isResponding}
-                            className="w-full py-2.5 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-xl transition flex items-center justify-center gap-2 disabled:opacity-50"
-                          >
-                            <CreditCard className="w-4 h-4" />
-                            {isPaying ? 'Gerando checkout...' : 'Pagar com Mercado Pago'}
-                          </button>
-                          {checkoutUrl && (
-                            <a
-                              href={checkoutUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="w-full py-2 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-xl transition flex items-center justify-center gap-1.5"
+                      {sol.status === 'aguardando_pagamento' && !isLocador && (() => {
+                        const baseCents = reaisParaCentavos(sol.valor_total_previsto || 0);
+                        const opcoes = calcularOpcoesPagamento(baseCents, tarifas, {
+                          permiteParcelamento: Boolean(sol.item?.permite_parcelamento),
+                          maxParcelas: Number(sol.item?.max_parcelas ?? 1),
+                        });
+                        const metodoSelecionado =
+                          selectedMetodos[sol.idsolicitacao] ?? opcoes[0]?.metodo ?? 'pix';
+                        const opcaoAtiva =
+                          opcoes.find((o) => o.metodo === metodoSelecionado) ?? opcoes[0];
+                        const locadorPronto = locadorMpPorSol[sol.idsolicitacao] !== false;
+
+                        return (
+                          <div className="space-y-2.5">
+                            <p className="text-xs text-amber-700 font-medium bg-amber-50 py-2 px-3 rounded-lg">
+                              Pedido aceito! Escolha como prefere pagar pelo Mercado Pago
+                              {sol.pagamento_expira_em
+                                ? ` (prazo: ${new Date(sol.pagamento_expira_em).toLocaleString('pt-BR')})`
+                                : '.'}
+                            </p>
+
+                            {!locadorPronto && (
+                              <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+                                O locador ainda precisa concluir a conexão da conta de recebimento (Mercado Pago) para liberar este pagamento.
+                              </p>
+                            )}
+
+                            {opcoes.length > 0 && (
+                              <div className="space-y-1.5">
+                                {opcoes.map((op) => {
+                                  const ativo = op.metodo === metodoSelecionado;
+                                  return (
+                                    <button
+                                      key={op.metodo}
+                                      type="button"
+                                      onClick={() =>
+                                        setSelectedMetodos((prev) => ({
+                                          ...prev,
+                                          [sol.idsolicitacao]: op.metodo,
+                                        }))
+                                      }
+                                      className={`w-full text-left border rounded-xl p-2.5 transition flex items-center justify-between gap-2 ${
+                                        ativo
+                                          ? 'border-blue-600 bg-blue-50/70'
+                                          : 'border-gray-200 bg-white hover:border-gray-300'
+                                      }`}
+                                    >
+                                      <div className="min-w-0">
+                                        <p className="text-xs font-bold text-gray-900">{op.rotulo}</p>
+                                        <p className="text-[11px] text-gray-500">
+                                          AlugApp {formatarPercentualBps(op.aliquotaPlataformaBps)} + {op.rotulo} {formatarPercentualBps(op.aliquotaGatewayBps)}
+                                          {op.detalheParcelamento ? ` · ${op.detalheParcelamento}` : ''}
+                                        </p>
+                                      </div>
+                                      <span className="text-xs font-bold text-blue-700 whitespace-nowrap">
+                                        {formatarCentavosBRL(op.valorTotalCentavos)}
+                                      </span>
+                                    </button>
+                                  );
+                                })}
+
+                                {opcaoAtiva && (
+                                  <div className="bg-gray-50 border border-gray-200 rounded-xl p-2.5 text-[11px] text-gray-600 space-y-1">
+                                    <div className="flex justify-between">
+                                      <span>Aluguel do item (locador)</span>
+                                      <span>{formatarCentavosBRL(opcaoAtiva.valorLocadorCentavos)}</span>
+                                    </div>
+                                    <div className="flex justify-between">
+                                      <span>Taxa de intermediação AlugApp ({formatarPercentualBps(opcaoAtiva.aliquotaPlataformaBps)})</span>
+                                      <span>{formatarCentavosBRL(opcaoAtiva.taxaAlugappCentavos)}</span>
+                                    </div>
+                                    <div className="flex justify-between">
+                                      <span>Tarifa {opcaoAtiva.rotulo} ({formatarPercentualBps(opcaoAtiva.aliquotaGatewayBps)})</span>
+                                      <span>{formatarCentavosBRL(opcaoAtiva.taxaGatewayEstimadaCentavos)}</span>
+                                    </div>
+                                    <div className="flex justify-between pt-1 border-t border-gray-200 font-bold text-gray-900 text-xs">
+                                      <span>Total final</span>
+                                      <span>{formatarCentavosBRL(opcaoAtiva.valorTotalCentavos)}</span>
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
+                            )}
+
+                            <button
+                              onClick={() => handlePagarMercadoPago(sol.idsolicitacao, metodoSelecionado)}
+                              disabled={isPaying || isResponding || !locadorPronto}
+                              className="w-full py-2.5 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-xl transition flex items-center justify-center gap-2 disabled:opacity-50"
                             >
-                              <ExternalLink className="w-3.5 h-3.5" />
-                              Abrir link do checkout novamente
-                            </a>
-                          )}
-                          <button
-                            onClick={() => handleCancelar(sol)}
-                            disabled={isResponding}
-                            className="w-full py-1.5 text-xs font-semibold text-gray-500 bg-gray-100 hover:bg-gray-200 rounded-xl transition disabled:opacity-50"
-                          >
-                            {isResponding ? 'Cancelando...' : 'Cancelar Pedido'}
-                          </button>
-                        </div>
-                      )}
+                              <CreditCard className="w-4 h-4" />
+                              {isPaying
+                                ? 'Gerando checkout...'
+                                : opcaoAtiva
+                                  ? `Pagar ${formatarCentavosBRL(opcaoAtiva.valorTotalCentavos)} (${opcaoAtiva.rotulo})`
+                                  : 'Pagar com Mercado Pago'}
+                            </button>
+                            {checkoutUrl && (
+                              <a
+                                href={checkoutUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="w-full py-2 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-xl transition flex items-center justify-center gap-1.5"
+                              >
+                                <ExternalLink className="w-3.5 h-3.5" />
+                                Abrir link do checkout novamente
+                              </a>
+                            )}
+                            <button
+                              onClick={() => handleCancelar(sol)}
+                              disabled={isResponding}
+                              className="w-full py-1.5 text-xs font-semibold text-gray-500 bg-gray-100 hover:bg-gray-200 rounded-xl transition disabled:opacity-50"
+                            >
+                              {isResponding ? 'Cancelando...' : 'Cancelar Pedido'}
+                            </button>
+                          </div>
+                        );
+                      })()}
 
                       {/* APROVADO (Pago) */}
                       {sol.status === 'aprovado' && isLocador && (
@@ -1777,6 +1967,49 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
                 </button>
               </div>
             </form>
+          </div>
+        )}
+
+        {/* Modal OAuth Mercado Pago Marketplace ao aceitar aluguel */}
+        {oauthPromptSolId !== null && (
+          <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+            <div className="bg-white w-full max-w-md rounded-3xl p-6 shadow-2xl space-y-4">
+              <div className="flex items-center gap-2.5">
+                <div className="w-10 h-10 rounded-full bg-blue-100 flex items-center justify-center flex-shrink-0">
+                  <CreditCard className="w-5 h-5 text-blue-600" />
+                </div>
+                <div>
+                  <h3 className="font-bold text-base text-gray-900">Conecte seu Mercado Pago</h3>
+                  <p className="text-xs text-gray-500">Receba direto na sua conta sem bitributação</p>
+                </div>
+              </div>
+              <p className="text-xs text-gray-600 leading-relaxed">
+                No AlugApp, o pagamento do aluguel cai <strong>direto na sua conta do Mercado Pago</strong> já com os 10% da plataforma e a tarifa do pagamento calculados por cima para o locatário. Conecte sua conta uma única vez para aceitar esta solicitação.
+              </p>
+              {actionError && (
+                <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl px-3 py-2">
+                  {actionError}
+                </p>
+              )}
+              <div className="flex gap-3">
+                <button
+                  type="button"
+                  onClick={() => setOauthPromptSolId(null)}
+                  disabled={oauthLoading}
+                  className="flex-1 py-2.5 border border-gray-200 rounded-xl text-gray-700 font-medium text-sm"
+                >
+                  Agora não
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleConectarMercadoPago(oauthPromptSolId)}
+                  disabled={oauthLoading}
+                  className="flex-1 py-2.5 bg-blue-600 text-white rounded-xl font-semibold text-sm hover:bg-blue-700 transition disabled:opacity-50"
+                >
+                  {oauthLoading ? 'Abrindo...' : 'Conectar Mercado Pago'}
+                </button>
+              </div>
+            </div>
           </div>
         )}
         {perfilAberto !== null && (

@@ -7,7 +7,7 @@ import {
   AluguelDashboard, FiltroSituacao, FiltrosDashboard, MetricaSerie, PapelDashboard, Periodo, PontoSerie,
   MESES, ROTULOS_SITUACAO, STATUS_PAGAMENTO_CONFIRMADO, anosDisponiveis, calcularIndicadores, deslocarPeriodo, filtrarAlugueis,
   formatarMoeda, formatarMoedaCompacta, formatarPercentual, opcoesDeFiltro, periodoAnterior, periodoPadrao,
-  ranking, resumoPorAno, rotuloPeriodo, semPagamento, serieTemporal, variacao, chaveMes,
+  ranking, resumoPorAno, rotuloPeriodo, semPagamento, serieTemporal, valorDoPapel, variacao, chaveMes,
 } from "../lib/dashboard";
 import {
   ChevronLeft, ChevronRight, SlidersHorizontal, X, ArrowUpRight, ArrowDownRight, RefreshCw, CircleAlert,
@@ -71,20 +71,45 @@ function StatusTag({ status, semPagamento = false }: { status: string; semPagame
   );
 }
 
-/** Pedidos com pagamento aprovado no Mercado Pago (#195). A RLS só mostra os do próprio usuário. */
-async function buscarPedidosPagos(ids: number[]): Promise<Set<number>> {
+/** Pedidos com pagamento aprovado no Mercado Pago (#195) e valores do split por papel. */
+async function buscarPedidosPagos(ids: number[]): Promise<{
+  pagos: Set<number>;
+  valores: Map<number, { valor_locador: number | null; valor_pago_locatario: number | null }>;
+}> {
   const pagos = new Set<number>();
+  const valores = new Map<number, { valor_locador: number | null; valor_pago_locatario: number | null }>();
   for (let i = 0; i < ids.length; i += 150) {
-    const { data, error } = await supabase
+    const lote = ids.slice(i, i + 150);
+    let { data, error } = await supabase
       .from("transacao_aluguel")
-      .select("idsolicitacao, status_pagamento")
-      .in("idsolicitacao", ids.slice(i, i + 150));
+      .select("idsolicitacao, status_pagamento, valor_locador_centavos, valor_pago_centavos")
+      .in("idsolicitacao", lote);
+
+    if (error && (error.code === "42703" || /column .* does not exist/i.test(error.message))) {
+      const fb = await supabase
+        .from("transacao_aluguel")
+        .select("idsolicitacao, status_pagamento")
+        .in("idsolicitacao", lote);
+      data = fb.data as any;
+      error = fb.error;
+    }
+
     if (error) throw new Error(error.message);
     ((data as any[]) ?? []).forEach((t) => {
-      if (STATUS_PAGAMENTO_CONFIRMADO.has(t.status_pagamento)) pagos.add(t.idsolicitacao);
+      if (STATUS_PAGAMENTO_CONFIRMADO.has(t.status_pagamento)) {
+        pagos.add(t.idsolicitacao);
+      }
+      const vLocador = Number(t.valor_locador_centavos);
+      const vPago = Number(t.valor_pago_centavos);
+      if ((Number.isFinite(vLocador) && vLocador > 0) || (Number.isFinite(vPago) && vPago > 0)) {
+        valores.set(t.idsolicitacao, {
+          valor_locador: Number.isFinite(vLocador) && vLocador > 0 ? vLocador / 100 : null,
+          valor_pago_locatario: Number.isFinite(vPago) && vPago > 0 ? vPago / 100 : null,
+        });
+      }
     });
   }
-  return pagos;
+  return { pagos, valores };
 }
 
 const cardCls = "bg-white rounded-xl border border-gray-200";
@@ -346,7 +371,7 @@ export default function Dashboard({ onGoHome, onGoToMyAnnouncements, onGoToChat,
       const reais = ((sols.data as any[]) ?? []).filter((s) => !s.eh_moderacao && s.status !== "moderacao");
       const idsPessoas = Array.from(new Set(reais.map((s) => (s.idlocador === idUsuario ? s.idlocatario : s.idlocador)).filter(Boolean)));
       const nomes = new Map<number, string>();
-      const [pessoas, pagos] = await Promise.all([
+      const [pessoas, pedidosPagos] = await Promise.all([
         idsPessoas.length
           ? supabase.from("perfil_publico").select("id, fullName").in("id", idsPessoas)
           : Promise.resolve({ data: [] as any[] }),
@@ -358,6 +383,7 @@ export default function Dashboard({ onGoHome, onGoToMyAnnouncements, onGoToChat,
         const item = Array.isArray(s.item) ? s.item[0] : s.item;
         const cat = Array.isArray(item?.categoria) ? item.categoria[0] : item?.categoria;
         const outra = s.idlocador === idUsuario ? s.idlocatario : s.idlocador;
+        const splitVals = pedidosPagos.valores.get(s.idsolicitacao);
         return {
           idsolicitacao: s.idsolicitacao,
           iditem: s.iditem ?? null,
@@ -366,8 +392,10 @@ export default function Dashboard({ onGoHome, onGoToMyAnnouncements, onGoToChat,
           data_inicio_prevista: s.data_inicio_prevista,
           data_fim_prevista: s.data_fim_prevista,
           valor_total_previsto: s.valor_total_previsto,
+          valor_locador: splitVals?.valor_locador ?? null,
+          valor_pago_locatario: splitVals?.valor_pago_locatario ?? null,
           status: s.status,
-          pago: pagos.has(s.idsolicitacao),
+          pago: pedidosPagos.pagos.has(s.idsolicitacao),
           item_nome: item?.nome ?? (s.iditem ? `Item #${s.iditem}` : "Item removido"),
           categoria: cat?.nome_categoria ?? "Sem categoria",
           outra_parte: nomes.get(outra) ?? (s.idlocador === idUsuario ? "Locatário" : "Locador"),
@@ -411,13 +439,13 @@ export default function Dashboard({ onGoHome, onGoToMyAnnouncements, onGoToChat,
     () => (anterior ? filtrarAlugueis(doPapel, { ...filtros, periodo: anterior }) : []),
     [doPapel, anterior?.tipo, JSON.stringify(anterior), categoria, iditem, situacao] // eslint-disable-line react-hooks/exhaustive-deps
   );
-  const ind = useMemo(() => calcularIndicadores(filtrados), [filtrados]);
-  const indAnt = useMemo(() => calcularIndicadores(filtradosAnt), [filtradosAnt]);
+  const ind = useMemo(() => calcularIndicadores(filtrados, papel), [filtrados, papel]);
+  const indAnt = useMemo(() => calcularIndicadores(filtradosAnt, papel), [filtradosAnt, papel]);
   const opcoes = useMemo(() => opcoesDeFiltro(doPapel, filtros), [doPapel, periodo, categoria, iditem, situacao]); // eslint-disable-line react-hooks/exhaustive-deps
-  const serie = useMemo(() => serieTemporal(filtrados, periodo, hoje), [filtrados, periodo, hoje]);
-  const porCategoria = useMemo(() => ranking(filtrados, "categoria"), [filtrados]);
-  const porItem = useMemo(() => ranking(filtrados, "item"), [filtrados]);
-  const porAno = useMemo(() => resumoPorAno(filtrarAlugueis(doPapel, filtros, ["periodo"])), [doPapel, categoria, iditem, situacao]); // eslint-disable-line react-hooks/exhaustive-deps
+  const serie = useMemo(() => serieTemporal(filtrados, periodo, hoje, papel), [filtrados, periodo, hoje, papel]);
+  const porCategoria = useMemo(() => ranking(filtrados, "categoria", 5, papel), [filtrados, papel]);
+  const porItem = useMemo(() => ranking(filtrados, "item", 5, papel), [filtrados, papel]);
+  const porAno = useMemo(() => resumoPorAno(filtrarAlugueis(doPapel, filtros, ["periodo"]), papel), [doPapel, categoria, iditem, situacao, papel]); // eslint-disable-line react-hooks/exhaustive-deps
   const anos = useMemo(() => anosDisponiveis(doPapel, hoje), [doPapel, hoje]);
   const pendencias = useMemo(() => doPapel.filter((s) => precisaAcaoUsuario(s.status, papel)), [doPapel, papel]);
   const lista = useMemo(
@@ -618,7 +646,7 @@ export default function Dashboard({ onGoHome, onGoToMyAnnouncements, onGoToChat,
                           <p className="text-xs text-gray-500 truncate">{s.outra_parte} · {fmtData(s.data_inicio_prevista)} a {fmtData(s.data_fim_prevista)}</p>
                         </div>
                         <div className="text-right flex-shrink-0">
-                          <p className="text-sm font-medium text-gray-900 tabular-nums">{formatarMoeda(Number(s.valor_total_previsto))}</p>
+                          <p className="text-sm font-medium text-gray-900 tabular-nums">{formatarMoeda(valorDoPapel(s, papel))}</p>
                           <StatusTag status={s.status} />
                         </div>
                       </button>
@@ -824,11 +852,11 @@ export default function Dashboard({ onGoHome, onGoToMyAnnouncements, onGoToChat,
                           className="w-full text-left px-4 sm:px-5 py-3 hover:bg-gray-50 focus:outline-none focus-visible:bg-gray-50 grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-0.5 md:grid-cols-[minmax(0,2.2fr)_minmax(0,1.4fr)_minmax(0,1.6fr)_minmax(0,1fr)_minmax(0,1.3fr)] md:gap-4 md:items-center"
                         >
                           <span className="text-sm text-gray-900 truncate">{s.item_nome}</span>
-                          <span className="text-sm font-medium text-gray-900 tabular-nums text-right md:hidden">{formatarMoeda(Number(s.valor_total_previsto))}</span>
+                          <span className="text-sm font-medium text-gray-900 tabular-nums text-right md:hidden">{formatarMoeda(valorDoPapel(s, papel))}</span>
                           <span className="text-xs md:text-sm text-gray-500 md:text-gray-700 truncate">{s.outra_parte}<span className="md:hidden"> · {fmtData(s.data_inicio_prevista)} a {fmtData(s.data_fim_prevista)}</span></span>
                           <span className="md:hidden justify-self-end"><StatusTag status={s.status} semPagamento={semPagamento(s)} /></span>
                           <span className="hidden md:block text-sm text-gray-700 tabular-nums">{fmtData(s.data_inicio_prevista)} a {fmtData(s.data_fim_prevista)}</span>
-                          <span className="hidden md:block text-sm text-gray-900 tabular-nums text-right">{formatarMoeda(Number(s.valor_total_previsto))}</span>
+                          <span className="hidden md:block text-sm text-gray-900 tabular-nums text-right">{formatarMoeda(valorDoPapel(s, papel))}</span>
                           <span className="hidden md:block"><StatusTag status={s.status} semPagamento={semPagamento(s)} /></span>
                         </button>
                       </li>

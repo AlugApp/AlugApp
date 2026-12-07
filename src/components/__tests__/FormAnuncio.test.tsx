@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
-import { CartoesPreco, IndisponibilidadeAnuncio } from '../FormAnuncio';
+import { CampoParcelamentoAnuncio, CartoesPreco, IndisponibilidadeAnuncio } from '../FormAnuncio';
 
 function Precos() {
   const [semanal, setSemanal] = useState('10');
@@ -58,5 +58,26 @@ describe('Formulário do anúncio (#197)', () => {
     fireEvent.click(screen.getByRole('button', { name: '19 de Dezembro, indisponível' }));
     expect(onChange).toHaveBeenCalledTimes(4);
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  test('CampoParcelamentoAnuncio alterna entre 1x e parcelado com aviso de juros', () => {
+    function Wrapper() {
+      const [permite, setPermite] = useState(false);
+      const [maxP, setMaxP] = useState(1);
+      return (
+        <CampoParcelamentoAnuncio
+          permiteParcelamento={permite}
+          maxParcelas={maxP}
+          onChangePermite={setPermite}
+          onChangeMaxParcelas={setMaxP}
+        />
+      );
+    }
+    render(<Wrapper />);
+    expect(screen.queryByLabelText(/Máximo de parcelas/i)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Sim — permitir parcelamento/i }));
+    const select = screen.getByLabelText(/Máximo de parcelas/i) as HTMLSelectElement;
+    expect(select.value).toBe('6');
+    expect(screen.getByText(/parcelamento sem juros/i)).toBeInTheDocument();
   });
 });

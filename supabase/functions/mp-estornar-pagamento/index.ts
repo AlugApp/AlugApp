@@ -1,12 +1,63 @@
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.4";
+import { createClient, SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.57.4";
 import {
   corsHeaders,
   createServiceClient,
   fetchWithTimeout,
   jsonResponse,
+  obterAccessTokenLocador,
   processOrderViaRpc,
   processPaymentViaRpc,
 } from "../_shared/mp.ts";
+
+async function travarERegistrarFalhaEstorno(
+  service: SupabaseClient,
+  idsolicitacao: number,
+  approvedId: string,
+  motivo: string,
+  detalhes: Record<string, unknown>,
+) {
+  await service.from("mp_alertas").insert({
+    tipo: "estorno_falhou_recebedor",
+    severidade: "critical",
+    idsolicitacao,
+    mp_payment_id: approvedId,
+    detalhes: { motivo, ...detalhes },
+  });
+
+  try {
+    const { data: adminEmails } = await service.from("admins").select("email");
+    const emails = (adminEmails ?? [])
+      .map((a) => String(a?.email ?? "").toLowerCase())
+      .filter(Boolean);
+    if (emails.length > 0) {
+      const { data: adminUsers } = await service
+        .from("users")
+        .select("id")
+        .in("email", emails);
+      for (const adm of adminUsers ?? []) {
+        await service.from("notificacoes_app").insert({
+          idusuario: adm.id,
+          idsolicitacao,
+          tipo: "alerta_estorno_admin",
+          titulo: "Estorno automático bloqueado — Ação necessária",
+          mensagem: `O estorno da solicitação #${idsolicitacao} falhou na conta do locador (${motivo}). Acesse o Painel Admin → Aluguéis para mediar.`,
+          lida: false,
+        });
+      }
+    }
+  } catch {
+    // Alerta principal em mp_alertas já está garantido
+  }
+
+  return jsonResponse(
+    {
+      error:
+        "Não foi possível concluir o estorno automático na conta do locador. O cancelamento foi travado e o caso foi encaminhado para a Moderação/Admin.",
+      codigo: "estorno_bloqueado_moderacao",
+    },
+    409,
+  );
+}
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") {
@@ -88,7 +139,7 @@ Deno.serve(async (req) => {
 
     const { data: trans } = await service
       .from("transacao_aluguel")
-      .select("idtransacao, mp_payment_id_aprovado, status_pagamento")
+      .select("idtransacao, mp_payment_id_aprovado, status_pagamento, metodo_escolhido")
       .eq("idsolicitacao", idsolicitacao)
       .maybeSingle();
 
@@ -97,16 +148,16 @@ Deno.serve(async (req) => {
     }
 
     const mpAccessToken = Deno.env.get("MP_ACCESS_TOKEN") ?? "";
-    if (!mpAccessToken) {
-      console.error("mp-estornar-pagamento: MP_ACCESS_TOKEN ausente");
-      return jsonResponse({ error: "Estorno indisponível no momento. Tente mais tarde." }, 500);
-    }
-
     const approvedId = String(trans.mp_payment_id_aprovado);
     const isOrder = approvedId.toUpperCase().startsWith("ORD");
     const idempotencyKey = `refund-${idsolicitacao}-${approvedId}`.slice(0, 64);
 
     if (isOrder) {
+      // Fallback legado pré-V1 (API de Orders sem split)
+      if (!mpAccessToken) {
+        return jsonResponse({ error: "MP_ACCESS_TOKEN não configurado" }, 500);
+      }
+
       const refundRes = await fetchWithTimeout(
         `https://api.mercadopago.com/v1/orders/${encodeURIComponent(approvedId)}/refund`,
         {
@@ -140,12 +191,31 @@ Deno.serve(async (req) => {
         await processOrderViaRpc(service, mpOrder);
       }
     } else {
+      // Pagamento Split Marketplace: exige token OAuth do locador para estornar direto da carteira dele + marketplace_fee
+      const credLocador = await obterAccessTokenLocador(service, Number(sol.idlocador));
+      const tokenEstorno =
+        credLocador.ok && credLocador.accessToken
+          ? credLocador.accessToken
+          : !trans.metodo_escolhido && mpAccessToken
+            ? mpAccessToken
+            : null;
+
+      if (!tokenEstorno) {
+        return await travarERegistrarFalhaEstorno(
+          service,
+          idsolicitacao,
+          approvedId,
+          credLocador.motivo ?? "conta_mp_revogada_ou_ausente",
+          { idlocador: sol.idlocador },
+        );
+      }
+
       const refundRes = await fetchWithTimeout(
         `https://api.mercadopago.com/v1/payments/${encodeURIComponent(approvedId)}/refunds`,
         {
           method: "POST",
           headers: {
-            Authorization: `Bearer ${mpAccessToken}`,
+            Authorization: `Bearer ${tokenEstorno}`,
             "Content-Type": "application/json",
             "X-Idempotency-Key": idempotencyKey,
           },
@@ -156,14 +226,21 @@ Deno.serve(async (req) => {
 
       if (!refundRes.ok) {
         console.error("mp-estornar-pagamento: estorno do payment falhou", refundRes.status);
-        return jsonResponse({ error: "Falha ao solicitar estorno no Mercado Pago" }, 502);
+        const errBody = await refundRes.json().catch(() => ({}));
+        return await travarERegistrarFalhaEstorno(
+          service,
+          idsolicitacao,
+          approvedId,
+          String(errBody?.message ?? `http_${refundRes.status}`),
+          { http_status: refundRes.status, resposta_mp: errBody, idlocador: sol.idlocador },
+        );
       }
 
       const payRes = await fetchWithTimeout(
         `https://api.mercadopago.com/v1/payments/${encodeURIComponent(approvedId)}`,
         {
           method: "GET",
-          headers: { Authorization: `Bearer ${mpAccessToken}` },
+          headers: { Authorization: `Bearer ${tokenEstorno}` },
         },
         5000,
       );

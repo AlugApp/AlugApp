@@ -2,8 +2,9 @@ import {
   createServiceClient,
   fetchWithTimeout,
   isAuthorizedInternal,
-  isSandboxEnv,
+  isLiveModeCompativel,
   jsonResponse,
+  obterAccessTokenLocador,
   processOrderViaRpc,
   processPaymentViaRpc,
 } from "../_shared/mp.ts";
@@ -45,15 +46,48 @@ Deno.serve(async (req) => {
         ? `https://api.mercadopago.com/v1/orders/${encodeURIComponent(job.mp_data_id)}`
         : `https://api.mercadopago.com/v1/payments/${encodeURIComponent(job.mp_data_id)}`;
 
+      // Para pagamentos Split (Marketplace), consulta com o token OAuth do locador (payload.user_id).
+      let tokenConsulta = mpAccessToken;
+      if (!isOrder && job.payload && typeof job.payload === "object") {
+        const sellerMpUserId = (job.payload as Record<string, unknown>).user_id;
+        if (sellerMpUserId !== undefined && sellerMpUserId !== null) {
+          const { data: idLocador } = await supabase.rpc(
+            "mp_obter_usuario_por_mp_account_server",
+            {
+              p_external_account_id: String(sellerMpUserId),
+              p_gateway: "mercadopago",
+            },
+          );
+          if (typeof idLocador === "number" && idLocador > 0) {
+            const cred = await obterAccessTokenLocador(supabase, idLocador);
+            if (cred.ok && cred.accessToken) {
+              tokenConsulta = cred.accessToken;
+            }
+          }
+        }
+      }
+
       // Etapa 4: Confirmar na API oficial fora da transação SQL (timeout curto 5s)
-      const res = await fetchWithTimeout(
+      let res = await fetchWithTimeout(
         endpointUrl,
         {
           method: "GET",
-          headers: { Authorization: `Bearer ${mpAccessToken}` },
+          headers: { Authorization: `Bearer ${tokenConsulta}` },
         },
         5000,
       );
+
+      // Fallback legado caso o pagamento não pertença à conta do seller ou token legado
+      if ((res.status === 401 || res.status === 403 || res.status === 404) && tokenConsulta !== mpAccessToken) {
+        res = await fetchWithTimeout(
+          endpointUrl,
+          {
+            method: "GET",
+            headers: { Authorization: `Bearer ${mpAccessToken}` },
+          },
+          5000,
+        );
+      }
 
       // 404 tratado à parte: ID de teste do painel ou propagação ainda não concluída
       if (res.status === 404) {
@@ -92,8 +126,7 @@ Deno.serve(async (req) => {
       }
 
       const mpData = (await res.json()) as Record<string, unknown>;
-      const expectedLiveMode = !isSandboxEnv();
-      if (typeof mpData.live_mode === "boolean" && mpData.live_mode !== expectedLiveMode) {
+      if (typeof mpData.live_mode === "boolean" && !isLiveModeCompativel(mpData.live_mode)) {
         await supabase
           .from("mp_webhook_queue")
           .update({

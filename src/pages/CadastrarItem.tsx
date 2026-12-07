@@ -7,7 +7,7 @@ import { calcularPrecosPeriodo } from "../lib/aluguel";
 import { ArrowLeft, Plus, X, MapPin } from "lucide-react";
 import Cabecalho from "../components/Cabecalho";
 import {
-  CampoValorDiaria, CartoesPreco, ContadorCaracteres, IndisponibilidadeAnuncio, dataLocalISO, fimPadraoAnuncio,
+  CampoParcelamentoAnuncio, CampoValorDiaria, CartoesPreco, ContadorCaracteres, IndisponibilidadeAnuncio, dataLocalISO, fimPadraoAnuncio,
 } from "../components/FormAnuncio";
 import {
   LIMITES_TEXTO, lerDesconto, lerValor, validarTamanho, validarValorDiaria, verificarIndisponibilidade,
@@ -51,6 +51,8 @@ export default function AnunciarItem({ onGoBack }: AnunciarItemProps) {
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [descontoSemanal, setDescontoSemanal] = useState("10");
   const [descontoMensal, setDescontoMensal] = useState("20");
+  const [permiteParcelamento, setPermiteParcelamento] = useState(false);
+  const [maxParcelas, setMaxParcelas] = useState(1);
 
   const [formData, setFormData] = useState({
     nome: "",
@@ -176,6 +178,8 @@ export default function AnunciarItem({ onGoBack }: AnunciarItemProps) {
         estado: formData.estado || null,
         adicionais: adicionaisSelecionados.length > 0 ? adicionaisSelecionados : null,
         datas_indisponiveis: datasIndisponiveis.length > 0 ? datasIndisponiveis : null,
+        permite_parcelamento: permiteParcelamento,
+        max_parcelas: permiteParcelamento ? Math.max(2, Math.min(12, maxParcelas)) : 1,
         latitude,
         longitude,
       }])
@@ -355,6 +359,13 @@ export default function AnunciarItem({ onGoBack }: AnunciarItemProps) {
                   onMensal={setDescontoMensal}
                 />
               )}
+
+              <CampoParcelamentoAnuncio
+                permiteParcelamento={permiteParcelamento}
+                maxParcelas={maxParcelas}
+                onChangePermite={setPermiteParcelamento}
+                onChangeMaxParcelas={setMaxParcelas}
+              />
             </div>
 
             {/* INDISPONIBILIDADE */}

@@ -264,6 +264,14 @@ export default function HistoricoPagamentos({ onGoBack, onAbrirConversa, onVerAl
                   const st = formatarStatusPagamentoMP(p.status_mp);
                   const motivo = traduzirMotivoPagamento(p.status_detail);
                   const reembolsado = Number(p.valor_reembolsado_centavos) || 0;
+                  const valorLocadorCent = Number(p.valor_locador_centavos) || 0;
+                  const taxaAlugappCent = Number(p.taxa_alugapp_centavos) || 0;
+                  const taxaGatewayCent =
+                    p.taxa_gateway_real_centavos !== null && p.taxa_gateway_real_centavos !== undefined
+                      ? Number(p.taxa_gateway_real_centavos) || 0
+                      : Number(p.taxa_gateway_estimada_centavos) || 0;
+                  const totalComJurosCent = Number(p.total_pago_com_juros_centavos) || 0;
+                  const temSplit = valorLocadorCent > 0 || taxaAlugappCent > 0;
                   return (
                     <li key={p.mp_payment_id || `${p.idsolicitacao}-${i}`} className="bg-white rounded-2xl border border-gray-200 shadow-sm p-3 sm:p-4">
                       <div className="flex items-start gap-3">
@@ -282,13 +290,21 @@ export default function HistoricoPagamentos({ onGoBack, onAbrirConversa, onVerAl
                             {motivo && grupo !== 'aprovado' && (
                               <p className={grupo === 'recusado' ? 'text-red-600' : 'text-gray-600'}>Motivo: {motivo}</p>
                             )}
+                            {temSplit && (
+                              <p className="text-[11px] text-gray-600">
+                                {fiz ? 'Repasse locador' : 'Seu líquido'}: <strong className="text-gray-800">{formatarCentavos(valorLocadorCent)}</strong>
+                                {' · '}Taxa AlugApp: {formatarCentavos(taxaAlugappCent)}
+                                {taxaGatewayCent > 0 && ` · Mercado Pago: ${formatarCentavos(taxaGatewayCent)}`}
+                                {totalComJurosCent > p.valor_centavos && ` · Total c/ juros: ${formatarCentavos(totalComJurosCent)}`}
+                              </p>
+                            )}
                             <p className="text-[11px] text-gray-400 truncate">
                               Pedido #{p.idsolicitacao}{p.mp_payment_id ? ` · Mercado Pago nº ${p.mp_payment_id}` : ''}
                             </p>
                           </div>
                         </div>
                         <div className="text-right flex-shrink-0">
-                          <p className="text-sm font-bold text-gray-900">{formatarCentavos(p.valor_centavos)}</p>
+                          <p className="text-sm font-bold text-gray-900">{formatarCentavos(totalComJurosCent > 0 ? totalComJurosCent : p.valor_centavos)}</p>
                           <span className={`inline-block mt-1 text-[11px] px-2 py-0.5 rounded-full font-semibold ${st.className}`}>{st.label}</span>
                           {reembolsado > 0 && <p className="text-[11px] text-emerald-700 mt-1">−{formatarCentavos(reembolsado)} estornado</p>}
                         </div>

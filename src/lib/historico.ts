@@ -35,6 +35,12 @@ export interface PagamentoHistorico {
   valor_reembolsado_centavos?: number | null;
   metodo_pagamento?: string | null;
   tipo_pagamento?: string | null;
+  metodo_escolhido?: string | null;
+  valor_locador_centavos?: number | null;
+  taxa_alugapp_centavos?: number | null;
+  taxa_gateway_estimada_centavos?: number | null;
+  taxa_gateway_real_centavos?: number | null;
+  total_pago_com_juros_centavos?: number | null;
   cartao_ultimos4?: string | null;
   pago_em?: string | null;
   atualizado_em?: string | null;
@@ -323,6 +329,8 @@ function emLotes<T>(lista: T[], tamanho = TAMANHO_LOTE_IN): T[][] {
 }
 
 const COLUNAS_PAGAMENTO =
+  'idsolicitacao, mp_payment_id, status_mp, status_detail, valor_centavos, valor_reembolsado_centavos, metodo_pagamento, tipo_pagamento, cartao_ultimos4, pago_em, atualizado_em, metodo_escolhido, valor_locador_centavos, taxa_alugapp_centavos, taxa_gateway_estimada_centavos, taxa_gateway_real_centavos, total_pago_com_juros_centavos';
+const COLUNAS_PAGAMENTO_BASE =
   'idsolicitacao, mp_payment_id, status_mp, status_detail, valor_centavos, valor_reembolsado_centavos, metodo_pagamento, tipo_pagamento, cartao_ultimos4, pago_em, atualizado_em';
 const COLUNAS_PAGAMENTO_SEM_CARTAO =
   'idsolicitacao, mp_payment_id, status_mp, status_detail, valor_centavos, valor_reembolsado_centavos, metodo_pagamento, tipo_pagamento, pago_em, atualizado_em';
@@ -335,13 +343,12 @@ async function buscarPagamentos(idsSolicitacao: number[]): Promise<PagamentoHist
   const resultados = await Promise.all(
     emLotes(idsSolicitacao).map(async (ids) => {
       const r = await consultar(COLUNAS_PAGAMENTO, ids);
-      // Compatibilidade com bancos em que a coluna cartao_ultimos4 ainda não existe.
-      if (r.error) {
-        const retry = await consultar(COLUNAS_PAGAMENTO_SEM_CARTAO, ids);
-        if (retry.error) throw new Error(retry.error.message);
-        return (retry.data as unknown as PagamentoHistorico[]) || [];
-      }
-      return (r.data as unknown as PagamentoHistorico[]) || [];
+      if (!r.error) return (r.data as unknown as PagamentoHistorico[]) || [];
+      const rBase = await consultar(COLUNAS_PAGAMENTO_BASE, ids);
+      if (!rBase.error) return (rBase.data as unknown as PagamentoHistorico[]) || [];
+      const retry = await consultar(COLUNAS_PAGAMENTO_SEM_CARTAO, ids);
+      if (retry.error) throw new Error(retry.error.message);
+      return (retry.data as unknown as PagamentoHistorico[]) || [];
     })
   );
   return resultados.flat();

@@ -21,6 +21,15 @@ import { AreaFoto, areaDaFotoContida, fracoesDaPosicao } from "../lib/fotoContid
 import { totalFavoritosItem } from "../lib/favoritos";
 import { LIMITES_TEXTO } from "../lib/limites";
 import { anuncioExpirado, ultimoDiaAnuncio } from "../lib/anuncios";
+import {
+  buscarTarifasPagamento,
+  calcularOpcoesPagamento,
+  formatarCentavosBRL,
+  formatarPercentualBps,
+  reaisParaCentavos,
+  TARIFAS_FALLBACK_PADRAO,
+  TarifaPagamentoConfig,
+} from "../lib/pagamentos";
 
 interface DetalhesProps {
   id: number;
@@ -178,6 +187,11 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat, onOpenItem }: D
   const [aluguel, setAluguel] = useState({ inicio: "", fim: "", observacoes: "" });
   const [sending, setSending] = useState(false);
   const [sendMsg, setSendMsg] = useState<{ type: "success" | "error"; text: string } | null>(null);
+  const [tarifas, setTarifas] = useState<TarifaPagamentoConfig[]>([...TARIFAS_FALLBACK_PADRAO]);
+
+  useEffect(() => {
+    buscarTarifasPagamento().then(setTarifas);
+  }, []);
   // Favoritos (#191): quantas pessoas salvaram o item (só o número).
   const favoritos = useFavoritos();
   const salvoPorMim = !!favoritos?.ehFavorito(id);
@@ -857,21 +871,55 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat, onOpenItem }: D
                   <p className="text-xs text-red-500 font-medium">{validacaoPeriodo.erro}</p>
                 )}
 
-                {calc && validacaoPeriodo?.valido && (
-                  <div className="bg-gray-50 rounded-xl p-3 text-sm text-gray-700 space-y-1">
-                    <div className="flex items-center justify-between">
-                      <span className="font-semibold">
-                        {calc.dias} dia{calc.dias > 1 ? "s" : ""} ({calc.resumo})
-                      </span>
-                      <span className="font-bold text-green-600">R$ {calc.total.toFixed(2)}</span>
+                {calc && validacaoPeriodo?.valido && (() => {
+                  const opcoes = calcularOpcoesPagamento(
+                    reaisParaCentavos(calc.total),
+                    tarifas,
+                    {
+                      permiteParcelamento: Boolean(item?.permite_parcelamento),
+                      maxParcelas: Number(item?.max_parcelas ?? 1),
+                    }
+                  );
+                  return (
+                    <div className="bg-gray-50 rounded-xl p-3 text-sm text-gray-700 space-y-2.5 border border-gray-200">
+                      <div className="flex items-center justify-between">
+                        <span className="font-semibold">
+                          {calc.dias} dia{calc.dias > 1 ? "s" : ""} ({calc.resumo})
+                        </span>
+                        <span className="font-bold text-green-600">R$ {calc.total.toFixed(2)}</span>
+                      </div>
+                      {calc.economia > 0 && (
+                        <p className="text-xs text-blue-600 font-medium">
+                          Desconto aplicado! Economia de R$ {calc.economia.toFixed(2)} em relação às diárias avulsas.
+                        </p>
+                      )}
+                      {opcoes.length > 0 && (
+                        <div className="pt-2 border-t border-gray-200 space-y-1.5">
+                          <p className="text-[11px] font-semibold uppercase tracking-wider text-gray-500">
+                            Opções ao pagar (taxa AlugApp 10% + tarifa do pagamento)
+                          </p>
+                          {opcoes.map((op) => (
+                            <div
+                              key={op.metodo}
+                              className="flex items-center justify-between gap-2 bg-white border border-gray-200 rounded-lg px-2.5 py-2 text-xs"
+                            >
+                              <div className="min-w-0">
+                                <p className="font-semibold text-gray-800">{op.rotulo}</p>
+                                <p className="text-[11px] text-gray-500">
+                                  AlugApp {formatarPercentualBps(op.aliquotaPlataformaBps)} + {op.rotulo} {formatarPercentualBps(op.aliquotaGatewayBps)}
+                                  {op.detalheParcelamento ? ` · ${op.detalheParcelamento}` : ""}
+                                </p>
+                              </div>
+                              <span className="font-bold text-gray-900 whitespace-nowrap">
+                                {formatarCentavosBRL(op.valorTotalCentavos)}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
-                    {calc.economia > 0 && (
-                      <p className="text-xs text-blue-600 font-medium">
-                        Desconto aplicado! Economia de R$ {calc.economia.toFixed(2)} em relação às diárias avulsas.
-                      </p>
-                    )}
-                  </div>
-                )}
+                  );
+                })()}
 
                 <div>
                   <label className="text-sm text-gray-600 mb-1 block">Observações (enviada ao locador no chat)</label>

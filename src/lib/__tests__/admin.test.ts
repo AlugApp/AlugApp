@@ -10,14 +10,17 @@ jest.mock('../supabaseClient', () => ({
 
 import { supabase } from '../supabaseClient';
 import {
+  atualizarTarifaPagamento,
   banUser,
   demoteAdmin,
   isAdmin,
   isUserBanned,
   listarAdminsServidor,
   listarLogsAuditoriaAdmin,
+  listarTarifasPagamento,
   promoteToAdmin,
   resolverAlertaMp,
+  sincronizarTarifasMercadoPago,
   unbanUser,
   updateItemPricing,
 } from '../admin';
@@ -177,6 +180,65 @@ describe('Módulo administrativo Zero Trust (RF032, RF034, RF037)', () => {
       admin_email: 'adm@alugapp.com',
       action: 'promote_admin',
       target: 'Novo Admin (novo@alugapp.com)',
+    });
+  });
+
+  test('lista, atualiza via RPC auditada e sincroniza tarifas do Mercado Pago', async () => {
+    const order = jest.fn().mockResolvedValue({
+      data: [
+        {
+          id: 1,
+          gateway: 'mercadopago',
+          metodo: 'pix',
+          rotulo: 'Pix',
+          aliquota_plataforma_bps: 1000,
+          aliquota_gateway_bps: 99,
+          tarifa_fixa_centavos: 0,
+          ativo: true,
+          ordem: 1,
+          sincronizado_em: null,
+          atualizado_em: '2026-12-06T20:00:00Z',
+        },
+      ],
+      error: null,
+    });
+    const select = jest.fn(() => ({ order }));
+    (supabase.from as jest.Mock).mockReturnValue({ select });
+    (supabase.rpc as jest.Mock).mockResolvedValue({
+      data: { id: 1, aliquota_gateway_bps: 105 },
+      error: null,
+    });
+    (supabase.functions.invoke as jest.Mock).mockResolvedValue({
+      data: { ok: true, divergencias_detectadas: [] },
+      error: null,
+    });
+
+    const tarifas = await listarTarifasPagamento();
+    expect(supabase.from).toHaveBeenCalledWith('config_tarifas_pagamento');
+    expect(tarifas).toHaveLength(1);
+    expect(tarifas[0]).toMatchObject({ metodo: 'pix', aliquota_gateway_bps: 99, aliquota_plataforma_bps: 1000 });
+
+    const upd = await atualizarTarifaPagamento({
+      id: 1,
+      aliquotaGatewayBps: 105,
+      aliquotaPlataformaBps: 1000,
+      tarifaFixaCentavos: 0,
+      ativo: true,
+    });
+    expect(upd.success).toBe(true);
+    expect(supabase.rpc).toHaveBeenCalledWith('admin_atualizar_tarifa_pagamento', {
+      p_id: 1,
+      p_aliquota_gateway_bps: 105,
+      p_tarifa_fixa_centavos: 0,
+      p_ativo: true,
+      p_aliquota_plataforma_bps: 1000,
+    });
+
+    const sync = await sincronizarTarifasMercadoPago();
+    expect(sync.success).toBe(true);
+    expect(supabase.functions.invoke).toHaveBeenCalledWith('mp-sync-tarifas', {
+      method: 'POST',
+      body: {},
     });
   });
 });

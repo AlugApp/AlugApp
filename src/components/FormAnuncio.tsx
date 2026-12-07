@@ -30,7 +30,7 @@ export function CampoValorDiaria({ valor, onChange, numero }: { valor: string; o
   return (
     <div>
       <label htmlFor="valor-diaria" className="text-xs font-semibold text-gray-500 uppercase tracking-wider">
-        Valor por diária (R$) <span className="text-red-500">*</span>
+        Valor que você vai receber por diária (R$) <span className="text-red-500">*</span>
       </label>
       <div className="relative mt-1">
         <span className="absolute left-4 top-1/2 -translate-y-1/2 text-sm text-gray-400" aria-hidden="true">R$</span>
@@ -50,7 +50,7 @@ export function CampoValorDiaria({ valor, onChange, numero }: { valor: string; o
         />
       </div>
       <p id="valor-diaria-ajuda" className={`text-xs mt-1 ${erro ? 'text-red-500' : 'text-gray-400'}`}>
-        {erro ?? `De R$ 0,01 a ${VALOR_MAXIMO_TEXTO}.`}
+        {erro ?? `De R$ 0,01 a ${VALOR_MAXIMO_TEXTO}. Você recebe este valor líquido; a taxa do AlugApp (10%) e a taxa de pagamento são somadas para o locatário na hora de alugar.`}
       </p>
     </div>
   );
@@ -99,7 +99,7 @@ export function CartoesPreco({
       <div className="border border-gray-200 rounded-xl p-3 text-center flex flex-col justify-center gap-1">
         <p className="text-xs text-gray-500 font-semibold">Diária</p>
         <p className="text-lg font-bold text-green-600">R$ {fmt(diario)}</p>
-        <p className="text-[11px] text-gray-400">Valor base</p>
+        <p className="text-[11px] text-gray-400">Você recebe</p>
       </div>
       {cartoes.map((c) => {
         const temDesconto = lerDesconto(c.valor) > 0;
@@ -116,6 +116,90 @@ export function CartoesPreco({
           </div>
         );
       })}
+    </div>
+  );
+}
+
+export function CampoParcelamentoAnuncio({
+  permiteParcelamento,
+  maxParcelas,
+  onChangePermite,
+  onChangeMaxParcelas,
+}: {
+  permiteParcelamento: boolean;
+  maxParcelas: number;
+  onChangePermite: (v: boolean) => void;
+  onChangeMaxParcelas: (n: number) => void;
+}) {
+  return (
+    <div className="border border-gray-200 rounded-xl p-4 bg-gray-50 space-y-3">
+      <div>
+        <p className="text-xs font-semibold text-gray-700">
+          Aceitar pagamento parcelado no cartão de crédito?
+        </p>
+        <p className="text-[11px] text-gray-500 mt-0.5">
+          Você escolhe se o locatário poderá parcelar no cartão na hora de fechar o aluguel.
+        </p>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        <button
+          type="button"
+          onClick={() => {
+            onChangePermite(false);
+            onChangeMaxParcelas(1);
+          }}
+          className={`px-3 py-2.5 rounded-xl border text-xs font-semibold text-left transition ${
+            !permiteParcelamento
+              ? 'bg-blue-50 border-blue-500 text-blue-700'
+              : 'bg-white border-gray-200 text-gray-600 hover:border-gray-300'
+          }`}
+        >
+          Não — somente à vista (1x)
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            onChangePermite(true);
+            if (maxParcelas < 2) onChangeMaxParcelas(6);
+          }}
+          className={`px-3 py-2.5 rounded-xl border text-xs font-semibold text-left transition ${
+            permiteParcelamento
+              ? 'bg-blue-50 border-blue-500 text-blue-700'
+              : 'bg-white border-gray-200 text-gray-600 hover:border-gray-300'
+          }`}
+        >
+          Sim — permitir parcelamento
+        </button>
+      </div>
+
+      {permiteParcelamento && (
+        <div className="space-y-2 pt-1">
+          <div className="flex items-center justify-between gap-3">
+            <label htmlFor="max-parcelas-select" className="text-xs font-medium text-gray-700">
+              Máximo de parcelas permitido
+            </label>
+            <select
+              id="max-parcelas-select"
+              value={maxParcelas >= 2 ? maxParcelas : 6}
+              onChange={(e) => onChangeMaxParcelas(Number(e.target.value))}
+              className="border border-gray-300 rounded-lg px-3 py-1.5 text-xs font-semibold text-gray-800 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+            >
+              {Array.from({ length: 11 }, (_, i) => i + 2).map((n) => (
+                <option key={n} value={n}>
+                  Até {n}x
+                </option>
+              ))}
+            </select>
+          </div>
+          <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 flex items-start gap-1.5">
+            <CircleAlert className="w-3.5 h-3.5 flex-shrink-0 mt-0.5 text-amber-600" />
+            <span>
+              Atenção: se a sua conta do Mercado Pago estiver configurada para oferecer &ldquo;parcelamento sem juros&rdquo;, o Mercado Pago pode descontar os juros de parcelamento do seu recebimento.
+            </span>
+          </p>
+        </div>
+      )}
     </div>
   );
 }

@@ -24,6 +24,10 @@ export interface AluguelDashboard {
   data_inicio_prevista: string;
   data_fim_prevista: string;
   valor_total_previsto: number | string;
+  /** Valor líquido do locador em reais (split V1); fallback para valor_total_previsto no legado. */
+  valor_locador?: number | string | null;
+  /** Valor total pago pelo locatário em reais (com taxas); fallback para valor_total_previsto no legado. */
+  valor_pago_locatario?: number | string | null;
   status: string;
   item_nome: string;
   categoria: string;
@@ -253,12 +257,25 @@ export interface Indicadores {
   semPagamento: number;
 }
 
-const valorDe = (s: AluguelDashboard) => Number(s.valor_total_previsto) || 0;
+export const valorDoPapel = (s: AluguelDashboard, papel: PapelDashboard = 'locador'): number => {
+  if (papel === 'locatario' && s.valor_pago_locatario !== null && s.valor_pago_locatario !== undefined) {
+    const v = Number(s.valor_pago_locatario);
+    if (Number.isFinite(v) && v > 0) return v;
+  }
+  if (papel === 'locador' && s.valor_locador !== null && s.valor_locador !== undefined) {
+    const v = Number(s.valor_locador);
+    if (Number.isFinite(v) && v > 0) return v;
+  }
+  return Number(s.valor_total_previsto) || 0;
+};
 
-export function calcularIndicadores(lista: AluguelDashboard[]): Indicadores {
+export function calcularIndicadores(
+  lista: AluguelDashboard[],
+  papel: PapelDashboard = 'locador'
+): Indicadores {
   const conta = (sit: Exclude<FiltroSituacao, 'todas'>) => lista.filter((s) => situacaoConfere(s, sit));
   const confirmados = conta('confirmados');
-  const valorConfirmado = confirmados.reduce((acc, s) => acc + valorDe(s), 0);
+  const valorConfirmado = confirmados.reduce((acc, s) => acc + valorDoPapel(s, papel), 0);
   const dias = confirmados.reduce((acc, s) => acc + Math.max(0, diferencaDiasISO(s.data_inicio_prevista, s.data_fim_prevista) ?? 0), 0);
   const pendentes = conta('pendentes').length;
   const qtdSemPagamento = lista.filter(semPagamento).length;
@@ -267,8 +284,8 @@ export function calcularIndicadores(lista: AluguelDashboard[]): Indicadores {
     solicitacoes: lista.length,
     confirmados: confirmados.length,
     valorConfirmado,
-    valorConcluido: conta('concluidos').reduce((acc, s) => acc + valorDe(s), 0),
-    valorEmCurso: conta('em_curso').reduce((acc, s) => acc + valorDe(s), 0),
+    valorConcluido: conta('concluidos').reduce((acc, s) => acc + valorDoPapel(s, papel), 0),
+    valorEmCurso: conta('em_curso').reduce((acc, s) => acc + valorDoPapel(s, papel), 0),
     ticketMedio: confirmados.length ? valorConfirmado / confirmados.length : 0,
     mediaDias: confirmados.length ? dias / confirmados.length : 0,
     taxaConfirmacao: decididas > 0 ? (confirmados.length / decididas) * 100 : null,
@@ -303,14 +320,19 @@ export interface PontoSerie {
  * Agrupa os aluguéis confirmados: por dia num mês, por mês num ano ou intervalo
  * de até 36 meses, e por ano em intervalos maiores ou em "todo o período".
  */
-export function serieTemporal(lista: AluguelDashboard[], p: Periodo, hoje: Date = new Date()): PontoSerie[] {
+export function serieTemporal(
+  lista: AluguelDashboard[],
+  p: Periodo,
+  hoje: Date = new Date(),
+  papel: PapelDashboard = 'locador'
+): PontoSerie[] {
   const confirmados = lista.filter((s) => situacaoConfere(s, 'confirmados'));
   const somar = (pontos: PontoSerie[], chaveDe: (d: string) => string) => {
     const idx = new Map(pontos.map((pt, i) => [pt.chave, i]));
     confirmados.forEach((s) => {
       const i = idx.get(chaveDe(s.data_inicio_prevista));
       if (i === undefined) return;
-      pontos[i].valor += valorDe(s);
+      pontos[i].valor += valorDoPapel(s, papel);
       pontos[i].quantidade += 1;
     });
     return pontos;
@@ -372,16 +394,22 @@ export function serieTemporal(lista: AluguelDashboard[], p: Periodo, hoje: Date 
 export interface LinhaRanking { chave: string; rotulo: string; valor: number; quantidade: number; participacao: number }
 
 /** Ranking de aluguéis confirmados por categoria ou por item, com participação no valor. */
-export function ranking(lista: AluguelDashboard[], por: 'categoria' | 'item', limite = 5): LinhaRanking[] {
+export function ranking(
+  lista: AluguelDashboard[],
+  por: 'categoria' | 'item',
+  limite = 5,
+  papel: PapelDashboard = 'locador'
+): LinhaRanking[] {
   const mapa = new Map<string, LinhaRanking>();
   let total = 0;
   lista.filter((s) => situacaoConfere(s, 'confirmados')).forEach((s) => {
     const chave = por === 'categoria' ? s.categoria : String(s.iditem ?? 'removido');
     const rotulo = por === 'categoria' ? s.categoria : s.item_nome;
     const linha = mapa.get(chave) ?? { chave, rotulo, valor: 0, quantidade: 0, participacao: 0 };
-    linha.valor += valorDe(s);
+    const valor = valorDoPapel(s, papel);
+    linha.valor += valor;
     linha.quantidade += 1;
-    total += valorDe(s);
+    total += valor;
     mapa.set(chave, linha);
   });
   return Array.from(mapa.values())
@@ -392,7 +420,7 @@ export function ranking(lista: AluguelDashboard[], por: 'categoria' | 'item', li
 
 export interface LinhaAno { ano: number; solicitacoes: number; confirmados: number; valor: number; ticket: number }
 
-export function resumoPorAno(lista: AluguelDashboard[]): LinhaAno[] {
+export function resumoPorAno(lista: AluguelDashboard[], papel: PapelDashboard = 'locador'): LinhaAno[] {
   const mapa = new Map<number, LinhaAno>();
   lista.forEach((s) => {
     const ano = Number(s.data_inicio_prevista.slice(0, 4));
@@ -401,7 +429,7 @@ export function resumoPorAno(lista: AluguelDashboard[]): LinhaAno[] {
     l.solicitacoes += 1;
     if (situacaoConfere(s, 'confirmados')) {
       l.confirmados += 1;
-      l.valor += valorDe(s);
+      l.valor += valorDoPapel(s, papel);
     }
     mapa.set(ano, l);
   });

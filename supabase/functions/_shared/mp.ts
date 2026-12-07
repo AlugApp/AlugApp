@@ -25,6 +25,16 @@ export function isSandboxEnv(): boolean {
   return (Deno.env.get("MP_ENV") ?? "sandbox").toLowerCase() !== "production";
 }
 
+/**
+ * Em produção exige estritamente `live_mode === true`.
+ * Em sandbox aceita também `live_mode === true` porque contas TESTUSER modernas
+ * com credenciais `APP_USR-...` emitem pagamentos/webhooks de teste marcados assim.
+ */
+export function isLiveModeCompativel(liveMode: boolean): boolean {
+  if (isSandboxEnv()) return true;
+  return liveMode === true;
+}
+
 export function isAuthorizedInternal(req: Request): boolean {
   const internalSecret = Deno.env.get("MP_WORKER_INTERNAL_SECRET") ?? "";
   const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
@@ -171,6 +181,320 @@ export async function fetchCardLastFourByReferenceId(
   }
 }
 
+export interface SplitCalculadoServer {
+  valorLocadorCentavos: number;
+  taxaAlugappCentavos: number;
+  taxaGatewayEstimadaCentavos: number;
+  valorTotalCentavos: number;
+}
+
+/** Calcula gross-up em centavos inteiros exatamente alinhado ao domínio do frontend. */
+export function calcularSplitServerCentavos(
+  valorLocadorCentavos: number,
+  aliquotaPlataformaBps: number,
+  aliquotaGatewayBps: number,
+  tarifaFixaCentavos = 0,
+): SplitCalculadoServer {
+  if (!Number.isInteger(valorLocadorCentavos) || valorLocadorCentavos <= 0) {
+    throw new Error("Valor base do aluguel inválido.");
+  }
+  const pBps = Number(aliquotaPlataformaBps);
+  const gBps = Number(aliquotaGatewayBps);
+  const fixa = Math.max(0, Math.round(Number(tarifaFixaCentavos ?? 0)));
+  if (!Number.isFinite(pBps) || pBps < 0 || pBps > 5000) {
+    throw new Error("Alíquota da plataforma inválida.");
+  }
+  if (!Number.isFinite(gBps) || gBps < 0 || gBps >= 10000) {
+    throw new Error("Alíquota do gateway inválida.");
+  }
+
+  const taxaAlugappCentavos = Math.round((valorLocadorCentavos * pBps) / 10000);
+  const valorTotalCentavos = Math.ceil(
+    ((valorLocadorCentavos + taxaAlugappCentavos + fixa) * 10000) / (10000 - gBps),
+  );
+  const taxaGatewayEstimadaCentavos =
+    valorTotalCentavos - valorLocadorCentavos - taxaAlugappCentavos;
+
+  return {
+    valorLocadorCentavos,
+    taxaAlugappCentavos,
+    taxaGatewayEstimadaCentavos,
+    valorTotalCentavos,
+  };
+}
+
+/** Configura `payment_methods` do Checkout Pro travando o meio escolhido e o limite de parcelas. */
+export function montarPaymentMethodsCheckoutPro(
+  metodo: string,
+  permiteParcelamento: boolean,
+  maxParcelas: number,
+): Record<string, unknown> {
+  const m = metodo.trim().toLowerCase();
+  if (m === "pix") {
+    return {
+      excluded_payment_types: [
+        { id: "credit_card" },
+        { id: "debit_card" },
+        { id: "prepaid_card" },
+        { id: "ticket" },
+        { id: "atm" },
+        { id: "digital_currency" },
+      ],
+      installments: 1,
+    };
+  }
+  if (m === "cartao_credito") {
+    const parcelas = permiteParcelamento ? Math.min(12, Math.max(1, Number(maxParcelas || 1))) : 1;
+    return {
+      excluded_payment_types: [
+        { id: "bank_transfer" },
+        { id: "ticket" },
+        { id: "atm" },
+        { id: "debit_card" },
+        { id: "prepaid_card" },
+        { id: "digital_currency" },
+      ],
+      installments: parcelas,
+    };
+  }
+  if (m === "saldo_mp" || m === "account_money") {
+    return {
+      excluded_payment_types: [
+        { id: "credit_card" },
+        { id: "debit_card" },
+        { id: "prepaid_card" },
+        { id: "bank_transfer" },
+        { id: "ticket" },
+        { id: "atm" },
+        { id: "digital_currency" },
+      ],
+      installments: 1,
+    };
+  }
+  throw new Error(`Método de pagamento não suportado: ${metodo}`);
+}
+
+function base64UrlEncodeBytes(bytes: Uint8Array): string {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function base64UrlDecodeToString(b64u: string): string {
+  const b64 = b64u.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((b64u.length + 3) % 4);
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new TextDecoder().decode(bytes);
+}
+
+export async function assinarOAuthState(
+  payload: Record<string, unknown>,
+  secret: string,
+): Promise<string> {
+  const encodedPayload = base64UrlEncodeBytes(new TextEncoder().encode(JSON.stringify(payload)));
+  const macHex = await hmacSha256Hex(secret, encodedPayload);
+  return `${encodedPayload}.${macHex}`;
+}
+
+export async function verificarOAuthState(
+  state: string,
+  secret: string,
+): Promise<Record<string, unknown> | null> {
+  const idx = state.indexOf(".");
+  if (idx <= 0) return null;
+  const encodedPayload = state.slice(0, idx);
+  const sigHex = state.slice(idx + 1).toLowerCase();
+  if (!/^[a-f0-9]{64}$/.test(sigHex)) return null;
+
+  const expectedHex = await hmacSha256Hex(secret, encodedPayload);
+  if (!timingSafeEqual(expectedHex, sigHex)) return null;
+
+  try {
+    const parsed = JSON.parse(base64UrlDecodeToString(encodedPayload)) as Record<string, unknown>;
+    const exp = Number(parsed?.exp ?? 0);
+    if (!Number.isFinite(exp) || Date.now() > exp) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function resolveSafeAppRedirectBase(): string {
+  const fallback = "https://alugapp.vercel.app";
+  const raw = (Deno.env.get("APP_PUBLIC_URL") ?? fallback).trim().replace(/\/+$/, "");
+  if (raw.startsWith("https://")) return raw;
+  if (raw.startsWith("http://localhost:") || raw === "http://localhost") return raw;
+  return fallback;
+}
+
+/** Allowlist estrita para retorno OAuth: permite localhost apenas quando MP_ENV=sandbox. */
+export function resolveSafeOAuthReturnBase(requestedOrigin?: unknown): string {
+  const base = resolveSafeAppRedirectBase();
+  if (typeof requestedOrigin !== "string") return base;
+  const candidate = requestedOrigin.trim().replace(/\/+$/, "");
+  if (candidate === base) return base;
+  if (
+    isSandboxEnv() &&
+    (candidate === "http://localhost:3000" ||
+      candidate === "http://localhost:3001" ||
+      candidate === "http://127.0.0.1:3000")
+  ) {
+    return candidate;
+  }
+  return base;
+}
+
+/** Obtém e renova automaticamente (via refresh_token) o token OAuth do locador no Vault. */
+export async function obterAccessTokenLocador(
+  supabase: SupabaseClient,
+  idLocador: number,
+): Promise<{
+  ok: boolean;
+  accessToken?: string;
+  externalAccountId?: string;
+  motivo?: string;
+}> {
+  const { data: rows, error } = await supabase.rpc("mp_obter_credencial_recebedor_server", {
+    p_idusuario: idLocador,
+    p_gateway: "mercadopago",
+  });
+
+  if (error || !Array.isArray(rows) || rows.length === 0) {
+    return { ok: false, motivo: "locador_sem_mp" };
+  }
+
+  const cred = rows[0] as {
+    external_account_id: string;
+    access_token: string | null;
+    refresh_token: string | null;
+    token_expira_em: string | null;
+    status: string;
+  };
+
+  if (cred.status !== "ativa" || !cred.access_token) {
+    return { ok: false, motivo: cred.status === "revogada" ? "token_revogado" : "locador_sem_mp" };
+  }
+
+  const expiraMs = cred.token_expira_em ? new Date(cred.token_expira_em).getTime() : Infinity;
+  const faltaMenos24h = expiraMs - Date.now() < 24 * 60 * 60 * 1000;
+
+  if (!faltaMenos24h) {
+    return {
+      ok: true,
+      accessToken: cred.access_token,
+      externalAccountId: cred.external_account_id,
+    };
+  }
+
+  const clientId = Deno.env.get("MP_CLIENT_ID") ?? "";
+  const clientSecret = Deno.env.get("MP_CLIENT_SECRET") ?? "";
+  if (!cred.refresh_token || !clientId || !clientSecret) {
+    return expiraMs > Date.now()
+      ? { ok: true, accessToken: cred.access_token, externalAccountId: cred.external_account_id }
+      : { ok: false, motivo: "token_expirado" };
+  }
+
+  const refreshRes = await fetchWithTimeout(
+    "https://api.mercadopago.com/oauth/token",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        client_id: clientId,
+        client_secret: clientSecret,
+        grant_type: "refresh_token",
+        refresh_token: cred.refresh_token,
+      }),
+    },
+    6000,
+  );
+
+  if (!refreshRes.ok) {
+    if (refreshRes.status === 400 || refreshRes.status === 401) {
+      await supabase.rpc("mp_marcar_status_recebedor_server", {
+        p_idusuario: idLocador,
+        p_gateway: "mercadopago",
+        p_status: "revogada",
+      });
+      return { ok: false, motivo: "token_revogado" };
+    }
+    return expiraMs > Date.now()
+      ? { ok: true, accessToken: cred.access_token, externalAccountId: cred.external_account_id }
+      : { ok: false, motivo: "falha_refresh_oauth" };
+  }
+
+  const tok = (await refreshRes.json().catch(() => ({}))) as Record<string, unknown>;
+  const newAccess = typeof tok.access_token === "string" ? tok.access_token : null;
+  const newRefresh = typeof tok.refresh_token === "string" ? tok.refresh_token : cred.refresh_token;
+  const expiresInSec = Number(tok.expires_in ?? 15552000);
+  if (!newAccess) {
+    return { ok: false, motivo: "falha_refresh_oauth" };
+  }
+
+  const novoExpiraIso = new Date(Date.now() + expiresInSec * 1000).toISOString();
+  await supabase.rpc("mp_salvar_conta_recebedor_server", {
+    p_idusuario: idLocador,
+    p_gateway: "mercadopago",
+    p_external_account_id: String(tok.user_id ?? cred.external_account_id),
+    p_access_token: newAccess,
+    p_refresh_token: newRefresh,
+    p_token_expira_em: novoExpiraIso,
+    p_resumo: null,
+    p_status: "ativa",
+  });
+
+  return {
+    ok: true,
+    accessToken: newAccess,
+    externalAccountId: String(tok.user_id ?? cred.external_account_id),
+  };
+}
+
+/** Extrai taxas reais de `fee_details` e `transaction_details.total_paid_amount` do pagamento MP. */
+export function extractFeeDetailsCentavos(mpPayment: Record<string, unknown>): {
+  taxaGatewayRealCentavos: number | null;
+  taxaAlugappRealCentavos: number | null;
+  totalPagoComJurosCentavos: number | null;
+} {
+  const fees = Array.isArray(mpPayment.fee_details)
+    ? (mpPayment.fee_details as Array<Record<string, unknown>>)
+    : [];
+
+  let gwSum = 0;
+  let hasGw = false;
+  let appSum = 0;
+  let hasApp = false;
+
+  for (const f of fees) {
+    const tipo = String(f?.type ?? "").toLowerCase();
+    const amountCents = decimalToCents(f?.amount ?? 0);
+    if (tipo === "application_fee") {
+      appSum += amountCents;
+      hasApp = true;
+    } else if (tipo) {
+      gwSum += amountCents;
+      hasGw = true;
+    }
+  }
+
+  const txDetails =
+    mpPayment.transaction_details && typeof mpPayment.transaction_details === "object"
+      ? (mpPayment.transaction_details as Record<string, unknown>)
+      : null;
+
+  const totalPaidCents =
+    txDetails?.total_paid_amount !== undefined && txDetails?.total_paid_amount !== null
+      ? decimalToCents(txDetails.total_paid_amount)
+      : null;
+
+  return {
+    taxaGatewayRealCentavos: hasGw ? gwSum : null,
+    taxaAlugappRealCentavos: hasApp ? appSum : null,
+    totalPagoComJurosCentavos: totalPaidCents,
+  };
+}
+
 export async function processPaymentViaRpc(
   supabase: SupabaseClient,
   mpPayment: Record<string, unknown>,
@@ -184,6 +508,11 @@ export async function processPaymentViaRpc(
       ? (mpPayment.card as Record<string, unknown>)
       : null;
   const lastFour = extractLastFourDigits(cardObj?.last_four_digits);
+  const {
+    taxaGatewayRealCentavos,
+    taxaAlugappRealCentavos,
+    totalPagoComJurosCentavos,
+  } = extractFeeDetailsCentavos(mpPayment);
 
   return await supabase.rpc("mp_processar_pagamento_server", {
     p_external_reference: String(mpPayment.external_reference ?? ""),
@@ -202,6 +531,9 @@ export async function processPaymentViaRpc(
     p_live_mode: Boolean(mpPayment.live_mode),
     p_pago_em: pagoEm,
     p_cartao_ultimos4: lastFour,
+    p_taxa_gateway_real_centavos: taxaGatewayRealCentavos,
+    p_taxa_alugapp_real_centavos: taxaAlugappRealCentavos,
+    p_total_pago_com_juros_centavos: totalPagoComJurosCentavos,
   });
 }
 

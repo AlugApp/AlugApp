@@ -474,6 +474,122 @@ export async function resolverAlertaMp(id: number): Promise<{ success: boolean; 
   }
 }
 
+export interface TarifaPagamentoAdmin {
+  id: number;
+  gateway: string;
+  metodo: string;
+  rotulo: string;
+  aliquota_plataforma_bps: number;
+  aliquota_gateway_bps: number;
+  tarifa_fixa_centavos: number;
+  ativo: boolean;
+  ordem: number;
+  sincronizado_em: string | null;
+  atualizado_em: string;
+}
+
+/**
+ * Lista as configurações vigentes de tarifas por método de pagamento.
+ */
+export async function listarTarifasPagamento(): Promise<TarifaPagamentoAdmin[]> {
+  try {
+    const { data, error } = await supabase
+      .from('config_tarifas_pagamento')
+      .select('id, gateway, metodo, rotulo, aliquota_plataforma_bps, aliquota_gateway_bps, tarifa_fixa_centavos, ativo, ordem, sincronizado_em, atualizado_em')
+      .order('ordem', { ascending: true });
+
+    if (error || !Array.isArray(data)) {
+      return [];
+    }
+
+    return data.map((row: any) => ({
+      id: Number(row.id),
+      gateway: String(row.gateway ?? 'mercadopago'),
+      metodo: String(row.metodo ?? ''),
+      rotulo: String(row.rotulo ?? row.metodo ?? ''),
+      aliquota_plataforma_bps: Number(row.aliquota_plataforma_bps ?? 1000),
+      aliquota_gateway_bps: Number(row.aliquota_gateway_bps ?? 0),
+      tarifa_fixa_centavos: Number(row.tarifa_fixa_centavos ?? 0),
+      ativo: Boolean(row.ativo),
+      ordem: Number(row.ordem ?? 0),
+      sincronizado_em: row.sincronizado_em ?? null,
+      atualizado_em: String(row.atualizado_em ?? ''),
+    }));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Atualiza uma tarifa de pagamento via RPC auditada admin_atualizar_tarifa_pagamento.
+ */
+export async function atualizarTarifaPagamento(params: {
+  id: number;
+  aliquotaGatewayBps: number;
+  tarifaFixaCentavos?: number;
+  ativo?: boolean;
+  aliquotaPlataformaBps?: number;
+}): Promise<{ success: boolean; message: string; tarifa?: TarifaPagamentoAdmin }> {
+  try {
+    const { data, error } = await supabase.rpc('admin_atualizar_tarifa_pagamento', {
+      p_id: params.id,
+      p_aliquota_gateway_bps: Math.round(params.aliquotaGatewayBps),
+      p_tarifa_fixa_centavos: Math.round(params.tarifaFixaCentavos ?? 0),
+      p_ativo: params.ativo ?? true,
+      p_aliquota_plataforma_bps:
+        params.aliquotaPlataformaBps !== undefined ? Math.round(params.aliquotaPlataformaBps) : null,
+    });
+
+    if (error) {
+      return { success: false, message: error.message || 'Erro ao atualizar tarifa.' };
+    }
+
+    return {
+      success: true,
+      message: 'Tarifa atualizada com sucesso.',
+      tarifa: data as TarifaPagamentoAdmin,
+    };
+  } catch (err: any) {
+    return { success: false, message: err?.message || 'Erro inesperado ao atualizar tarifa.' };
+  }
+}
+
+/**
+ * Dispara a Edge Function mp-sync-tarifas para conciliar meios ativos e alíquotas reais do Mercado Pago.
+ */
+export async function sincronizarTarifasMercadoPago(): Promise<{
+  success: boolean;
+  message: string;
+  divergencias?: number;
+}> {
+  try {
+    const { data, error } = await supabase.functions.invoke('mp-sync-tarifas', {
+      method: 'POST',
+      body: {},
+    });
+
+    if (error) {
+      const msg = await extrairErroEdgeFunction(error, 'Erro ao sincronizar tarifas com o Mercado Pago.');
+      return { success: false, message: msg };
+    }
+
+    const divergencias = Array.isArray((data as any)?.divergencias_detectadas)
+      ? (data as any).divergencias_detectadas.length
+      : 0;
+
+    return {
+      success: true,
+      message:
+        divergencias > 0
+          ? `Sincronizado com ${divergencias} divergência(s) detectada(s) nos alertas.`
+          : 'Tarifas e meios de pagamento sincronizados com sucesso.',
+      divergencias,
+    };
+  } catch (err: any) {
+    return { success: false, message: err?.message || 'Erro inesperado ao sincronizar tarifas.' };
+  }
+}
+
 // ─── Sistema de Log de Ações da Ferramenta (Auditoria Server-Side Imutável) ──
 
 export interface AdminAuditLog {
@@ -489,7 +605,8 @@ export interface AdminAuditLog {
     | 'demote_admin'
     | 'update_price'
     | 'delete_review'
-    | 'resolve_mp_alert';
+    | 'resolve_mp_alert'
+    | 'update_tarifa_pagamento';
   target: string;
   details?: string;
 }

@@ -1,12 +1,14 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.4";
 import {
-  computeIsoExpirationDuration,
+  calcularSplitServerCentavos,
   corsHeaders,
   createServiceClient,
   decimalToCents,
   fetchWithTimeout,
   isSandboxEnv,
   jsonResponse,
+  montarPaymentMethodsCheckoutPro,
+  obterAccessTokenLocador,
 } from "../_shared/mp.ts";
 
 Deno.serve(async (req) => {
@@ -36,15 +38,34 @@ Deno.serve(async (req) => {
       return jsonResponse({ error: "Sessão inválida" }, 401);
     }
 
+    // Zero Trust: lê APENAS idsolicitacao, metodo_escolhido e origem do cliente.
     const body = await req.json().catch(() => null);
     const idsolicitacao = Number(body?.idsolicitacao);
+    const metodoEscolhido = typeof body?.metodo_escolhido === "string"
+      ? body.metodo_escolhido.trim().toLowerCase()
+      : "";
+    const origemApp = body?.origem === "app";
+
     if (!Number.isInteger(idsolicitacao) || idsolicitacao <= 0) {
       return jsonResponse({ error: "idsolicitacao inválido" }, 400);
     }
-    // Só escolhe entre dois destinos de retorno fixos (site ou app Android); nunca uma URL do cliente.
-    const origemApp = body?.origem === "app";
+    if (!metodoEscolhido) {
+      return jsonResponse({ error: "Escolha uma forma de pagamento válida" }, 400);
+    }
 
     const service = createServiceClient();
+
+    const { data: tarifa, error: tarifaErr } = await service
+      .from("config_tarifas_pagamento")
+      .select("*")
+      .eq("gateway", "mercadopago")
+      .eq("metodo", metodoEscolhido)
+      .eq("ativo", true)
+      .maybeSingle();
+
+    if (tarifaErr || !tarifa) {
+      return jsonResponse({ error: "Forma de pagamento indisponível ou inválida" }, 400);
+    }
 
     const { data: perfil } = await service
       .from("users")
@@ -62,7 +83,7 @@ Deno.serve(async (req) => {
     const { data: sol, error: solErr } = await service
       .from("solicitacao_aluguel")
       .select(
-        "idsolicitacao, iditem, idlocador, idlocatario, data_inicio_prevista, data_fim_prevista, valor_total_previsto, status, eh_moderacao, codigo_referencia, pagamento_expira_em, item(nome)",
+        "idsolicitacao, iditem, idlocador, idlocatario, data_inicio_prevista, data_fim_prevista, valor_total_previsto, status, eh_moderacao, codigo_referencia, pagamento_expira_em, item(nome, permite_parcelamento, max_parcelas)",
       )
       .eq("idsolicitacao", idsolicitacao)
       .single();
@@ -84,10 +105,30 @@ Deno.serve(async (req) => {
       return jsonResponse({ error: "Prazo de pagamento expirado" }, 409);
     }
 
-    const valorCentavos = decimalToCents(sol.valor_total_previsto);
-    if (valorCentavos <= 0) {
+    const valorLocadorCentavos = decimalToCents(sol.valor_total_previsto);
+    if (valorLocadorCentavos <= 0) {
       return jsonResponse({ error: "Valor do aluguel inválido" }, 400);
     }
+
+    // Split Marketplace exige token OAuth ativo do LOCADOR (dinheiro vai direto para ele; AlugApp retém só 10%)
+    const credLocador = await obterAccessTokenLocador(service, Number(sol.idlocador));
+    if (!credLocador.ok || !credLocador.accessToken) {
+      return jsonResponse(
+        {
+          error:
+            "O locador precisa conectar ou reconectar sua conta do Mercado Pago antes de receber o pagamento.",
+          codigo: "locador_sem_mp",
+        },
+        409,
+      );
+    }
+
+    const split = calcularSplitServerCentavos(
+      valorLocadorCentavos,
+      Number(tarifa.aliquota_plataforma_bps),
+      Number(tarifa.aliquota_gateway_bps),
+      Number(tarifa.tarifa_fixa_centavos ?? 0),
+    );
 
     const externalReference = String(sol.codigo_referencia);
     const { data: existingTrans } = await service
@@ -100,36 +141,65 @@ Deno.serve(async (req) => {
       return jsonResponse({ error: "Este aluguel já foi pago" }, 409);
     }
 
+    let idTransacao = existingTrans?.idtransacao ?? null;
     if (!existingTrans) {
-      const { error: transErr } = await service.from("transacao_aluguel").insert({
-        idsolicitacao: sol.idsolicitacao,
-        iditem: sol.iditem,
-        idlocador: sol.idlocador,
-        idlocatario: sol.idlocatario,
-        external_reference: externalReference,
-        valor_esperado_centavos: valorCentavos,
-        moeda: "BRL",
-        status_pagamento: "pendente",
-        data_inicio_real: sol.data_inicio_prevista,
-        data_fim_real: sol.data_fim_prevista,
-        valor_final: sol.valor_total_previsto,
-      });
-      if (transErr) {
-        console.error("Erro ao criar transacao_aluguel:", transErr.code);
+      const { data: novaTrans, error: transErr } = await service
+        .from("transacao_aluguel")
+        .insert({
+          idsolicitacao: sol.idsolicitacao,
+          iditem: sol.iditem,
+          idlocador: sol.idlocador,
+          idlocatario: sol.idlocatario,
+          external_reference: externalReference,
+          gateway: "mercadopago",
+          metodo_escolhido: metodoEscolhido,
+          valor_locador_centavos: split.valorLocadorCentavos,
+          taxa_alugapp_centavos: split.taxaAlugappCentavos,
+          taxa_gateway_estimada_centavos: split.taxaGatewayEstimadaCentavos,
+          valor_esperado_centavos: split.valorTotalCentavos,
+          moeda: "BRL",
+          status_pagamento: "pendente",
+          data_inicio_real: sol.data_inicio_prevista,
+          data_fim_real: sol.data_fim_prevista,
+          valor_final: sol.valor_total_previsto,
+        })
+        .select("idtransacao")
+        .single();
+      if (transErr || !novaTrans) {
+        console.error("Erro ao criar transacao_aluguel:", transErr?.code);
         return jsonResponse({ error: "Falha ao registrar transação inicial no servidor" }, 500);
+      }
+      idTransacao = novaTrans.idtransacao;
+    } else {
+      // Enquanto pendente, permite o locatário trocar Pix <-> Cartão recalculando o esperado no servidor
+      const { error: updErr } = await service
+        .from("transacao_aluguel")
+        .update({
+          gateway: "mercadopago",
+          metodo_escolhido: metodoEscolhido,
+          valor_locador_centavos: split.valorLocadorCentavos,
+          taxa_alugapp_centavos: split.taxaAlugappCentavos,
+          taxa_gateway_estimada_centavos: split.taxaGatewayEstimadaCentavos,
+          valor_esperado_centavos: split.valorTotalCentavos,
+          atualizado_em: new Date().toISOString(),
+        })
+        .eq("idtransacao", existingTrans.idtransacao)
+        .eq("status_pagamento", "pendente");
+      if (updErr) {
+        return jsonResponse({ error: "Falha ao atualizar opção de pagamento no servidor" }, 500);
       }
     }
 
-    const mpAccessToken = Deno.env.get("MP_ACCESS_TOKEN");
-    if (!mpAccessToken) {
-      console.error("mp-criar-pagamento: MP_ACCESS_TOKEN ausente");
-      return jsonResponse({ error: "Pagamento indisponível no momento. Tente mais tarde." }, 500);
-    }
-
-    const appReturnUrl = Deno.env.get("APP_PUBLIC_URL") ?? "https://alugapp.vercel.app";
-    const itemNome = (sol.item as { nome?: string } | null)?.nome ?? `Item #${sol.iditem}`;
+    const itemObj = sol.item as {
+      nome?: string;
+      permite_parcelamento?: boolean;
+      max_parcelas?: number;
+    } | null;
+    const itemNome = itemObj?.nome ?? `Item #${sol.iditem}`;
     const sandbox = isSandboxEnv();
-    const amountStr = (valorCentavos / 100).toFixed(2);
+    const totalUnitPrice = Number((split.valorTotalCentavos / 100).toFixed(2));
+    const marketplaceFee = Number((split.taxaAlugappCentavos / 100).toFixed(2));
+    const appReturnUrl = Deno.env.get("APP_PUBLIC_URL") ?? "https://alugapp.vercel.app";
     const isPublicHttpsReturn =
       appReturnUrl.startsWith("https://") &&
       !appReturnUrl.includes("localhost") &&
@@ -137,89 +207,104 @@ Deno.serve(async (req) => {
 
     const sandboxBuyerEmail = Deno.env.get("MP_SANDBOX_BUYER_EMAIL")?.trim();
     const payerEmail = sandbox ? sandboxBuyerEmail : perfil.email;
+    const paymentMethods = montarPaymentMethodsCheckoutPro(
+      metodoEscolhido,
+      Boolean(itemObj?.permite_parcelamento),
+      Number(itemObj?.max_parcelas ?? 1),
+    );
 
-    const orderPayload: Record<string, unknown> = {
-      type: "online",
-      processing_mode: "manual",
-      total_amount: amountStr,
-      external_reference: externalReference,
-      expiration_time: computeIsoExpirationDuration(sol.pagamento_expira_em),
+    const prefPayload: Record<string, unknown> = {
       items: [
         {
-          external_code: String(sol.iditem),
+          id: String(sol.iditem),
           title: `Aluguel AlugApp — ${itemNome}`.slice(0, 256),
           description: `Período ${sol.data_inicio_prevista} a ${sol.data_fim_prevista}`,
           quantity: 1,
-          unit_price: amountStr,
+          currency_id: "BRL",
+          unit_price: totalUnitPrice,
         },
       ],
+      marketplace_fee: marketplaceFee,
+      external_reference: externalReference,
+      payment_methods: paymentMethods,
+      notification_url: `${supabaseUrl.replace(/\/+$/, "")}/functions/v1/mp-webhook-ingest`,
+      expires: Boolean(sol.pagamento_expira_em),
+      expiration_date_to: sol.pagamento_expira_em ?? undefined,
     };
 
     if (payerEmail) {
-      orderPayload.payer = { email: payerEmail };
+      prefPayload.payer = { email: payerEmail };
     }
 
     if (isPublicHttpsReturn) {
       const returnBounceUrl = `${supabaseUrl.replace(/\/+$/, "")}/functions/v1/mp-retorno-checkout${
         origemApp ? "?origem=app" : ""
       }`;
-      orderPayload.config = {
-        online: {
-          success_url: returnBounceUrl,
-          pending_url: returnBounceUrl,
-          failure_url: returnBounceUrl,
-          auto_return: "approved",
-        },
+      prefPayload.back_urls = {
+        success: returnBounceUrl,
+        pending: returnBounceUrl,
+        failure: returnBounceUrl,
       };
+      prefPayload.auto_return = "approved";
     }
 
     const idempotencyKey = crypto.randomUUID();
     const mpRes = await fetchWithTimeout(
-      "https://api.mercadopago.com/v1/orders",
+      "https://api.mercadopago.com/checkout/preferences",
       {
         method: "POST",
         headers: {
-          Authorization: `Bearer ${mpAccessToken}`,
+          Authorization: `Bearer ${credLocador.accessToken}`,
           "Content-Type": "application/json",
           "X-Idempotency-Key": idempotencyKey,
         },
-        body: JSON.stringify(orderPayload),
+        body: JSON.stringify(prefPayload),
       },
       8000,
     );
 
     const mpJson = (await mpRes.json().catch(() => ({}))) as Record<string, unknown>;
-    const configObj =
-      mpJson.config && typeof mpJson.config === "object"
-        ? (mpJson.config as Record<string, unknown>)
-        : null;
-    const onlineObj =
-      configObj?.online && typeof configObj.online === "object"
-        ? (configObj.online as Record<string, unknown>)
-        : null;
     const checkoutUrl =
-      (typeof mpJson.checkout_url === "string" ? mpJson.checkout_url : null) ??
-      (typeof onlineObj?.checkout_url === "string" ? onlineObj.checkout_url : null);
+      (typeof mpJson.init_point === "string" && mpJson.init_point.trim()
+        ? mpJson.init_point
+        : null) ??
+      (typeof mpJson.sandbox_init_point === "string" && mpJson.sandbox_init_point.trim()
+        ? mpJson.sandbox_init_point
+        : null);
 
-    if (!mpRes.ok || !checkoutUrl) {
-      // A resposta do MP pode trazer e-mail do pagador; no log vão só os códigos.
-      const codigos = Array.isArray(mpJson.errors)
-        ? (mpJson.errors as Array<Record<string, unknown>>)
-            .map((e) => (typeof e?.code === "string" ? e.code : ""))
-            .filter(Boolean)
-            .join(",")
-        : "";
-      console.error("MP /v1/orders erro:", mpRes.status, codigos);
-      return jsonResponse({ error: "Falha ao criar ordem de pagamento no Mercado Pago" }, 502);
+    if (!mpRes.ok || !checkoutUrl || !mpJson.id) {
+      const errCode = typeof mpJson.error === "string" ? mpJson.error : "";
+      console.error("MP /checkout/preferences erro:", mpRes.status, errCode);
+      return jsonResponse({ error: "Falha ao criar preferência de pagamento no Mercado Pago" }, 502);
     }
 
+    await service.from("pagamento").insert({
+      idtransacao: idTransacao,
+      idsolicitacao: sol.idsolicitacao,
+      idlocatario: sol.idlocatario,
+      mp_preference_id: String(mpJson.id),
+      idempotency_key: idempotencyKey,
+      gateway: "mercadopago",
+      metodo_escolhido: metodoEscolhido,
+      valor_locador_centavos: split.valorLocadorCentavos,
+      taxa_alugapp_centavos: split.taxaAlugappCentavos,
+      taxa_gateway_estimada_centavos: split.taxaGatewayEstimadaCentavos,
+      status_mp: "pending",
+      valor_centavos: split.valorTotalCentavos,
+      moeda: "BRL",
+      live_mode: !sandbox,
+    });
+
     return jsonResponse({
-      order_id: mpJson.id,
-      preference_id: mpJson.id,
+      preference_id: String(mpJson.id),
       checkout_url: checkoutUrl,
-      valor_centavos: valorCentavos,
+      metodo_escolhido: metodoEscolhido,
+      valor_locador_centavos: split.valorLocadorCentavos,
+      taxa_alugapp_centavos: split.taxaAlugappCentavos,
+      taxa_gateway_estimada_centavos: split.taxaGatewayEstimadaCentavos,
+      valor_centavos: split.valorTotalCentavos,
       expira_em: sol.pagamento_expira_em,
-      live_mode: typeof mpJson.live_mode === "boolean" ? mpJson.live_mode : !sandbox,
+      live_mode: !sandbox,
     });
   } catch (err) {
     console.error("mp-criar-pagamento: erro interno", err instanceof Error ? err.name : "");

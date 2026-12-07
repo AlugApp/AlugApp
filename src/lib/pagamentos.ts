@@ -5,13 +5,179 @@ export interface CriarPagamentoResponse {
   preference_id: string;
   checkout_url: string;
   external_reference?: string;
+  metodo_escolhido?: string;
+  valor_locador_centavos?: number;
+  taxa_alugapp_centavos?: number;
+  taxa_gateway_estimada_centavos?: number;
   valor_centavos: number;
   expira_em: string | null;
   live_mode: boolean;
 }
 
+export interface TarifaPagamentoConfig {
+  id: number;
+  gateway: string;
+  metodo: string;
+  rotulo: string;
+  aliquota_plataforma_bps: number;
+  aliquota_gateway_bps: number;
+  tarifa_fixa_centavos: number;
+  ativo: boolean;
+  ordem: number;
+  sincronizado_em?: string | null;
+  atualizado_em?: string | null;
+}
+
+export interface CalculoSplitPagamento {
+  valorLocadorCentavos: number;
+  taxaAlugappCentavos: number;
+  taxaGatewayEstimadaCentavos: number;
+  valorTotalCentavos: number;
+}
+
+export interface OpcaoPagamentoCalculada extends CalculoSplitPagamento {
+  metodo: string;
+  rotulo: string;
+  aliquotaPlataformaBps: number;
+  aliquotaGatewayBps: number;
+  tarifaFixaCentavos: number;
+  detalheParcelamento: string | null;
+}
+
+export interface ContaRecebedorResumo {
+  conectada: boolean;
+  gateway: string;
+  status: 'nao_conectada' | 'pendente' | 'ativa' | 'revogada' | 'bloqueada';
+  resumo: {
+    tipo?: string;
+    label?: string;
+    mp_user_id?: string;
+  };
+  expira_em: string | null;
+}
+
+export const TARIFAS_FALLBACK_PADRAO: readonly TarifaPagamentoConfig[] = [
+  {
+    id: 1,
+    gateway: 'mercadopago',
+    metodo: 'pix',
+    rotulo: 'Pix',
+    aliquota_plataforma_bps: 1000,
+    aliquota_gateway_bps: 99,
+    tarifa_fixa_centavos: 0,
+    ativo: true,
+    ordem: 1,
+  },
+  {
+    id: 2,
+    gateway: 'mercadopago',
+    metodo: 'cartao_credito',
+    rotulo: 'Cartão de Crédito',
+    aliquota_plataforma_bps: 1000,
+    aliquota_gateway_bps: 498,
+    tarifa_fixa_centavos: 0,
+    ativo: true,
+    ordem: 2,
+  },
+];
+
+/** Formata basis points em percentual pt-BR (ex.: 99 -> "0,99%", 1000 -> "10%"). */
+export function formatarPercentualBps(bps: number): string {
+  const pct = bps / 100;
+  return `${Number.isInteger(pct) ? String(pct) : pct.toFixed(2).replace('.', ',')}%`;
+}
+
+/** Formata centavos inteiros como moeda brasileira ("R$ 111,10"). */
+export function formatarCentavosBRL(centavos: number): string {
+  return `R$ ${(Number(centavos || 0) / 100).toFixed(2).replace('.', ',')}`;
+}
+
+/**
+ * Calcula gross-up em centavos inteiros garantindo valor líquido exato ao locador:
+ * 1) Taxa AlugApp (10% sobre B) = round(B * aliquotaPlataformaBps / 10000)
+ * 2) Total cobrado = ceil((B + F_app + K_fix) * 10000 / (10000 - aliquotaGatewayBps))
+ */
+export function calcularSplitPagamento(
+  valorLocadorCentavos: number,
+  tarifa: {
+    aliquotaPlataformaBps: number;
+    aliquotaGatewayBps: number;
+    tarifaFixaCentavos?: number;
+  }
+): CalculoSplitPagamento {
+  if (!Number.isInteger(valorLocadorCentavos) || valorLocadorCentavos <= 0) {
+    throw new Error('Valor base do aluguel inválido.');
+  }
+  const pBps = Number(tarifa.aliquotaPlataformaBps);
+  const gBps = Number(tarifa.aliquotaGatewayBps);
+  const fixa = Math.max(0, Math.round(Number(tarifa.tarifaFixaCentavos ?? 0)));
+
+  if (!Number.isFinite(pBps) || pBps < 0 || pBps > 5000) {
+    throw new Error('Alíquota da plataforma inválida.');
+  }
+  if (!Number.isFinite(gBps) || gBps < 0 || gBps >= 10000) {
+    throw new Error('Alíquota do gateway inválida.');
+  }
+
+  const taxaAlugappCentavos = Math.round((valorLocadorCentavos * pBps) / 10000);
+  const denominador = 10000 - gBps;
+  const numerador = (valorLocadorCentavos + taxaAlugappCentavos + fixa) * 10000;
+  const valorTotalCentavos = Math.ceil(numerador / denominador);
+  const taxaGatewayEstimadaCentavos =
+    valorTotalCentavos - valorLocadorCentavos - taxaAlugappCentavos;
+
+  return {
+    valorLocadorCentavos,
+    taxaAlugappCentavos,
+    taxaGatewayEstimadaCentavos,
+    valorTotalCentavos,
+  };
+}
+
+/** Gera as opções ativas de pagamento ordenadas para exibição transparente ao locatário. */
+export function calcularOpcoesPagamento(
+  valorLocadorCentavos: number,
+  tarifas: readonly TarifaPagamentoConfig[],
+  opcoesCartao?: { permiteParcelamento?: boolean; maxParcelas?: number }
+): OpcaoPagamentoCalculada[] {
+  if (!Number.isInteger(valorLocadorCentavos) || valorLocadorCentavos <= 0) return [];
+  const permite = Boolean(opcoesCartao?.permiteParcelamento);
+  const maxParcelas = Math.min(12, Math.max(1, Number(opcoesCartao?.maxParcelas ?? 1)));
+
+  return [...tarifas]
+    .filter((t) => t.ativo)
+    .sort((a, b) => a.ordem - b.ordem)
+    .map((t) => {
+      const split = calcularSplitPagamento(valorLocadorCentavos, {
+        aliquotaPlataformaBps: t.aliquota_plataforma_bps,
+        aliquotaGatewayBps: t.aliquota_gateway_bps,
+        tarifaFixaCentavos: t.tarifa_fixa_centavos,
+      });
+
+      let detalheParcelamento: string | null = null;
+      if (t.metodo === 'cartao_credito') {
+        detalheParcelamento =
+          permite && maxParcelas > 1
+            ? `Parcelamento em até ${maxParcelas}x disponível no checkout`
+            : 'Somente à vista (1x)';
+      }
+
+      return {
+        ...split,
+        metodo: t.metodo,
+        rotulo: t.rotulo,
+        aliquotaPlataformaBps: t.aliquota_plataforma_bps,
+        aliquotaGatewayBps: t.aliquota_gateway_bps,
+        tarifaFixaCentavos: t.tarifa_fixa_centavos,
+        detalheParcelamento,
+      };
+    });
+}
+
 export const PARAMETROS_RETORNO_MP: readonly string[] = [
   'mp_status',
+  'mp_oauth',
+  'mp_oauth_status',
   'ref',
   'collection_id',
   'collection_status',
@@ -159,16 +325,21 @@ export function mapearStatusOrderMP(
 const MSG_SESSAO_EXPIRADA =
   'Sua sessão expirou ou foi encerrada em outra aba. Faça login novamente para continuar.';
 
-/** Extrai a mensagem real retornada por uma Edge Function do Supabase (inclusive respostas não-2xx). */
-export async function extrairErroEdgeFunction(error: unknown, fallback: string): Promise<string> {
+/** Extrai mensagem e código estruturado retornados por uma Edge Function. */
+export async function extrairDetalhesErroEdgeFunction(
+  error: unknown,
+  fallback: string
+): Promise<{ mensagem: string; codigo: string | null }> {
   const errObj = error as { message?: string; context?: Response } | null;
   const ctx = errObj?.context;
   let serverMsg: string | null = null;
+  let codigo: string | null = null;
 
   if (ctx && typeof ctx.json === 'function') {
     try {
       const reader = typeof ctx.clone === 'function' ? ctx.clone() : ctx;
       const body = await reader.json();
+      if (body?.codigo) codigo = String(body.codigo);
       if (body?.error) serverMsg = String(body.error);
       else if (body?.message) serverMsg = String(body.message);
     } catch {
@@ -180,17 +351,27 @@ export async function extrairErroEdgeFunction(error: unknown, fallback: string):
     ctx?.status === 401 ||
     (serverMsg && /sess[aã]o inv[aá]lida|invalid jwt|n[aã]o autenticado/i.test(serverMsg))
   ) {
-    return MSG_SESSAO_EXPIRADA;
+    return { mensagem: MSG_SESSAO_EXPIRADA, codigo };
   }
 
-  if (serverMsg) return serverMsg;
+  if (serverMsg) return { mensagem: serverMsg, codigo };
 
   const rawMsg = errObj?.message;
-  if (!rawMsg) return fallback;
+  if (!rawMsg) return { mensagem: fallback, codigo };
   if (rawMsg.includes('Failed to send a request to the Edge Function')) {
-    return 'Serviço de pagamento indisponível no momento. Verifique se as Edge Functions estão publicadas no Supabase.';
+    return {
+      mensagem:
+        'Serviço de pagamento indisponível no momento. Verifique se as Edge Functions estão publicadas no Supabase.',
+      codigo,
+    };
   }
-  return rawMsg;
+  return { mensagem: rawMsg, codigo };
+}
+
+/** Extrai a mensagem real retornada por uma Edge Function do Supabase (inclusive respostas não-2xx). */
+export async function extrairErroEdgeFunction(error: unknown, fallback: string): Promise<string> {
+  const { mensagem } = await extrairDetalhesErroEdgeFunction(error, fallback);
+  return mensagem;
 }
 
 const BANDEIRAS_CARTAO: Record<string, string> = {
@@ -267,49 +448,163 @@ export function formatarStatusPagamentoMP(status?: string | null): {
 /** De onde o checkout foi aberto: define para onde o Mercado Pago devolve o usuário. */
 export type OrigemCheckout = 'web' | 'app';
 
+/** Busca as tarifas ativas configuradas no banco (com fallback seguro se a tabela ainda não existir). */
+export async function buscarTarifasPagamento(
+  gateway = 'mercadopago'
+): Promise<TarifaPagamentoConfig[]> {
+  try {
+    const { data, error } = await supabase
+      .from('config_tarifas_pagamento')
+      .select(
+        'id, gateway, metodo, rotulo, aliquota_plataforma_bps, aliquota_gateway_bps, tarifa_fixa_centavos, ativo, ordem, sincronizado_em, atualizado_em'
+      )
+      .eq('gateway', gateway)
+      .eq('ativo', true)
+      .order('ordem', { ascending: true });
+
+    if (error || !data || data.length === 0) {
+      return [...TARIFAS_FALLBACK_PADRAO];
+    }
+    return data as TarifaPagamentoConfig[];
+  } catch {
+    return [...TARIFAS_FALLBACK_PADRAO];
+  }
+}
+
+/** Consulta de forma segura apenas o status da própria conta Mercado Pago conectada (nunca tokens). */
+export async function buscarMinhaContaRecebedor(
+  gateway = 'mercadopago'
+): Promise<ContaRecebedorResumo> {
+  const padrao: ContaRecebedorResumo = {
+    conectada: false,
+    gateway,
+    status: 'nao_conectada',
+    resumo: {},
+    expira_em: null,
+  };
+  try {
+    const { data, error } = await supabase.rpc('minha_conta_recebedor', {
+      p_gateway: gateway,
+    });
+    if (error || !data || typeof data !== 'object') return padrao;
+    const obj = data as Record<string, unknown>;
+    return {
+      conectada: Boolean(obj.conectada),
+      gateway: String(obj.gateway ?? gateway),
+      status: (obj.status as ContaRecebedorResumo['status']) ?? 'nao_conectada',
+      resumo: (obj.resumo as ContaRecebedorResumo['resumo']) ?? {},
+      expira_em: obj.expira_em ? String(obj.expira_em) : null,
+    };
+  } catch {
+    return padrao;
+  }
+}
+
+/** Verifica se o locador de uma solicitação já possui conta Mercado Pago ativa conectada. */
+export async function locadorSolicitacaoTemContaMP(idsolicitacao: number): Promise<boolean> {
+  try {
+    const { data, error } = await supabase.rpc('locador_solicitacao_tem_conta_mp', {
+      p_idsolicitacao: idsolicitacao,
+    });
+    if (error) return false;
+    return Boolean(data);
+  } catch {
+    return false;
+  }
+}
+
+/** Inicia o fluxo OAuth do Mercado Pago Marketplace para o locador conectar sua conta. */
+export async function iniciarOAuthMercadoPago(
+  idsolicitacao?: number,
+  origem: OrigemCheckout = 'web'
+): Promise<{ authorizeUrl: string | null; error: string | null }> {
+  const { data: sessionData } = await supabase.auth.getSession();
+  if (!sessionData?.session) {
+    return { authorizeUrl: null, error: MSG_SESSAO_EXPIRADA };
+  }
+
+  const { data, error } = await supabase.functions.invoke('mp-oauth-iniciar', {
+    body: {
+      idsolicitacao: idsolicitacao ?? null,
+      origem,
+      return_origin: typeof window !== 'undefined' ? window.location.origin : null,
+    },
+  });
+
+  if (error) {
+    return {
+      authorizeUrl: null,
+      error: await extrairErroEdgeFunction(
+        error,
+        'Não foi possível iniciar a conexão com o Mercado Pago.'
+      ),
+    };
+  }
+  if (!data?.authorize_url) {
+    return {
+      authorizeUrl: null,
+      error: data?.error
+        ? String(data.error)
+        : 'Resposta inválida ao iniciar conexão com o Mercado Pago.',
+    };
+  }
+  return { authorizeUrl: String(data.authorize_url), error: null };
+}
+
 /**
- * Zero Trust: o cliente envia APENAS o ID da solicitação (e a origem, que só escolhe
- * entre dois destinos de retorno fixos no servidor — nunca uma URL).
- * Valor, external_reference e ordem de pagamento são calculados/criados exclusivamente no servidor.
+ * Zero Trust: o cliente envia APENAS o ID da solicitação, o método escolhido e a origem.
+ * Preço base, taxas, split (marketplace_fee) e preferência são calculados/criados no servidor.
  */
 export async function iniciarPagamentoMercadoPago(
   idsolicitacao: number,
+  metodoEscolhido: string,
   origem: OrigemCheckout = 'web'
-): Promise<{ data: CriarPagamentoResponse | null; error: string | null }> {
+): Promise<{ data: CriarPagamentoResponse | null; error: string | null; codigo?: string | null }> {
   const { data: sessionData } = await supabase.auth.getSession();
   if (!sessionData?.session) {
     return {
       data: null,
       error: 'Sua sessão expirou. Faça login novamente para continuar.',
+      codigo: null,
     };
   }
 
   const { data, error } = await supabase.functions.invoke('mp-criar-pagamento', {
-    body: { idsolicitacao, origem },
+    body: { idsolicitacao, metodo_escolhido: metodoEscolhido, origem },
   });
 
   if (error) {
+    const det = await extrairDetalhesErroEdgeFunction(
+      error,
+      'Não foi possível iniciar o pagamento.'
+    );
     return {
       data: null,
-      error: await extrairErroEdgeFunction(error, 'Não foi possível iniciar o pagamento.'),
+      error: det.mensagem,
+      codigo: det.codigo,
     };
   }
   if (data?.error) {
-    return { data: null, error: String(data.error) };
+    return {
+      data: null,
+      error: String(data.error),
+      codigo: data.codigo ? String(data.codigo) : null,
+    };
   }
-  return { data: data as CriarPagamentoResponse, error: null };
+  return { data: data as CriarPagamentoResponse, error: null, codigo: null };
 }
 
 /** Solicita estorno server-side via Edge Function (valida elegibilidade e consulta API MP). */
 export async function solicitarEstornoMercadoPago(
   idsolicitacao: number,
   motivo?: string
-): Promise<{ data: EstornarPagamentoResponse | null; error: string | null }> {
+): Promise<{ data: EstornarPagamentoResponse | null; error: string | null; codigo?: string | null }> {
   const { data: sessionData } = await supabase.auth.getSession();
   if (!sessionData?.session) {
     return {
       data: null,
       error: 'Sua sessão expirou. Faça login novamente para continuar.',
+      codigo: null,
     };
   }
 
@@ -318,13 +613,22 @@ export async function solicitarEstornoMercadoPago(
   });
 
   if (error) {
+    const det = await extrairDetalhesErroEdgeFunction(
+      error,
+      'Erro ao solicitar estorno no servidor.'
+    );
     return {
       data: null,
-      error: await extrairErroEdgeFunction(error, 'Erro ao solicitar estorno no servidor.'),
+      error: det.mensagem,
+      codigo: det.codigo,
     };
   }
   if (data?.error) {
-    return { data: null, error: String(data.error) };
+    return {
+      data: null,
+      error: String(data.error),
+      codigo: data.codigo ? String(data.codigo) : null,
+    };
   }
-  return { data: data as EstornarPagamentoResponse, error: null };
+  return { data: data as EstornarPagamentoResponse, error: null, codigo: null };
 }

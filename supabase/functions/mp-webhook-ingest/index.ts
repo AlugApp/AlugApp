@@ -2,7 +2,7 @@ import {
   buildManifest,
   createServiceClient,
   hmacSha256Hex,
-  isSandboxEnv,
+  isLiveModeCompativel,
   jsonResponse,
   normalizeTsSeconds,
   parseSignatureHeader,
@@ -118,11 +118,10 @@ Deno.serve(async (req) => {
   }
 
   // Confere live_mode contra o ambiente (Etapa 8 — anti-cruzamento Sandbox/Produção)
-  const expectedLiveMode = !isSandboxEnv();
   const payloadLiveMode = Boolean(payload.live_mode);
-  if (payloadLiveMode !== expectedLiveMode) {
+  if (!isLiveModeCompativel(payloadLiveMode)) {
     await logSecurityAlert("live_mode_mismatch", "warning", {
-      esperado: expectedLiveMode,
+      esperado: true,
       recebido: payloadLiveMode,
       data_id: dataId,
       type: mpType,

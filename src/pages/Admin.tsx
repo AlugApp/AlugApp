@@ -13,8 +13,12 @@ import {
   demoteAdmin,
   listarAdminsServidor,
   listarLogsAuditoriaAdmin,
+  listarTarifasPagamento,
+  atualizarTarifaPagamento,
+  sincronizarTarifasMercadoPago,
   resolverAlertaMp,
   AdminAuditLog,
+  TarifaPagamentoAdmin,
 } from '../lib/admin';
 import { STATUS_ALUGUEL_CONFIG } from '../lib/aluguel';
 import { avisar, confirmar } from '../lib/dialogo';
@@ -136,6 +140,12 @@ export default function Admin({
   const [reviewsList, setReviewsList] = useState<ReviewRecord[]>([]);
   const [auditLogsList, setAuditLogsList] = useState<AdminAuditLog[]>([]);
   const [mpAlertas, setMpAlertas] = useState<any[]>([]);
+  const [tarifasPagamento, setTarifasPagamento] = useState<TarifaPagamentoAdmin[]>([]);
+  const [tarifaRascunho, setTarifaRascunho] = useState<
+    Record<number, { gatewayPct: string; plataformaPct: string; fixaReais: string; ativo: boolean }>
+  >({});
+  const [salvandoTarifaId, setSalvandoTarifaId] = useState<number | null>(null);
+  const [sincronizandoTarifas, setSincronizandoTarifas] = useState(false);
 
   // Filtros
   const [searchUsers, setSearchUsers] = useState('');
@@ -333,9 +343,10 @@ export default function Admin({
         };
       });
 
-      const [adminsServer, logsServer] = await Promise.all([
+      const [adminsServer, logsServer, tarifasServer] = await Promise.all([
         listarAdminsServidor(),
         listarLogsAuditoriaAdmin(),
+        listarTarifasPagamento(),
       ]);
 
       setUsersList(formattedUsers);
@@ -344,6 +355,17 @@ export default function Admin({
       setRentalsList(formattedRentals);
       setReviewsList(formattedReviews);
       setAuditLogsList(logsServer);
+      setTarifasPagamento(tarifasServer);
+      const rascunho: Record<number, { gatewayPct: string; plataformaPct: string; fixaReais: string; ativo: boolean }> = {};
+      tarifasServer.forEach((t) => {
+        rascunho[t.id] = {
+          gatewayPct: (t.aliquota_gateway_bps / 100).toFixed(2),
+          plataformaPct: (t.aliquota_plataforma_bps / 100).toFixed(2),
+          fixaReais: (t.tarifa_fixa_centavos / 100).toFixed(2),
+          ativo: t.ativo,
+        };
+      });
+      setTarifaRascunho(rascunho);
 
       try {
         const { data: alertasData } = await supabase
@@ -1056,6 +1078,160 @@ export default function Admin({
         {/* ─── ABA 3: MONITORAR ALUGUÉIS EM TRANSAÇÃO ───────────────────────── */}
         {tab === 'rentals' && (
           <div className="space-y-4">
+            <div className="bg-white border border-gray-200 rounded-2xl p-4 shadow-sm space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-sm font-bold text-gray-900 flex items-center gap-1.5">
+                    <Percent size={15} className="text-blue-600" />
+                    Tarifas de Pagamento (Split Mercado Pago)
+                  </h3>
+                  <p className="text-xs text-gray-500 mt-0.5">
+                    Percentuais aplicados no checkout por cima do valor do locador. A rotina diária confere os meios ativos e a taxa efetiva cobrada pelo Mercado Pago.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={sincronizandoTarifas}
+                  onClick={async () => {
+                    setSincronizandoTarifas(true);
+                    const res = await sincronizarTarifasMercadoPago();
+                    setSincronizandoTarifas(false);
+                    setFeedback({ type: res.success ? 'success' : 'error', text: res.message });
+                    if (res.success) loadData();
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-semibold border border-blue-200 disabled:opacity-50"
+                >
+                  <RefreshCw size={13} className={sincronizandoTarifas ? 'animate-spin' : ''} />
+                  {sincronizandoTarifas ? 'Sincronizando...' : 'Sincronizar agora'}
+                </button>
+              </div>
+
+              {tarifasPagamento.length === 0 ? (
+                <p className="text-xs text-gray-500">Nenhuma tarifa carregada (execute a migration V1 no Supabase para editar aqui).</p>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {tarifasPagamento.map((t) => {
+                    const draft = tarifaRascunho[t.id] ?? {
+                      gatewayPct: (t.aliquota_gateway_bps / 100).toFixed(2),
+                      plataformaPct: (t.aliquota_plataforma_bps / 100).toFixed(2),
+                      fixaReais: (t.tarifa_fixa_centavos / 100).toFixed(2),
+                      ativo: t.ativo,
+                    };
+                    return (
+                      <div key={t.id} className="rounded-xl border border-gray-200 bg-gray-50/70 p-3 space-y-2.5 text-xs">
+                        <div className="flex items-center justify-between gap-2">
+                          <div>
+                            <p className="font-bold text-gray-900">{t.rotulo}</p>
+                            <p className="text-[11px] text-gray-500">
+                              {t.gateway} · {t.metodo}
+                              {t.sincronizado_em ? ` · Sincronizado em ${new Date(t.sincronizado_em).toLocaleDateString('pt-BR')}` : ''}
+                            </p>
+                          </div>
+                          <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-gray-700 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={draft.ativo}
+                              onChange={(e) =>
+                                setTarifaRascunho((prev) => ({
+                                  ...prev,
+                                  [t.id]: { ...draft, ativo: e.target.checked },
+                                }))
+                              }
+                            />
+                            Ativo
+                          </label>
+                        </div>
+
+                        <div className="grid grid-cols-3 gap-2">
+                          <label className="space-y-1">
+                            <span className="block text-[11px] text-gray-600">Mercado Pago (%)</span>
+                            <input
+                              type="number"
+                              step="0.01"
+                              min="0"
+                              max="30"
+                              value={draft.gatewayPct}
+                              onChange={(e) =>
+                                setTarifaRascunho((prev) => ({
+                                  ...prev,
+                                  [t.id]: { ...draft, gatewayPct: e.target.value },
+                                }))
+                              }
+                              className="w-full rounded-lg border border-gray-300 bg-white px-2 py-1 text-xs text-gray-900"
+                            />
+                          </label>
+                          <label className="space-y-1">
+                            <span className="block text-[11px] text-gray-600">AlugApp (%)</span>
+                            <input
+                              type="number"
+                              step="0.01"
+                              min="0"
+                              max="50"
+                              value={draft.plataformaPct}
+                              onChange={(e) =>
+                                setTarifaRascunho((prev) => ({
+                                  ...prev,
+                                  [t.id]: { ...draft, plataformaPct: e.target.value },
+                                }))
+                              }
+                              className="w-full rounded-lg border border-gray-300 bg-white px-2 py-1 text-xs text-gray-900"
+                            />
+                          </label>
+                          <label className="space-y-1">
+                            <span className="block text-[11px] text-gray-600">Fixa (R$)</span>
+                            <input
+                              type="number"
+                              step="0.01"
+                              min="0"
+                              max="500"
+                              value={draft.fixaReais}
+                              onChange={(e) =>
+                                setTarifaRascunho((prev) => ({
+                                  ...prev,
+                                  [t.id]: { ...draft, fixaReais: e.target.value },
+                                }))
+                              }
+                              className="w-full rounded-lg border border-gray-300 bg-white px-2 py-1 text-xs text-gray-900"
+                            />
+                          </label>
+                        </div>
+
+                        <div className="flex justify-end">
+                          <button
+                            type="button"
+                            disabled={salvandoTarifaId === t.id}
+                            onClick={async () => {
+                              const gatewayBps = Math.round(Number(draft.gatewayPct.replace(',', '.')) * 100);
+                              const plataformaBps = Math.round(Number(draft.plataformaPct.replace(',', '.')) * 100);
+                              const fixaCentavos = Math.round(Number(draft.fixaReais.replace(',', '.')) * 100);
+                              if (!Number.isFinite(gatewayBps) || !Number.isFinite(plataformaBps) || !Number.isFinite(fixaCentavos)) {
+                                setFeedback({ type: 'error', text: 'Informe valores numéricos válidos para as tarifas.' });
+                                return;
+                              }
+                              setSalvandoTarifaId(t.id);
+                              const res = await atualizarTarifaPagamento({
+                                id: t.id,
+                                aliquotaGatewayBps: gatewayBps,
+                                aliquotaPlataformaBps: plataformaBps,
+                                tarifaFixaCentavos: fixaCentavos,
+                                ativo: draft.ativo,
+                              });
+                              setSalvandoTarifaId(null);
+                              setFeedback({ type: res.success ? 'success' : 'error', text: res.message });
+                              if (res.success) loadData();
+                            }}
+                            className="px-3 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-semibold disabled:opacity-50"
+                          >
+                            {salvandoTarifaId === t.id ? 'Salvando...' : 'Salvar tarifa'}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
             {mpAlertas.length > 0 && (
               <div className="bg-red-50 border border-red-200 rounded-2xl p-4 space-y-2">
                 <p className="text-xs font-bold text-red-800 flex items-center gap-1.5">
@@ -1330,6 +1506,8 @@ export default function Admin({
                           return <span className="bg-orange-100 text-orange-700 text-[10px] font-bold px-2 py-0.5 rounded-full">Excluiu Avaliação</span>;
                         case 'resolve_mp_alert':
                           return <span className="bg-teal-100 text-teal-700 text-[10px] font-bold px-2 py-0.5 rounded-full">Resolveu Alerta MP</span>;
+                        case 'update_tarifa_pagamento':
+                          return <span className="bg-indigo-100 text-indigo-700 text-[10px] font-bold px-2 py-0.5 rounded-full">Atualizou Tarifa MP</span>;
                         default:
                           return <span className="bg-gray-100 text-gray-700 text-[10px] font-bold px-2 py-0.5 rounded-full">Ação</span>;
                       }
