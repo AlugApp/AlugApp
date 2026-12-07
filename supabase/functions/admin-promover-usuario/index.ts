@@ -116,11 +116,13 @@ Deno.serve(async (req) => {
       return jsonResponse({ error: "Senha de segurança de administrador incorreta." }, 403);
     }
 
-    // Valida que o usuário alvo existe na plataforma
+    // Valida que o usuário alvo existe na plataforma. % e _ são curingas no
+    // ilike: escapados, a busca casa só o e-mail exato (sem diferenciar maiúsculas).
+    const emailExato = targetEmail.replace(/[\\%_]/g, (c) => `\\${c}`);
     const { data: targetUser, error: targetErr } = await service
       .from("users")
       .select('id, email, "fullName"')
-      .ilike("email", targetEmail)
+      .ilike("email", emailExato)
       .maybeSingle();
 
     if (targetErr) {
@@ -187,10 +189,7 @@ Deno.serve(async (req) => {
           : `Privilégios de administrador de ${nomeExibicao} revogados com sucesso.`,
     });
   } catch (err) {
-    console.error("[admin-promover-usuario] Erro inesperado:", err);
-    return jsonResponse(
-      { error: err instanceof Error ? err.message : "Erro interno inesperado." },
-      500,
-    );
+    console.error("[admin-promover-usuario] Erro inesperado:", err instanceof Error ? err.name : "");
+    return jsonResponse({ error: "Erro interno inesperado." }, 500);
   }
 });

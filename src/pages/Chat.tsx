@@ -60,6 +60,7 @@ import {
 import Cabecalho from '../components/Cabecalho';
 import PerfilPublico from '../components/PerfilPublico';
 import { LIMITES_TEXTO } from '../lib/limites';
+import { validarImagem } from '../lib/validacoes';
 
 interface Solicitacao {
   idsolicitacao: number;
@@ -765,9 +766,15 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
   const handleFotoSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    e.target.value = '';
+    const erro = validarImagem(file);
+    if (erro) {
+      setFotoError(erro);
+      return;
+    }
+    setFotoError(null);
     setFotoFile(file);
     setFotoPreview(URL.createObjectURL(file));
-    e.target.value = '';
   };
 
   const handleFotoSubmit = async () => {
@@ -1310,13 +1317,10 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
                           >
                             <Camera className="w-4 h-4" /> Confirmar Recebimento
                           </button>
-                          <button
-                            onClick={() => handleCancelar(sol)}
-                            disabled={isResponding}
-                            className="w-full py-1.5 text-xs font-semibold text-red-600 bg-red-50 hover:bg-red-100 rounded-xl transition disabled:opacity-50"
-                          >
-                            {isResponding ? 'Processando...' : 'Cancelar e Solicitar Estorno'}
-                          </button>
+                          <p className="text-xs text-gray-500 text-center">
+                            Se o item não for entregue, peça ao locador para cancelar. Nesta etapa o
+                            estorno é feito pelo locador ou pela equipe do AlugApp.
+                          </p>
                         </div>
                       )}
 

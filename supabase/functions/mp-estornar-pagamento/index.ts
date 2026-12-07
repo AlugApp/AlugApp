@@ -42,11 +42,14 @@ Deno.serve(async (req) => {
     const service = createServiceClient();
     const { data: perfil } = await service
       .from("users")
-      .select("id, email")
+      .select("id, is_banned")
       .eq("auth_id", userData.user.id)
       .single();
 
     if (!perfil) return jsonResponse({ error: "Perfil não encontrado" }, 404);
+    if (perfil.is_banned) {
+      return jsonResponse({ error: "Sua conta está bloqueada. Fale com o suporte do AlugApp." }, 403);
+    }
 
     const { data: sol } = await service
       .from("solicitacao_aluguel")
@@ -58,12 +61,10 @@ Deno.serve(async (req) => {
       return jsonResponse({ error: "Solicitação inválida" }, 404);
     }
 
-    const { data: isAdminRow } = await service
-      .from("admins")
-      .select("email")
-      .eq("email", String(perfil.email).toLowerCase())
-      .maybeSingle();
-    const ehAdmin = Boolean(isAdminRow);
+    // Admin vem do banco (is_admin usa o e-mail confirmado da sessão), nunca do
+    // e-mail gravado no perfil, que o próprio usuário escreve.
+    const { data: ehAdminRpc } = await userClient.rpc("is_admin");
+    const ehAdmin = ehAdminRpc === true;
 
     if (!ehAdmin && sol.idlocador !== perfil.id && sol.idlocatario !== perfil.id) {
       return jsonResponse({ error: "Sem permissão para estornar este aluguel" }, 403);
@@ -73,6 +74,15 @@ Deno.serve(async (req) => {
       return jsonResponse(
         { error: "Estorno automático permitido apenas antes da entrega efetiva do item" },
         409,
+      );
+    }
+
+    // Depois que o locador preparou o item, só ele ou um admin estornam: o
+    // locatário poderia receber o item sem confirmar e pedir o dinheiro de volta.
+    if (sol.status === "aguardando_entrega" && !ehAdmin && sol.idlocador !== perfil.id) {
+      return jsonResponse(
+        { error: "Nesta etapa o estorno é feito pelo locador ou pela equipe do AlugApp" },
+        403,
       );
     }
 
@@ -88,7 +98,8 @@ Deno.serve(async (req) => {
 
     const mpAccessToken = Deno.env.get("MP_ACCESS_TOKEN") ?? "";
     if (!mpAccessToken) {
-      return jsonResponse({ error: "MP_ACCESS_TOKEN não configurado" }, 500);
+      console.error("mp-estornar-pagamento: MP_ACCESS_TOKEN ausente");
+      return jsonResponse({ error: "Estorno indisponível no momento. Tente mais tarde." }, 500);
     }
 
     const approvedId = String(trans.mp_payment_id_aprovado);
@@ -111,11 +122,8 @@ Deno.serve(async (req) => {
       );
 
       if (!refundRes.ok) {
-        const errBody = await refundRes.json().catch(() => ({}));
-        return jsonResponse(
-          { error: errBody?.errors?.[0]?.message ?? errBody?.message ?? "Falha ao solicitar estorno no Mercado Pago" },
-          502,
-        );
+        console.error("mp-estornar-pagamento: estorno da order falhou", refundRes.status);
+        return jsonResponse({ error: "Falha ao solicitar estorno no Mercado Pago" }, 502);
       }
 
       const orderRes = await fetchWithTimeout(
@@ -147,11 +155,8 @@ Deno.serve(async (req) => {
       );
 
       if (!refundRes.ok) {
-        const errBody = await refundRes.json().catch(() => ({}));
-        return jsonResponse(
-          { error: errBody?.message ?? "Falha ao solicitar estorno no Mercado Pago" },
-          502,
-        );
+        console.error("mp-estornar-pagamento: estorno do payment falhou", refundRes.status);
+        return jsonResponse({ error: "Falha ao solicitar estorno no Mercado Pago" }, 502);
       }
 
       const payRes = await fetchWithTimeout(
@@ -171,9 +176,7 @@ Deno.serve(async (req) => {
 
     return jsonResponse({ ok: true, status_pagamento: "reembolsado" });
   } catch (err) {
-    return jsonResponse(
-      { error: err instanceof Error ? err.message : "Erro ao processar estorno" },
-      500,
-    );
+    console.error("mp-estornar-pagamento: erro interno", err instanceof Error ? err.name : "");
+    return jsonResponse({ error: "Erro ao processar estorno" }, 500);
   }
 });

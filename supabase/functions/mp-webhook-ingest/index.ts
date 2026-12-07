@@ -26,6 +26,18 @@ async function logSecurityAlert(
   }
 }
 
+// Chamadas sem assinatura válida podem vir de qualquer pessoa na internet: vão só
+// para o log da função (curto), nunca para o banco, para não encher mp_alertas.
+function logRecusa(motivo: string, dataId: string | null) {
+  console.warn("mp-webhook-ingest: recusado", motivo, (dataId ?? "").slice(0, 40));
+}
+
+// Janela anti-replay: valor inválido ou fora de 1..3600 s volta para 300 s.
+function janelaReplaySegundos(): number {
+  const n = Number(Deno.env.get("MP_WEBHOOK_MAX_AGE_SECONDS") ?? "300");
+  return Number.isFinite(n) && n > 0 && n <= 3600 ? n : 300;
+}
+
 Deno.serve(async (req) => {
   // Borda HTTP síncrona (meta < 500 ms): Etapas 1 a 3
   if (req.method !== "POST") {
@@ -34,7 +46,8 @@ Deno.serve(async (req) => {
 
   const webhookSecret = Deno.env.get("MP_WEBHOOK_SECRET") ?? "";
   if (!webhookSecret) {
-    return jsonResponse({ error: "MP_WEBHOOK_SECRET não configurado" }, 500);
+    console.error("mp-webhook-ingest: MP_WEBHOOK_SECRET ausente");
+    return jsonResponse({ error: "Indisponível" }, 500);
   }
 
   const url = new URL(req.url);
@@ -45,11 +58,13 @@ Deno.serve(async (req) => {
   // Etapa 1: Autenticar a origem (HMAC SHA-256 em tempo constante)
   const parsedSig = parseSignatureHeader(xSignature);
   if (!parsedSig) {
-    await logSecurityAlert("webhook_401", "warning", {
-      motivo: "x-signature ausente ou malformado",
-      x_request_id: requestId,
-      data_id: queryDataId,
-    });
+    logRecusa("x-signature ausente ou malformado", queryDataId);
+    return jsonResponse({ error: "Assinatura inválida" }, 401);
+  }
+  // A assinatura do MP cobre o data.id da URL. Sem ele, nada garante qual
+  // pagamento o evento descreve.
+  if (!queryDataId) {
+    logRecusa("data.id ausente na URL", null);
     return jsonResponse({ error: "Assinatura inválida" }, 401);
   }
 
@@ -60,25 +75,16 @@ Deno.serve(async (req) => {
   });
   const expectedHex = await hmacSha256Hex(webhookSecret, manifest);
   if (!timingSafeEqual(expectedHex, parsedSig.v1)) {
-    await logSecurityAlert("webhook_401", "critical", {
-      motivo: "HMAC v1 inválido",
-      x_request_id: requestId,
-      data_id: queryDataId,
-    });
+    logRecusa("HMAC v1 inválido", queryDataId);
     return jsonResponse({ error: "Assinatura inválida" }, 401);
   }
 
   // Etapa 2: Proteção contra replay (janela configurável, padrão 300s / 5 minutos)
-  const maxAge = Number(Deno.env.get("MP_WEBHOOK_MAX_AGE_SECONDS") ?? "300");
+  const maxAge = janelaReplaySegundos();
   const tsSeconds = normalizeTsSeconds(parsedSig.ts);
   const nowSeconds = Math.floor(Date.now() / 1000);
   if (tsSeconds > nowSeconds + 60 || nowSeconds - tsSeconds > maxAge) {
-    await logSecurityAlert("webhook_401", "warning", {
-      motivo: "Timestamp fora da janela de replay",
-      ts: tsSeconds,
-      now: nowSeconds,
-      data_id: queryDataId,
-    });
+    logRecusa("timestamp fora da janela de replay", queryDataId);
     return jsonResponse({ error: "Webhook expirado" }, 401);
   }
 
@@ -95,11 +101,20 @@ Deno.serve(async (req) => {
       ? (payload.data as Record<string, unknown>)
       : null;
   const bodyDataId = dataObj?.id !== undefined ? String(dataObj.id) : null;
-  const dataId = bodyDataId ?? queryDataId;
+  // Vale o id assinado (URL). Corpo com outro id = corpo trocado no caminho.
+  const dataId = queryDataId;
 
-  if (!mpType || !dataId) {
+  if (!mpType) {
     // Formato inválido/IPN legado: responde 200 para evitar retry infinito sem processar
     return jsonResponse({ ok: true, ignored: "non_webhook_format" }, 200);
+  }
+  if (bodyDataId !== null && bodyDataId.toLowerCase() !== queryDataId.toLowerCase()) {
+    await logSecurityAlert("webhook_id_divergente", "critical", {
+      motivo: "data.id do corpo diferente do data.id assinado",
+      x_request_id: requestId,
+      data_id: queryDataId,
+    });
+    return jsonResponse({ ok: true, ignored: "data_id_divergente" }, 200);
   }
 
   // Confere live_mode contra o ambiente (Etapa 8 — anti-cruzamento Sandbox/Produção)
@@ -140,20 +155,25 @@ Deno.serve(async (req) => {
 
   // Dispara worker assíncrono sem bloquear a resposta (< 500ms)
   const workerUrl = `${Deno.env.get("SUPABASE_URL")}/functions/v1/mp-webhook-worker`;
-  const internalSecret =
-    Deno.env.get("MP_WORKER_INTERNAL_SECRET") ?? Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+  // Só o segredo próprio do worker vai no cabeçalho; a chave service_role nunca
+  // sai em cabeçalho. Sem segredo, o evento fica na fila para o mp-reconcile.
+  const internalSecret = Deno.env.get("MP_WORKER_INTERNAL_SECRET") ?? "";
 
-  const triggerWorker = fetch(workerUrl, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "x-internal-secret": internalSecret,
-    },
-    body: JSON.stringify({ trigger: "ingest" }),
-  }).catch(() => {});
+  if (internalSecret) {
+    const triggerWorker = fetch(workerUrl, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-internal-secret": internalSecret,
+      },
+      body: JSON.stringify({ trigger: "ingest" }),
+    }).catch(() => {});
 
-  if (typeof EdgeRuntime !== "undefined" && EdgeRuntime?.waitUntil) {
-    EdgeRuntime.waitUntil(triggerWorker);
+    if (typeof EdgeRuntime !== "undefined" && EdgeRuntime?.waitUntil) {
+      EdgeRuntime.waitUntil(triggerWorker);
+    }
+  } else {
+    console.warn("mp-webhook-ingest: MP_WORKER_INTERNAL_SECRET ausente; evento fica na fila");
   }
 
   return jsonResponse({ ok: true, queued: true }, 200);

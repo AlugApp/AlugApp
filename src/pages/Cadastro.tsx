@@ -2,7 +2,7 @@ import React, { useState, useCallback, useRef } from 'react';
 import { supabase } from '../lib/supabaseClient';
 import AceitePrivacidade from '../components/AceitePrivacidade';
 import { emailRedirectUrl, oauthRedirectUrl } from '../lib/deepLink';
-import { maskDate, maskCPF, validateCPF, maskPhone, maskCEP } from '../lib/validacoes';
+import { maskDate, maskCPF, validateCPF, maskPhone, maskCEP, validarSenha } from '../lib/validacoes';
 import type { IconBaseProps } from 'react-icons';
 import { FaGoogle } from 'react-icons/fa';
 import { Eye, EyeOff, Loader2, Calendar } from 'lucide-react';
@@ -200,13 +200,9 @@ const Cadastro: React.FC<RegistrationFormProps> = ({ onGoToLogin }) => {
       setLoading(false);
       return;
     }
-    if (formData.password.length < 6) {
-      setMessage({ type: 'error', text: 'A senha deve ter pelo menos 6 caracteres.' });
-      setLoading(false);
-      return;
-    }
-    if (!/[A-Z]/.test(formData.password) || !/[0-9]/.test(formData.password)) {
-      setMessage({ type: 'error', text: 'A senha deve conter pelo menos 1 letra maiúscula e 1 número.' });
+    const erroSenha = validarSenha(formData.password);
+    if (erroSenha) {
+      setMessage({ type: 'error', text: erroSenha });
       setLoading(false);
       return;
     }

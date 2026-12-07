@@ -13,6 +13,7 @@ import {
   LIMITES_TEXTO, lerDesconto, lerValor, validarTamanho, validarValorDiaria, valorParaCampo, verificarIndisponibilidade,
 } from "../lib/limites";
 import { anuncioExpirado, formatarDataBR, ultimoDiaAnuncio } from "../lib/anuncios";
+import { validarImagem } from "../lib/validacoes";
 
 type FotoDisplay =
   | { kind: "existing"; id: number; url: string }
@@ -133,8 +134,11 @@ export default function EditarItem({ id, onGoBack }: EditarItemProps) {
 
   const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
-    const novas: FotoDisplay[] = files.map(file => ({ kind: "new", file, preview: URL.createObjectURL(file) }));
+    const erro = files.map(validarImagem).find(Boolean);
+    const validas = files.filter((file) => !validarImagem(file));
+    const novas: FotoDisplay[] = validas.map(file => ({ kind: "new", file, preview: URL.createObjectURL(file) }));
     setFotos(prev => [...prev, ...novas]);
+    setMsg(erro ? { type: "error", text: erro } : null);
     e.target.value = "";
   };
 
@@ -201,9 +205,6 @@ export default function EditarItem({ id, onGoBack }: EditarItemProps) {
         const coords = await geocodeAddress(query);
         if (coords) { latitude = coords.latitude; longitude = coords.longitude; }
       }
-    }
-    if (latitude != null && longitude != null) {
-      console.log('[editar] atualizando coordenadas:', latitude, longitude);
     }
 
     const datasLimpas = limparDatasPassadas(datasIndisponiveis);

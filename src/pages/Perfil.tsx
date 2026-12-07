@@ -15,6 +15,7 @@ import ConfigNotificacoes from "../components/ConfigNotificacoes";
 import { useFavoritos } from "../contexts/FavoritosContext";
 import { usePreferenciasNotificacao } from "../contexts/PreferenciasNotificacaoContext";
 import { contarDesligadas } from "../lib/preferenciasNotificacao";
+import { validarSenha } from "../lib/validacoes";
 
 type Tab = "informacoes" | "seguranca" | "pagamentos";
 type MessageState = { type: "success" | "error"; text: string } | null;
@@ -168,12 +169,9 @@ export default function Perfil({ onGoBack, onLogout, onGoToEditar, onGoToMyAnnou
       setSenhaMsg({ type: "error", text: "As senhas novas não coincidem." });
       return;
     }
-    if (senhaForm.nova.length < 6) {
-      setSenhaMsg({ type: "error", text: "A nova senha deve ter pelo menos 6 caracteres." });
-      return;
-    }
-    if (!/[A-Z]/.test(senhaForm.nova) || !/[0-9]/.test(senhaForm.nova)) {
-      setSenhaMsg({ type: "error", text: "A nova senha deve ter pelo menos 1 letra maiúscula e 1 número." });
+    const erroSenha = validarSenha(senhaForm.nova);
+    if (erroSenha) {
+      setSenhaMsg({ type: "error", text: erroSenha });
       return;
     }
 
