@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useCallback } from "react";
 import { supabase } from "../lib/supabaseClient";
-import { maskCPF, maskPhone, maskCEP } from '../lib/validacoes';
+import { maskCPF, maskPhone, maskCEP, validarImagem, extensaoDaImagem } from '../lib/validacoes';
 import { useAuth } from "../contexts/AuthContext";
 import {
   ArrowLeft,
@@ -59,9 +59,11 @@ const [form, setForm] = useState({
   const handleAvatarChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file || !user) return;
+    e.target.value = '';
+    const erroFoto = validarImagem(file);
+    if (erroFoto) { setMsg({ type: 'error', text: erroFoto }); return; }
     setAvatarUploading(true);
-    const ext = file.name.split('.').pop();
-    const path = `${user.id}.${ext}`;
+    const path = `${user.id}.${extensaoDaImagem(file)}`;
     const { error: upErr } = await supabase.storage.from('avatars').upload(path, file, { upsert: true });
     if (upErr) { setMsg({ type: 'error', text: 'Erro ao enviar foto.' }); setAvatarUploading(false); return; }
     const { data: { publicUrl } } = supabase.storage.from('avatars').getPublicUrl(path);

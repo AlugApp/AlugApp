@@ -294,7 +294,6 @@ const AppContent: React.FC = () => {
       .on('postgres_changes',
         { event: 'INSERT', schema: 'public', table: 'mensagem' },
         async (payload) => {
-          console.log('[Notif] msg event:', payload);
           const msg = payload.new as any;
           if (msg.idremetente === profile.id) return;
           const solRes = await supabase

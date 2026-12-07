@@ -10,6 +10,7 @@ import {
 import Cabecalho from "../components/Cabecalho";
 import { LIMITES_TEXTO, lerValor, sanitizarValor, validarFaixaPreco } from "../lib/limites";
 import { ehErroColunaAusente, limitesFiltroDataAnuncio, validarFiltroDataAnuncio } from "../lib/anuncios";
+import { limparTermoBusca } from "../lib/validacoes";
 import BotaoFavorito from "../components/BotaoFavorito";
 import { useAuth } from "../contexts/AuthContext";
 import { useFavoritos } from "../contexts/FavoritosContext";
@@ -111,7 +112,8 @@ export default function Home({ onGoToAnnounce, onGoToPerfil, onGoToMyAnnouncemen
       if (comValidade) query = query.gt("expira_em", new Date().toISOString());
 
       if (categoryFilter !== "todas") query = query.eq("idcategoria", Number(categoryFilter));
-      if (searchText.trim()) query = query.or(`nome.ilike.%${searchText.trim()}%,descricao.ilike.%${searchText.trim()}%`);
+      const termo = limparTermoBusca(searchText);
+      if (termo) query = query.or(`nome.ilike.%${termo}%,descricao.ilike.%${termo}%`);
 
       const campoPreco = campoPrecoDB[periodo];
       // Faixa inválida (mínimo acima do máximo) não filtra: a tela mostra o aviso (#197).

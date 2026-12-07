@@ -3,15 +3,9 @@ import { extrairErroEdgeFunction } from './pagamentos';
 import { User } from '@supabase/supabase-js';
 import { UserProfile } from '../contexts/AuthContext';
 
-import revokedAdminsData from '../config/revoked_admins.json';
-
-// Lista de e-mails de administradores autorizados por padrão
-const DEFAULT_ADMIN_EMAILS: string[] = [
-  'mateusjoaquim10@gmail.com',
-  'lucascarmonab@gmail.com',
-  'paniaguacaua@gmail.com',
-  'pedro.martins@firstdecision.com.br',
-];
+// Quem é admin está só no banco (tabela admins + is_admin()). O app não guarda
+// mais e-mails de admin no código: tudo o que vai no código do site é público,
+// e uma lista aqui não dá nem tira poder nenhum no servidor (#205).
 
 function isRpcIndisponivel(error: { code?: string; message?: string } | null | undefined): boolean {
   if (!error) return false;
@@ -23,22 +17,6 @@ function isRpcIndisponivel(error: { code?: string; message?: string } | null | u
 }
 
 /**
- * Recupera os e-mails de administradores cuja permissão foi revogada via configuração de repositório
- */
-export function getRevokedAdmins(): string[] {
-  const fileRevoked: string[] = Array.isArray(revokedAdminsData) ? (revokedAdminsData as string[]) : [];
-  return Array.from(new Set(fileRevoked.map((e) => e.trim().toLowerCase())));
-}
-
-/**
- * Verifica se o e-mail teve o papel de admin revogado
- */
-export function isRevokedAdmin(email?: string | null): boolean {
-  if (!email) return false;
-  return getRevokedAdmins().includes(email.trim().toLowerCase());
-}
-
-/**
  * Mantida por compatibilidade; promoções dinâmicas agora residem exclusivamente no banco (tabela admins)
  */
 export function getPromotedAdmins(): string[] {
@@ -46,16 +24,14 @@ export function getPromotedAdmins(): string[] {
 }
 
 /**
- * Obtém a lista de e-mails com privilégios de administrador (filtrando revogados)
+ * E-mails de admin opcionais da configuração do build (REACT_APP_ADMIN_EMAILS), só
+ * para a tela; em produção fica vazio. A permissão de verdade vem de is_admin().
  */
 export function getAdminEmails(): string[] {
   const envEmails = process.env.REACT_APP_ADMIN_EMAILS
     ? process.env.REACT_APP_ADMIN_EMAILS.split(',').map((e) => e.trim().toLowerCase())
     : [];
-
-  const revoked = getRevokedAdmins();
-  const all = [...DEFAULT_ADMIN_EMAILS, ...envEmails];
-  return Array.from(new Set(all.map((e) => e.toLowerCase()))).filter((e) => !revoked.includes(e));
+  return Array.from(new Set(envEmails.filter(Boolean)));
 }
 
 /**
@@ -74,7 +50,7 @@ export async function listarAdminsServidor(): Promise<string[]> {
     const emails = Array.isArray(data)
       ? data
           .map((row: { email?: string }) => String(row?.email ?? '').trim().toLowerCase())
-          .filter((e) => Boolean(e) && !isRevokedAdmin(e))
+          .filter(Boolean)
       : [];
 
     return emails.length > 0 ? Array.from(new Set(emails)) : getAdminEmails();
@@ -191,11 +167,6 @@ export function isAdmin(
 
   const email = (user?.email || profile?.email || '').trim().toLowerCase();
 
-  // Se o usuário teve a permissão revogada via script ou ação administrativa, nega imediatamente
-  if (email && isRevokedAdmin(email)) {
-    return false;
-  }
-
   // 1. Verifica app_metadata do Supabase Auth. user_metadata NÃO é usado:
   //    o próprio usuário pode alterá-lo com supabase.auth.updateUser().
   const appRole = (user?.app_metadata as any)?.role;
@@ -204,7 +175,7 @@ export function isAdmin(
   // 2. Verifica propriedades no perfil se existirem
   if (profile?.role === 'admin' || profile?.is_admin === true) return true;
 
-  // 3. Verifica correspondência por e-mail na lista autorizada
+  // 3. Lista opcional do build (vazia em produção; ver getAdminEmails)
   if (email && getAdminEmails().includes(email)) return true;
 
   return false;

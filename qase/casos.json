@@ -2770,6 +2770,57 @@
             "RF046"
           ],
           "file": "src/AppNotificacoes.test.tsx"
+        },
+        {
+          "key": "AUT-137",
+          "title": "fotos: aceita JPG/PNG até 20 MB, recusa SVG, PDF e arquivo grande, e a extensão vem do tipo real",
+          "rf": [
+            "RF011",
+            "RF013"
+          ],
+          "file": "src/lib/__tests__/seguranca.test.ts"
+        },
+        {
+          "key": "AUT-138",
+          "title": "senha: a mesma regra vale para cadastro, alterar senha e redefinir senha",
+          "rf": [
+            "RF001",
+            "RF009",
+            "RNF003"
+          ],
+          "file": "src/lib/__tests__/seguranca.test.ts"
+        },
+        {
+          "key": "AUT-139",
+          "title": "busca: vírgula, parênteses, aspas e barra não viram outra condição no filtro",
+          "rf": [
+            "RF019"
+          ],
+          "file": "src/lib/__tests__/seguranca.test.ts"
+        },
+        {
+          "key": "AUT-140",
+          "title": "admin: o app não traz e-mail de admin embutido; sem papel no banco, e-mail nenhum vira admin",
+          "rf": [
+            "RF032"
+          ],
+          "file": "src/lib/__tests__/seguranca.test.ts"
+        },
+        {
+          "key": "AUT-141",
+          "title": "responde igual com ou sem conta e não consulta se o e-mail está cadastrado",
+          "rf": [
+            "RF009"
+          ],
+          "file": "src/pages/__tests__/RecuperarSenha.test.tsx"
+        },
+        {
+          "key": "AUT-142",
+          "title": "sair encerra a sessão e limpa a tela e os ids guardados na aba",
+          "rf": [
+            "RF005"
+          ],
+          "file": "src/contexts/__tests__/AuthContextSair.test.tsx"
         }
       ]
     }

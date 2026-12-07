@@ -48,12 +48,15 @@ Deno.serve(async (req) => {
 
     const { data: perfil } = await service
       .from("users")
-      .select("id, email, fullName")
+      .select("id, email, is_banned")
       .eq("auth_id", userData.user.id)
       .single();
 
     if (!perfil) {
       return jsonResponse({ error: "Perfil de usuário não encontrado" }, 404);
+    }
+    if (perfil.is_banned) {
+      return jsonResponse({ error: "Sua conta está bloqueada. Fale com o suporte do AlugApp." }, 403);
     }
 
     const { data: sol, error: solErr } = await service
@@ -112,14 +115,15 @@ Deno.serve(async (req) => {
         valor_final: sol.valor_total_previsto,
       });
       if (transErr) {
-        console.error("Erro ao criar transacao_aluguel:", transErr);
+        console.error("Erro ao criar transacao_aluguel:", transErr.code);
         return jsonResponse({ error: "Falha ao registrar transação inicial no servidor" }, 500);
       }
     }
 
     const mpAccessToken = Deno.env.get("MP_ACCESS_TOKEN");
     if (!mpAccessToken) {
-      return jsonResponse({ error: "MP_ACCESS_TOKEN não configurado no servidor" }, 500);
+      console.error("mp-criar-pagamento: MP_ACCESS_TOKEN ausente");
+      return jsonResponse({ error: "Pagamento indisponível no momento. Tente mais tarde." }, 500);
     }
 
     const appReturnUrl = Deno.env.get("APP_PUBLIC_URL") ?? "https://alugapp.vercel.app";
@@ -198,27 +202,15 @@ Deno.serve(async (req) => {
       (typeof onlineObj?.checkout_url === "string" ? onlineObj.checkout_url : null);
 
     if (!mpRes.ok || !checkoutUrl) {
-      console.error("MP /v1/orders erro:", mpRes.status, JSON.stringify(mpJson));
-      const errorsArr = Array.isArray(mpJson.errors)
+      // A resposta do MP pode trazer e-mail do pagador; no log vão só os códigos.
+      const codigos = Array.isArray(mpJson.errors)
         ? (mpJson.errors as Array<Record<string, unknown>>)
-        : [];
-      const joinedErrors = errorsArr
-        .map((e) => {
-          const msg = typeof e?.message === "string" ? e.message : null;
-          const details = Array.isArray(e?.details)
-            ? e.details.filter((d): d is string => typeof d === "string").join(", ")
-            : typeof e?.details === "string"
-              ? e.details
-              : null;
-          return [msg, details].filter(Boolean).join(": ");
-        })
-        .filter(Boolean)
-        .join(" | ");
-      const errMsg =
-        joinedErrors ||
-        (typeof mpJson.message === "string" ? mpJson.message : null) ||
-        "Falha ao criar ordem de pagamento no Mercado Pago";
-      return jsonResponse({ error: errMsg }, 502);
+            .map((e) => (typeof e?.code === "string" ? e.code : ""))
+            .filter(Boolean)
+            .join(",")
+        : "";
+      console.error("MP /v1/orders erro:", mpRes.status, codigos);
+      return jsonResponse({ error: "Falha ao criar ordem de pagamento no Mercado Pago" }, 502);
     }
 
     return jsonResponse({
@@ -230,9 +222,7 @@ Deno.serve(async (req) => {
       live_mode: typeof mpJson.live_mode === "boolean" ? mpJson.live_mode : !sandbox,
     });
   } catch (err) {
-    return jsonResponse(
-      { error: err instanceof Error ? err.message : "Erro interno ao iniciar pagamento" },
-      500,
-    );
+    console.error("mp-criar-pagamento: erro interno", err instanceof Error ? err.name : "");
+    return jsonResponse({ error: "Erro interno ao iniciar pagamento" }, 500);
   }
 });

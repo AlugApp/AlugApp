@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { supabase } from '../lib/supabaseClient';
 import { Lock, Eye, EyeOff, ArrowLeft } from 'lucide-react';
 import { LIMITES_TEXTO } from '../lib/limites';
+import { validarSenha } from '../lib/validacoes';
 
 interface RedefinirSenhaProps {
   onSuccess: () => void;
@@ -19,6 +20,12 @@ const RedefinirSenha: React.FC<RedefinirSenhaProps> = ({ onSuccess, onGoBack }) 
     e.preventDefault();
     if (password !== confirmPassword) {
       setMessage({ type: 'error', text: 'As senhas não coincidem.' });
+      return;
+    }
+    // Mesma regra do cadastro: antes, quem recuperava a senha podia pôr qualquer uma.
+    const erroSenha = validarSenha(password);
+    if (erroSenha) {
+      setMessage({ type: 'error', text: erroSenha });
       return;
     }
 

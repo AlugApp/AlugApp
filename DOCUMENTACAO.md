@@ -45,8 +45,6 @@ src/
 │   ├── HistoricoPecas.tsx        # Peças comuns aos dois históricos: barra de título, seletor de papel, KPIs e filtros (#190)
 │   ├── PerfilPublico.tsx         # Perfil público por cima do Chat ou da tela do item: foto, nome, tempo no AlugApp, nota, avaliações e anúncios ativos (#200)
 │   └── NotificacoesBell.tsx      # Sino com histórico persistente e Realtime (notificacoes_app)
-├── config/
-│   └── revoked_admins.json       # Lista estática de administradores revogados via script CLI
 ├── contexts/
 │   ├── AuthContext.tsx           # Sessão, perfil, isAdmin (RPC no banco), is_banned, signOut
 │   ├── FavoritosContext.tsx      # Favoritos do usuário: troca otimista e aviso "Salvo nos Favoritos" / "Desfazer" (#191)
@@ -121,7 +119,8 @@ supabase/
     ├── 20261209_anuncio_validade.sql           # item.expira_em: anúncio vale 1 ano, renovação e pedido só dentro da validade (#198)
     ├── 20261210_conversa_apagar_silenciar.sql  # conversa_preferencia: apagar e silenciar conversa sem apagar mensagens (#199)
     ├── 20261211_perfil_publico_membro_desde.sql # perfil_publico ganha o mês de entrada no AlugApp (#200)
-    └── 20261212_notificacao_preferencia.sql    # notificacao_preferencia: quais avisos cada pessoa quer receber (#202)
+    ├── 20261212_notificacao_preferencia.sql    # notificacao_preferencia: quais avisos cada pessoa quer receber (#202)
+    └── 20261213_varredura_seguranca.sql        # Varredura de segurança: e-mail do perfil, banido, visitante, CPF, fotos, Storage e alerta de pagamento (#205)
 ```
 
 ---
@@ -406,7 +405,7 @@ Contexto global que expõe `{ session, user, profile, loading, isAdmin, refreshP
 ### 4.3 Módulo Administrativo Zero Trust (`admin.ts`)
 | Função | Descrição |
 |--------|-----------|
-| `isAdmin(user, profile)` | Verifica `app_metadata.role`, perfil ou lista autorizada (nunca confia em `user_metadata` ou `localStorage`) |
+| `isAdmin(user, profile)` | Verifica `app_metadata.role` ou o papel carregado do banco (`is_admin()`). O app não guarda e-mails de admin no código (#205); nunca confia em `user_metadata` ou `localStorage` |
 | `listarAdminsServidor()` | Consulta a RPC `admin_listar_admins()` para sincronizar a UI com a tabela `public.admins` |
 | `promoteToAdmin` / `demoteAdmin` | Invocam a Edge Function `admin-promover-usuario` enviando a senha de segurança para validação server-side |
 | `banUser` / `unbanUser` | Chamam a RPC `admin_definir_banimento` (proíbe banir admins e grava log no servidor) |
@@ -543,6 +542,11 @@ Duas telas separadas, com linguagem do dia a dia: uma responde "o que eu aluguei
 - **Pagamentos & PCI-DSS:** nenhum dado completo de cartão transita pelo AlugApp; o Checkout Pro processa no ambiente Mercado Pago e apenas a bandeira, tipo e `cartao_ultimos4` (`^[0-9]{4}$`) são armazenados após confirmação via API server-side.
 - **Webhooks & Anti-Replay:** validação HMAC SHA-256 em tempo constante de `x-signature`, tolerância máxima de 5 minutos (`MP_WEBHOOK_MAX_AGE_SECONDS=300`) e idempotência por chave composta em `webhook_eventos`.
 - **MFA (TOTP):** fluxo completo `enroll` / `challenge` / `verify` via Supabase Auth (`aal2`) em `Perfil.tsx` e `App.tsx`.
+- **Varredura de segurança (#205):**
+  - **Banco (`20261213_varredura_seguranca.sql`):** o perfil novo recebe o e-mail da conta logada (ninguém cria perfil com e-mail de outra pessoa nem se passa por admin); conta banida não grava nada (anúncio, foto, pedido, mensagem, avaliação, favorito, perfil); visitante sem login não lê anúncios, fotos, avaliações nem perfis; coordenadas do anúncio ficam com 2 casas (~1 km); CPF só é consultado por quem está logado e ainda não tem perfil, e precisa ter dígitos válidos; o cliente não muda prazo, data nem observações do pedido, e cada foto de vistoria só entra na etapa certa; upload no bucket `items` só no caminho do próprio anúncio ou aluguel; buckets aceitam só foto (sem SVG) de até 20 MB; `fotoitem.url_foto` e `users.avatar_url` só apontam para o Storage do projeto (ou a foto do Google); pagamento aprovado depois do cancelamento gera alerta crítico em `mp_alertas`. Desfazer: `supabase/rollback/20261213_varredura_seguranca_rollback.sql`.
+  - **Edge Functions:** o estorno confere admin pelo `is_admin()` do banco e, depois que o locador prepara o item (`aguardando_entrega`), só o locador ou um admin estornam; conta banida não paga nem estorna; erros devolvem mensagem genérica e o log guarda só códigos; o webhook exige o `data.id` assinado na URL, recusa corpo com outro id, não grava chamadas sem assinatura no banco e nunca envia a chave `service_role` em cabeçalho.
+  - **App:** Recuperar senha responde igual com ou sem conta; a mesma regra de senha vale em Cadastro, Alterar e Redefinir senha; fotos são conferidas (tipo e tamanho) antes do envio; o texto da busca não altera o filtro; sair limpa o `sessionStorage`; o console não mostra mensagens nem coordenadas.
+  - **Site e Android:** build sem source maps (`GENERATE_SOURCEMAP=false`), cabeçalhos `Permissions-Policy` e `Content-Security-Policy` (`frame-ancestors`, `base-uri`, `object-src`, `form-action`) com a política completa em `Report-Only`; `android:allowBackup="false"`.
 
 ---
 
@@ -552,8 +556,9 @@ Duas telas separadas, com linguagem do dia a dia: uma responde "o que eu aluguei
 ```env
 REACT_APP_SUPABASE_URL=https://<projeto>.supabase.co
 REACT_APP_SUPABASE_TOKEN=<anon-public-key>
-REACT_APP_ENCRYPTION_KEY=<chave-AES-cpf>
 ```
+
+Tudo o que começa com `REACT_APP_` vai junto no código público do site. Não use chave secreta aqui: o CPF é cifrado no banco (`privado.chave_cpf()`), e a antiga `REACT_APP_ENCRYPTION_KEY` não deve mais existir na Vercel.
 
 ### Back-end (Supabase Secrets — nunca usar prefixo `REACT_APP_`)
 | Secret | Uso |
@@ -561,8 +566,8 @@ REACT_APP_ENCRYPTION_KEY=<chave-AES-cpf>
 | `MP_ENV` | `sandbox` ou `production` |
 | `MP_ACCESS_TOKEN` | Token privado do Mercado Pago |
 | `MP_WEBHOOK_SECRET` | Assinatura secreta HMAC dos webhooks |
-| `MP_WEBHOOK_MAX_AGE_SECONDS` | Janela máxima de replay (padrão `300`) |
-| `MP_WORKER_INTERNAL_SECRET` | Segredo interno entre Zona 1, Zona 2 e `mp-reconcile` |
+| `MP_WEBHOOK_MAX_AGE_SECONDS` | Janela máxima de replay (padrão `300`; valor inválido ou acima de `3600` volta para `300`) |
+| `MP_WORKER_INTERNAL_SECRET` | Segredo interno entre Zona 1, Zona 2 e `mp-reconcile`. Sem ele, o webhook não dispara o worker na hora e o evento espera o `mp-reconcile` |
 | `APP_PUBLIC_URL` | URL pública usada nas `back_urls` do Checkout Pro |
 | `ADMIN_PROMOTION_SECRET` / `ADMIN_PROMOTION_SECRET_HASH` | Senha (ou hash SHA-256) para promover/revogar admins na Edge Function `admin-promover-usuario` |
 

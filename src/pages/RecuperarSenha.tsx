@@ -24,26 +24,21 @@ const RecuperarSenha: React.FC<RecuperarSenhaProps> = ({ onGoBack }) => {
 
     setLoading(true);
 
-    // Só pergunta se o e-mail existe; não lê a linha de users (issue #12)
-    const { data, error: queryError } = await supabase
-      .rpc('cadastro_existe', { p_email: email });
-
-    if (queryError || !data) {
-      setMessage({ type: 'error', text: 'E-mail não encontrado no banco de dados.' });
-      setLoading(false);
-      return;
-    }
-
-    const { error } = await supabase.auth.resetPasswordForEmail(email, {
+    // A resposta é a mesma com ou sem conta: a tela não confirma para
+    // terceiros quais e-mails estão cadastrados (#205).
+    const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
       redirectTo: emailRedirectUrl(),
     });
 
     if (error) {
-      setMessage({ type: 'error', text: error.message });
+      setMessage({
+        type: 'error',
+        text: 'Não foi possível enviar agora. Aguarde alguns minutos e tente de novo.',
+      });
     } else {
       setMessage({
         type: 'success',
-        text: 'E-mail de recuperação enviado! Verifique sua caixa de entrada e, caso não encontre, confira a pasta de spam.',
+        text: 'Se houver uma conta com este e-mail, enviamos as instruções de recuperação. Verifique sua caixa de entrada e, caso não encontre, confira a pasta de spam.',
       });
     }
     setLoading(false);

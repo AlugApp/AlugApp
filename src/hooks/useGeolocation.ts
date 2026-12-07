@@ -46,7 +46,7 @@ export function useGeolocation() {
       navigator.geolocation.getCurrentPosition(
         ({ coords }) => {
           const c = { latitude: coords.latitude, longitude: coords.longitude };
-          console.log('[geo] posição obtida:', c, 'precisão:', Math.round(coords.accuracy), 'm');
+          // Sem coordenadas no console: localização exata é dado pessoal (#205).
           setState({ ...c, error: null, loading: false });
           resolve(c);
         },

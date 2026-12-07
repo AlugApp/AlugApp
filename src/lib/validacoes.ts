@@ -45,3 +45,49 @@ export const validateCPF = (cpf: string): boolean => {
 
   return calcVerifier(9) === Number(digits[9]) && calcVerifier(10) === Number(digits[10]);
 };
+
+// ─── Fotos enviadas pelo app (#205) ─────────────────────────────────────────
+// Mesma lista dos buckets items e avatars no Supabase. SVG fica de fora porque
+// pode levar script.
+export const TIPOS_IMAGEM_ACEITOS: Record<string, string> = {
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+  'image/avif': 'avif',
+  'image/heic': 'heic',
+  'image/heif': 'heif',
+};
+
+export const TAMANHO_MAXIMO_IMAGEM = 20 * 1024 * 1024; // 20 MB
+
+/** Devolve a mensagem de erro, ou null se a foto pode ser enviada. */
+export const validarImagem = (file: Pick<File, 'type' | 'size'>): string | null => {
+  if (!TIPOS_IMAGEM_ACEITOS[file.type]) {
+    return 'Escolha uma foto em JPG, PNG, WebP, GIF, AVIF ou HEIC.';
+  }
+  if (file.size > TAMANHO_MAXIMO_IMAGEM) {
+    return 'A foto passa de 20 MB. Escolha uma imagem menor.';
+  }
+  return null;
+};
+
+/** Extensão tirada do tipo real do arquivo, nunca do nome que o usuário deu. */
+export const extensaoDaImagem = (file: Pick<File, 'type'>): string =>
+  TIPOS_IMAGEM_ACEITOS[file.type] ?? 'jpg';
+
+// ─── Senha (#205) ───────────────────────────────────────────────────────────
+// Uma regra só para Cadastro, Alterar senha (Perfil) e Redefinir senha.
+export const validarSenha = (senha: string): string | null => {
+  if (senha.length < 6) return 'A senha deve ter pelo menos 6 caracteres.';
+  if (!/[A-Z]/.test(senha) || !/[0-9]/.test(senha)) {
+    return 'A senha deve ter pelo menos 1 letra maiúscula e 1 número.';
+  }
+  return null;
+};
+
+// ─── Busca (#205) ───────────────────────────────────────────────────────────
+// Vírgula, parênteses, aspas e barra mudam a sintaxe do filtro .or() do
+// PostgREST; viram espaço para o texto digitado não virar outra condição.
+export const limparTermoBusca = (texto: string): string =>
+  texto.replace(/[,()"\\]/g, ' ').replace(/\s+/g, ' ').trim();

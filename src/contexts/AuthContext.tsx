@@ -98,6 +98,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const signOut = async () => {
     await supabase.auth.signOut();
+    // Tela e ids abertos da sessão (#205): quem entrar depois no mesmo aparelho
+    // não reabre a conversa ou o aluguel da pessoa anterior.
+    try { sessionStorage.clear(); } catch { /* navegador sem sessionStorage */ }
     setSession(null);
     setUser(null);
     setProfile(null);

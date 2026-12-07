@@ -12,6 +12,7 @@ import {
 import {
   LIMITES_TEXTO, lerDesconto, lerValor, validarTamanho, validarValorDiaria, verificarIndisponibilidade,
 } from "../lib/limites";
+import { validarImagem } from "../lib/validacoes";
 
 interface Categoria {
   idcategoria: number;
@@ -84,9 +85,12 @@ export default function AnunciarItem({ onGoBack }: AnunciarItemProps) {
 
   const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
-    const novas = files.map((file) => ({ file, preview: URL.createObjectURL(file) }));
+    const erro = files.map(validarImagem).find(Boolean);
+    const validas = files.filter((file) => !validarImagem(file));
+    const novas = validas.map((file) => ({ file, preview: URL.createObjectURL(file) }));
     setFotos((prev) => [...prev, ...novas]);
-    if (novas.length > 0) setMsg(null);
+    if (erro) setMsg({ type: "error", text: erro });
+    else if (novas.length > 0) setMsg(null);
     e.target.value = "";
   };
 
@@ -156,7 +160,6 @@ export default function AnunciarItem({ onGoBack }: AnunciarItemProps) {
       setSubmitting(false);
       return;
     }
-    console.log('[anuncio] salvando com coordenadas:', latitude, longitude);
 
     const { data: itemCreated, error } = await supabase
       .from("item")
