@@ -155,7 +155,8 @@ Deno.serve(async (req) => {
     if (isOrder) {
       // Fallback legado pré-V1 (API de Orders sem split)
       if (!mpAccessToken) {
-        return jsonResponse({ error: "MP_ACCESS_TOKEN não configurado" }, 500);
+        console.error("mp-estornar-pagamento: MP_ACCESS_TOKEN ausente");
+        return jsonResponse({ error: "Estorno indisponível no momento. Tente mais tarde." }, 500);
       }
 
       const refundRes = await fetchWithTimeout(
@@ -226,13 +227,20 @@ Deno.serve(async (req) => {
 
       if (!refundRes.ok) {
         console.error("mp-estornar-pagamento: estorno do payment falhou", refundRes.status);
-        const errBody = await refundRes.json().catch(() => ({}));
+        const errBody = (await refundRes.json().catch(() => ({}))) as Record<string, unknown>;
+        // No alerta vão só os códigos do erro, nunca a resposta inteira do Mercado Pago.
+        const codigosCausa = Array.isArray(errBody?.cause)
+          ? (errBody.cause as Array<Record<string, unknown>>)
+              .map((c) => String(c?.code ?? ""))
+              .filter(Boolean)
+              .slice(0, 5)
+          : [];
         return await travarERegistrarFalhaEstorno(
           service,
           idsolicitacao,
           approvedId,
-          String(errBody?.message ?? `http_${refundRes.status}`),
-          { http_status: refundRes.status, resposta_mp: errBody, idlocador: sol.idlocador },
+          String(errBody?.error ?? errBody?.message ?? `http_${refundRes.status}`).slice(0, 120),
+          { http_status: refundRes.status, codigos_mp: codigosCausa, idlocador: sol.idlocador },
         );
       }
 
