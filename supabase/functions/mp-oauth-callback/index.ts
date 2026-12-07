@@ -84,9 +84,9 @@ Deno.serve(async (req) => {
       8000,
     );
 
+    // Nos logs vai só o status HTTP: a resposta do Mercado Pago não é registrada.
     if (!tokenRes.ok && isSandboxEnv()) {
-      const errTxt = await tokenRes.text().catch(() => "");
-      console.error("MP OAuth /oauth/token erro sem test_token:", tokenRes.status, errTxt);
+      console.error("MP OAuth /oauth/token erro sem test_token:", tokenRes.status);
       tokenRes = await fetchWithTimeout(
         "https://api.mercadopago.com/oauth/token",
         {
@@ -99,8 +99,7 @@ Deno.serve(async (req) => {
     }
 
     if (!tokenRes.ok) {
-      const errFinal = await tokenRes.text().catch(() => "");
-      console.error("MP OAuth /oauth/token erro:", tokenRes.status, errFinal);
+      console.error("MP OAuth /oauth/token erro:", tokenRes.status);
       return cleanRedirect(origemApp, returnBase);
     }
 
@@ -136,6 +135,17 @@ Deno.serve(async (req) => {
 
     const expiraIso = new Date(Date.now() + expiresInSec * 1000).toISOString();
     const service = createServiceClient();
+
+    // Conta banida depois de iniciar a conexão também não grava (#205).
+    const { data: perfil } = await service
+      .from("users")
+      .select("is_banned")
+      .eq("id", idUsuario)
+      .maybeSingle();
+    if (!perfil || perfil.is_banned) {
+      return cleanRedirect(origemApp, returnBase);
+    }
+
     const { error: saveErr } = await service.rpc("mp_salvar_conta_recebedor_server", {
       p_idusuario: idUsuario,
       p_gateway: "mercadopago",
@@ -152,10 +162,10 @@ Deno.serve(async (req) => {
     });
 
     if (saveErr) {
-      console.error("Erro ao salvar conta recebedor:", saveErr.message);
+      console.error("Erro ao salvar conta recebedor:", saveErr.code);
     }
   } catch (err) {
-    console.error("Erro inesperado no callback OAuth:", err);
+    console.error("Erro inesperado no callback OAuth:", err instanceof Error ? err.name : "");
   }
 
   return cleanRedirect(origemApp, returnBase);

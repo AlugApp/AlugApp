@@ -7,7 +7,7 @@ import {
   jsonResponse,
 } from "../_shared/mp.ts";
 
-async function autorizarChamada(req: Request, service: ReturnType<typeof createServiceClient>) {
+async function autorizarChamada(req: Request) {
   if (isAuthorizedInternal(req)) return { ok: true, email: "cron@alugapp" };
 
   const authHeader = req.headers.get("authorization") ?? "";
@@ -25,13 +25,10 @@ async function autorizarChamada(req: Request, service: ReturnType<typeof createS
   const email = userData?.user?.email?.toLowerCase() ?? "";
   if (userErr || !email) return { ok: false };
 
-  const { data: adminRow } = await service
-    .from("admins")
-    .select("email")
-    .eq("email", email)
-    .maybeSingle();
+  // Admin vem do banco (is_admin usa o e-mail confirmado da sessão), como no estorno (#205).
+  const { data: ehAdmin } = await userClient.rpc("is_admin");
 
-  return { ok: Boolean(adminRow), email };
+  return { ok: ehAdmin === true, email };
 }
 
 Deno.serve(async (req) => {
@@ -43,7 +40,7 @@ Deno.serve(async (req) => {
   }
 
   const service = createServiceClient();
-  const auth = await autorizarChamada(req, service);
+  const auth = await autorizarChamada(req);
   if (!auth.ok) {
     return jsonResponse({ error: "Acesso restrito a administradores ou rotina interna" }, 403);
   }

@@ -44,12 +44,16 @@ Deno.serve(async (req) => {
     const service = createServiceClient();
     const { data: perfil } = await service
       .from("users")
-      .select("id")
+      .select("id, is_banned")
       .eq("auth_id", userData.user.id)
       .single();
 
     if (!perfil) {
       return jsonResponse({ error: "Perfil de usuário não encontrado" }, 404);
+    }
+    // Conta banida não conecta recebimento (#205).
+    if (perfil.is_banned) {
+      return jsonResponse({ error: "Sua conta está bloqueada. Fale com o suporte do AlugApp." }, 403);
     }
 
     const clientId = Deno.env.get("MP_CLIENT_ID")?.trim() ?? "";
@@ -59,8 +63,9 @@ Deno.serve(async (req) => {
       "";
 
     if (!clientId || !stateSecret) {
+      console.error("mp-oauth-iniciar: credenciais OAuth ausentes");
       return jsonResponse(
-        { error: "Credenciais OAuth do Mercado Pago (MP_CLIENT_ID / MP_CLIENT_SECRET) não configuradas no servidor." },
+        { error: "Conexão com o Mercado Pago indisponível no momento. Tente mais tarde." },
         500,
       );
     }
@@ -88,9 +93,7 @@ Deno.serve(async (req) => {
 
     return jsonResponse({ authorize_url: authorizeUrl });
   } catch (err) {
-    return jsonResponse(
-      { error: err instanceof Error ? err.message : "Erro ao iniciar OAuth do Mercado Pago" },
-      500,
-    );
+    console.error("mp-oauth-iniciar: erro interno", err instanceof Error ? err.name : "");
+    return jsonResponse({ error: "Erro ao iniciar a conexão com o Mercado Pago" }, 500);
   }
 });
