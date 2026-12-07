@@ -46,3 +46,20 @@ describe('Barra inferior com os Favoritos', () => {
     await screen.findByText('Início');
   });
 });
+
+// RNF002 — barra inferior no celular: ícones no mesmo lugar que no computador.
+describe('Barra inferior no celular', () => {
+  test('[AUT-145] cinco colunas iguais e nomes numa linha só, sem o nome mais comprido empurrar os vizinhos', async () => {
+    render(<BottomNav mode="home" navigate={jest.fn()} />);
+    const barra = screen.getByRole('navigation');
+    expect(barra).toHaveClass('grid', 'grid-cols-5');
+    expect(barra).not.toHaveClass('justify-around');
+    const botoes = screen.getAllByRole('button');
+    expect(botoes.map((b) => b.textContent)).toEqual(['Início', 'Meus Anúncios', 'Dashboard', 'Chat', 'Perfil']);
+    botoes.forEach((b) => {
+      expect(b).toHaveClass('min-w-0');
+      expect(b.querySelector('span:last-child')).toHaveClass('whitespace-nowrap');
+    });
+    await screen.findByText('Início');
+  });
+});
