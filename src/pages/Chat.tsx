@@ -9,11 +9,18 @@ import {
   STATUS_TERMINAIS,
 } from '../lib/aluguel';
 import {
+  abrirConversaItem,
   agruparPorPessoa,
-  CHAVE_ABRIR_CONVERSA,
+  CHAVE_NOVA_CONVERSA,
   conversaAberta,
   ConversaItem,
+  conversasVisiveis,
+  criarRascunho,
+  DestinoMensagem,
   destinoDaMensagem,
+  ehRascunho,
+  lerNovaConversa,
+  maisAntigaPrimeiro,
 } from '../lib/conversas';
 import { iniciarPagamentoMercadoPago, solicitarEstornoMercadoPago } from '../lib/pagamentos';
 import { isNativeApp } from '../lib/deepLink';
@@ -156,8 +163,13 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
 
   const [solicitacoes, setSolicitacoes] = useState<Solicitacao[]>([]);
   const [conversas, setConversas] = useState<Conversa[]>([]);
-  // Conversas que já têm mensagem: o anunciante só vê a conversa depois da primeira pergunta.
-  const conversasComMensagem = useRef<Set<number>>(new Set());
+  // Conversas que já têm mensagem. Conversa sem mensagem não aparece para ninguém (#210).
+  const [comMensagem, setComMensagem] = useState<Set<number>>(new Set());
+  const comMensagemRef = useRef(comMensagem);
+  comMensagemRef.current = comMensagem;
+  // "Conversar" na tela do item: rascunho até a primeira mensagem (só existe nesta tela).
+  const [rascunho, setRascunho] = useState<Conversa | null>(null);
+  const [abrirRascunhoCom, setAbrirRascunhoCom] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [queryError, setQueryError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -261,7 +273,11 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
         : Promise.resolve({ data: [] }),
     ]);
 
-    conversasComMensagem.current = new Set((msgConvRes.data || []).map((m: any) => Number(m.idconversa)));
+    // Só cresce: uma leitura que chegue atrasada não esconde a conversa que acabou de ganhar mensagem.
+    const idsComMensagem = (msgConvRes.data || []).map((m: any) => Number(m.idconversa));
+    setComMensagem((prev) =>
+      idsComMensagem.every((id) => prev.has(id)) ? prev : new Set([...Array.from(prev), ...idsComMensagem])
+    );
     setConversas(
       convData.map((c: any) => ({
         ...c,
@@ -311,7 +327,7 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
       .on('postgres_changes', { event: '*', schema: 'public', table: 'conversa_item' }, () => load(true))
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'mensagem_conversa' }, (payload) => {
         const idconversa = Number((payload.new as any)?.idconversa);
-        if (!conversasComMensagem.current.has(idconversa)) load(true);
+        if (!comMensagemRef.current.has(idconversa)) load(true);
       })
       .subscribe();
 
@@ -380,6 +396,8 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
     setCanalModeracao({ idusuario: Number(targetUserIdStr), nome });
   }, [profile?.id]);
 
+  const visiveis = useMemo(() => conversasVisiveis(conversas, comMensagem, rascunho), [conversas, comMensagem, rascunho]);
+
   // Sincroniza solicitacoes da conversa aberta quando o estado global muda
   useEffect(() => {
     if (!selectedConversa || !profile?.id) return;
@@ -390,15 +408,18 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
         : s.idlocatario === profile.id && s.idlocador === otherId
     );
     const sorted = [...filtered].sort((a, b) => a.idsolicitacao - b.idsolicitacao);
-    const convs = conversas
+    const convs = visiveis
       .filter((c) =>
         myRole === 'locador'
           ? c.idlocador === profile.id && c.idinteressado === otherId
           : c.idinteressado === profile.id && c.idlocador === otherId
       )
-      .sort((a, b) => a.idconversa - b.idconversa);
+      .sort(maisAntigaPrimeiro);
     setSelectedConversa((prev) => (prev ? { ...prev, solicitacoes: sorted, conversas: convs } : null));
-  }, [solicitacoes, conversas]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [solicitacoes, visiveis]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Pelos ids: quando o rascunho vira a conversa real, a quantidade não muda.
+  const idsConversasDaTela = selectedConversa?.conversas.map((c) => c.idconversa).join(',');
 
   // ── Mensagens + Realtime ao abrir conversa ─────────────────────────────────
   // Junta as mensagens dos aluguéis (mensagem) e das conversas antes do aluguel
@@ -409,8 +430,12 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
       return;
     }
     const solIds = selectedConversa.solicitacoes.map((s) => s.idsolicitacao);
-    const convIds = selectedConversa.conversas.map((c) => c.idconversa);
-    if (solIds.length === 0 && convIds.length === 0) return;
+    // O rascunho ainda não existe no banco: não tem mensagem para buscar.
+    const convIds = selectedConversa.conversas.map((c) => c.idconversa).filter((id) => !ehRascunho(id));
+    if (solIds.length === 0 && convIds.length === 0) {
+      setMensagens([]);
+      return;
+    }
 
     Promise.all([
       solIds.length > 0
@@ -468,7 +493,7 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
     selectedConversa?.otherId,
     selectedConversa?.myRole,
     selectedConversa?.solicitacoes.length,
-    selectedConversa?.conversas.length,
+    idsConversasDaTela,
   ]);
 
   useEffect(() => {
@@ -476,29 +501,21 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
   }, [mensagens]);
 
   // ── Agrupamentos por aba ────────────────────────────────────────────────────
-  // O anunciante só vê a conversa antes do aluguel depois da primeira mensagem
-  // (abrir a conversa sem escrever nada não aparece para ele).
+  // Nas duas abas só entram conversas com mensagem (#210); em Minhas
+  // Requisições entra também o rascunho aberto agora pela tela do item.
   const pedidos = useMemo(
-    () =>
-      profile?.id
-        ? groupByOther(
-            solicitacoes,
-            conversas.filter((c) => conversasComMensagem.current.has(c.idconversa)),
-            profile.id,
-            'locador'
-          )
-        : [],
-    [solicitacoes, conversas, profile?.id]
+    () => (profile?.id ? groupByOther(solicitacoes, visiveis, profile.id, 'locador') : []),
+    [solicitacoes, visiveis, profile?.id]
   );
 
   const requisicoes = useMemo(
-    () => (profile?.id ? groupByOther(solicitacoes, conversas, profile.id, 'locatario') : []),
-    [solicitacoes, conversas, profile?.id]
+    () => (profile?.id ? groupByOther(solicitacoes, visiveis, profile.id, 'locatario') : []),
+    [solicitacoes, visiveis, profile?.id]
   );
 
   const openConversa = (group: ConversaGroup) => {
     const sorted = [...group.solicitacoes].sort((a, b) => a.idsolicitacao - b.idsolicitacao);
-    const convs = [...group.conversas].sort((a, b) => a.idconversa - b.idconversa);
+    const convs = [...group.conversas].sort(maisAntigaPrimeiro);
     setSelectedConversa({
       otherId: group.otherId,
       otherUser: group.otherUser,
@@ -513,20 +530,33 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
     setPerfilAberto(null);
   };
 
-  // Abre a conversa criada pelo botão "Conversar" da tela do item.
+  // Botão "Conversar" da tela do item (#210): abre a conversa sem criar nada no
+  // banco. Se já existe conversa com mensagem sobre o item, abre essa.
   useEffect(() => {
-    const alvo = Number(sessionStorage.getItem(CHAVE_ABRIR_CONVERSA));
-    if (!alvo || loading || !profile?.id) return;
-    const conversa = conversas.find((c) => c.idconversa === alvo);
-    if (!conversa) return;
-    sessionStorage.removeItem(CHAVE_ABRIR_CONVERSA);
-    const souInteressado = conversa.idinteressado === profile.id;
-    const outro = souInteressado ? conversa.idlocador : conversa.idinteressado;
-    const grupo = (souInteressado ? requisicoes : pedidos).find((g) => g.otherId === outro);
+    if (loading || !profile?.id) return;
+    const bruto = sessionStorage.getItem(CHAVE_NOVA_CONVERSA);
+    if (!bruto) return;
+    sessionStorage.removeItem(CHAVE_NOVA_CONVERSA);
+    const nova = lerNovaConversa(bruto);
+    if (!nova || nova.idlocador === profile.id) return;
+    setRascunho(criarRascunho(nova, profile.id));
+    setActiveTab('requisicoes');
+    setAbrirRascunhoCom(nova.idlocador);
+  }, [loading, profile?.id]);
+
+  useEffect(() => {
+    if (abrirRascunhoCom === null) return;
+    const grupo = requisicoes.find((g) => g.otherId === abrirRascunhoCom);
     if (!grupo) return;
-    setActiveTab(souInteressado ? 'requisicoes' : 'pedidos');
+    setAbrirRascunhoCom(null);
     openConversa(grupo);
-  }, [loading, conversas, pedidos, requisicoes, profile?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [abrirRascunhoCom, requisicoes]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Saiu da conversa sem enviar nada: o rascunho some.
+  const conversaFechada = selectedConversa === null;
+  useEffect(() => {
+    if (conversaFechada && abrirRascunhoCom === null) setRascunho(null);
+  }, [conversaFechada]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Abre a conversa do aluguel escolhido na tela Histórico ("Abrir conversa").
   useEffect(() => {
@@ -871,7 +901,7 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
     const texto = msgInput.trim();
     if (!texto || !selectedConversa || !profile?.id || sendingMsg) return;
 
-    const destino = destinoDaMensagem(selectedConversa.solicitacoes, selectedConversa.conversas);
+    let destino: DestinoMensagem = destinoDaMensagem(selectedConversa.solicitacoes, selectedConversa.conversas);
     if (!destino) return;
 
     const textoCensurado = censurarTexto(texto);
@@ -879,6 +909,24 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
     setActionError(null);
     setActionSuccess(null);
     setMsgInput('');
+
+    // Primeira mensagem de uma conversa nova: só agora ela é criada no banco (#210).
+    let criouConversa = false;
+    if (destino.tipo === 'conversa' && ehRascunho(destino.idconversa)) {
+      const idRascunho = destino.idconversa;
+      const doRascunho = selectedConversa.conversas.find((c) => c.idconversa === idRascunho);
+      const aberta = doRascunho
+        ? await abrirConversaItem(doRascunho.iditem)
+        : ({ ok: false, mensagem: 'Não foi possível abrir a conversa.' } as const);
+      if (!aberta.ok) {
+        setMsgInput(texto);
+        setActionError(aberta.mensagem);
+        setSendingMsg(false);
+        return;
+      }
+      destino = { tipo: 'conversa', idconversa: aberta.idconversa };
+      criouConversa = true;
+    }
 
     const { data: novaMsg, error } =
       destino.tipo === 'aluguel'
@@ -894,7 +942,8 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
             .single();
 
     if (!error && destino.tipo === 'conversa') {
-      conversasComMensagem.current.add(destino.idconversa);
+      const idconversa = destino.idconversa;
+      setComMensagem((prev) => new Set(prev).add(idconversa));
     }
 
     if (error) {
@@ -902,6 +951,11 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
       setActionError(`Erro ao enviar mensagem: ${error.message}`);
     } else if (novaMsg) {
       setMensagens((prev) => ordenarMensagensCronologicamente([...prev, novaMsg as Mensagem]));
+    }
+    if (!error && criouConversa) {
+      // Traz a conversa real; ela toma o lugar do rascunho na tela.
+      await load(true);
+      setRascunho(null);
     }
     setSendingMsg(false);
   };
@@ -946,6 +1000,7 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
         <header className="flex-shrink-0 bg-white border-b border-gray-200 px-4 py-3 flex items-center gap-3">
           <button
             onClick={() => setSelectedConversa(null)}
+            aria-label="Voltar"
             className="p-2 hover:bg-gray-100 rounded-full"
           >
             <ArrowLeft className="w-5 h-5 text-gray-700" />
@@ -1050,6 +1105,7 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
           <div className="p-4 space-y-3">
             {convConversas.map((c) => {
               const aberta = conversaAberta(c);
+              const nova = ehRascunho(c.idconversa);
               return (
                 <div
                   key={`conversa-${c.idconversa}`}
@@ -1064,7 +1120,9 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
                     <div className="flex-1 min-w-0">
                       <p className="text-sm font-bold text-gray-900 truncate">{c.item?.nome}</p>
                       <p className="text-xs text-gray-500 mt-0.5">
-                        Conversa antes do aluguel · desde {new Date(c.criado_em).toLocaleDateString('pt-BR')}
+                        {nova
+                          ? 'Conversa antes do aluguel · nova'
+                          : `Conversa antes do aluguel · desde ${new Date(c.criado_em).toLocaleDateString('pt-BR')}`}
                       </p>
                     </div>
                     <span
@@ -1076,7 +1134,9 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
                     </span>
                   </div>
                   <p className="text-[11px] text-gray-500 mt-2">
-                    {aberta
+                    {nova
+                      ? 'Escreva sua dúvida abaixo. A conversa só fica no seu Chat depois que você enviar a primeira mensagem.'
+                      : aberta
                       ? myRole === 'locatario'
                         ? 'Tire suas dúvidas aqui. Para alugar, volte ao anúncio e toque em Solicitar.'
                         : 'Pergunta sobre o seu anúncio. Ainda não há pedido de aluguel.'
@@ -1573,6 +1633,7 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
           />
           <button
             onClick={handleSend}
+            aria-label="Enviar mensagem"
             disabled={!canChat || !msgInput.trim() || sendingMsg}
             className="w-10 h-10 bg-blue-600 rounded-full flex items-center justify-center text-white disabled:opacity-40 transition hover:bg-blue-700 flex-shrink-0"
           >

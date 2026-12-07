@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, CalendarDays, Package, Star } from 'lucide-react';
 import Cabecalho from './Cabecalho';
-import AvaliacoesUsuario from './AvaliacoesUsuario';
 import {
   AnuncioPublico, PerfilPublico as Perfil, carregarAnunciosAtivos, carregarPerfilPublico, membroDesdeTexto, tempoNoAlugApp,
 } from '../lib/perfilPublico';
@@ -18,6 +17,8 @@ type Estado =
  * Perfil público (#200), por cima da tela de onde foi aberto (Chat ou tela do
  * item). "Voltar" fecha e a pessoa continua onde estava. Não tem ícone na
  * barra inferior.
+ * Das avaliações mostra só o resumo (média e total), sem a lista de
+ * comentários (#210).
  */
 export default function PerfilPublico({
   idUsuario,
@@ -134,10 +135,6 @@ export default function PerfilPublico({
                   )}
                 </p>
               </div>
-            </section>
-
-            <section className="bg-white rounded-2xl border border-gray-200 p-5">
-              <AvaliacoesUsuario idUsuario={estado.perfil.id} />
             </section>
 
             <section className="bg-white rounded-2xl border border-gray-200 p-5" aria-label="Anúncios ativos">

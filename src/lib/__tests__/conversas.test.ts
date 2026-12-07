@@ -1,6 +1,15 @@
 import { supabase } from '../supabaseClient';
 import { ordenarMensagensCronologicamente } from '../chatMensagens';
-import { abrirConversaItem, agruparPorPessoa, ConversaItem, destinoDaMensagem } from '../conversas';
+import {
+  abrirConversaItem,
+  agruparPorPessoa,
+  ConversaItem,
+  conversasVisiveis,
+  criarRascunho,
+  destinoDaMensagem,
+  lerNovaConversa,
+  maisAntigaPrimeiro,
+} from '../conversas';
 
 // O Jest eleva o jest.mock para antes dos imports.
 jest.mock('../supabaseClient', () => ({
@@ -86,5 +95,36 @@ describe('Conversa antes do aluguel (#184)', () => {
       { idmensagem: 3, idconversa: 5, idremetente: 2, conteudo: 'Tem bateria extra?', criado_em: '2026-12-04T12:00:00.000Z' },
     ]);
     expect(juntas.map((m) => m.conteudo)).toEqual(['Tem bateria extra?', 'Pedido enviado']);
+  });
+
+  test('[AUT-147] conversa sem mensagem não aparece; o rascunho do "Conversar" entra até a primeira mensagem e recebe ela (#210)', () => {
+    const nova = lerNovaConversa(JSON.stringify({ iditem: 10, idlocador: 1, nomeItem: 'Furadeira', nomeLocador: 'Bruno' }));
+    expect(nova).toEqual({ iditem: 10, idlocador: 1, nomeItem: 'Furadeira', fotoItem: undefined, nomeLocador: 'Bruno', avatarLocador: undefined });
+    expect(lerNovaConversa('{"iditem":"x","idlocador":1}')).toBeNull();
+    expect(lerNovaConversa('não é json')).toBeNull();
+    expect(lerNovaConversa(null)).toBeNull();
+
+    const rascunho = { ...criarRascunho(nova!, 2, new Date('2026-12-07T12:00:00Z')) };
+    expect(rascunho).toMatchObject({ idconversa: -10, iditem: 10, idinteressado: 2, idlocador: 1, encerrada_em: null });
+
+    const vazia = conversa({ idconversa: 4, iditem: 11 });
+    const comPergunta = conversa({ idconversa: 3, iditem: 12 });
+    const comMensagem = new Set([3]);
+
+    // Vazia some (dos dois lados); com mensagem fica; o rascunho entra.
+    expect(conversasVisiveis([vazia, comPergunta], comMensagem, null).map((c) => c.idconversa)).toEqual([3]);
+    const comRascunho = conversasVisiveis<ConversaItem>([vazia, comPergunta], comMensagem, rascunho);
+    expect(comRascunho.map((c) => c.idconversa)).toEqual([3, -10]);
+
+    // A mensagem digitada vai para o rascunho (a conversa mais nova), não para a do outro item.
+    expect(destinoDaMensagem([], comRascunho)).toEqual({ tipo: 'conversa', idconversa: -10 });
+    expect([...comRascunho].sort(maisAntigaPrimeiro).map((c) => c.idconversa)).toEqual([3, -10]);
+    expect(agruparPorPessoa([], comRascunho, 2, 'locatario')[0].conversas.map((c) => c.idconversa)).toEqual([-10, 3]);
+
+    // Já existe conversa aberta com mensagem sobre o mesmo item: o rascunho não entra.
+    const jaTem = conversa({ idconversa: 8, iditem: 10 });
+    expect(conversasVisiveis<ConversaItem>([jaTem], new Set([8]), rascunho).map((c) => c.idconversa)).toEqual([8]);
+    // A que existe sem mensagem (de antes da mudança) não conta: entra o rascunho.
+    expect(conversasVisiveis<ConversaItem>([jaTem], new Set(), rascunho).map((c) => c.idconversa)).toEqual([-10]);
   });
 });
