@@ -17,7 +17,8 @@ describe('Termos de Uso (RF047)', () => {
     // Sem perfil quem decide é a tela de completar o perfil.
     expect(precisaAceitarTermos(null)).toBe(false);
     expect(precisaAceitarTermos({ aceite_termos_versao: null })).toBe(true);
-    expect(precisaAceitarTermos({})).toBe(true);
+    // Banco ainda sem a migração 20261215: a coluna não vem no perfil.
+    expect(precisaAceitarTermos({})).toBe(false);
     expect(precisaAceitarTermos({ aceite_termos_versao: '2026-11-v0' })).toBe(true);
     expect(precisaAceitarTermos({ aceite_termos_versao: VERSAO_TERMOS })).toBe(false);
   });

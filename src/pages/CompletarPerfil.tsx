@@ -5,6 +5,7 @@ import { maskCPF, maskPhone, maskDate, maskCEP, validateCPF } from '../lib/valid
 import { useAuth } from '../contexts/AuthContext';
 import { Loader2, LogOut } from 'lucide-react';
 import { LIMITES_TEXTO } from '../lib/limites';
+import { VERSAO_TERMOS } from '../lib/termos';
 
 const UFS = ['AC','AL','AP','AM','BA','CE','DF','ES','GO','MA','MT','MS','MG','PA','PB','PR','PE','PI','RJ','RN','RS','RO','RR','SC','SP','SE','TO'];
 
@@ -133,7 +134,14 @@ export default function CompletarPerfil() {
     };
     const salvar = (dados: object) => supabase.from('users').upsert([dados], { onConflict: 'auth_id' });
     // o banco grava a hora dele no lugar da enviada
-    let { error: dbError } = await salvar({ ...perfil, aceite_privacidade_em: new Date().toISOString() });
+    const agora = new Date().toISOString();
+    const comPrivacidade = { ...perfil, aceite_privacidade_em: agora };
+    // A caixa aceita também os Termos de Uso; o banco só aceita a versão vigente.
+    let { error: dbError } = await salvar({
+      ...comPrivacidade, aceite_termos_em: agora, aceite_termos_versao: VERSAO_TERMOS,
+    });
+    // Banco ainda sem a migração 20261215: as colunas dos Termos não existem.
+    if (dbError?.code === 'PGRST204') ({ error: dbError } = await salvar(comPrivacidade));
     // Banco ainda sem a migração 20261130: a coluna do aceite não existe.
     if (dbError?.code === 'PGRST204') ({ error: dbError } = await salvar(perfil));
 

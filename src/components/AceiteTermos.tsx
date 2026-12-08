@@ -18,14 +18,18 @@ export default function AceiteTermos({ onAceito, onSair }: Props) {
   const continuar = async () => {
     setSalvando(true);
     setErro('');
-    const resultado = await aceitarTermos();
-    if (!resultado.ok) {
-      setErro(resultado.erro);
+    try {
+      const resultado = await aceitarTermos();
+      if (!resultado.ok) {
+        setErro(resultado.erro);
+        return;
+      }
+      await onAceito();
+    } catch {
+      setErro('Não foi possível registrar o aceite. Tente novamente.');
+    } finally {
       setSalvando(false);
-      return;
     }
-    await onAceito();
-    setSalvando(false);
   };
 
   return (

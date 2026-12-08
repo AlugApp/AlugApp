@@ -10,11 +10,15 @@ export const VERSAO_TERMOS = '2026-12-v1';
 
 export const URL_TERMOS = 'https://alugapp.vercel.app/termos-de-uso.html';
 
-/** Sem perfil quem decide é a tela de completar o perfil, não esta. */
+/**
+ * Sem perfil quem decide é a tela de completar o perfil, não esta. Coluna
+ * ausente (undefined: banco ainda sem a migração 20261215) não bloqueia
+ * ninguém; só null ou outra versão pedem o aceite.
+ */
 export function precisaAceitarTermos(
   profile: Pick<UserProfile, 'aceite_termos_versao'> | null,
 ): boolean {
-  if (!profile) return false;
+  if (!profile || profile.aceite_termos_versao === undefined) return false;
   return profile.aceite_termos_versao !== VERSAO_TERMOS;
 }
 

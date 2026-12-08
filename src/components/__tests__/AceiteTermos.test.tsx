@@ -33,4 +33,31 @@ describe('Tela de aceite dos Termos de Uso (RF047)', () => {
     await waitFor(() => expect(onAceito).toHaveBeenCalledTimes(1));
     expect(aceitar).toHaveBeenCalledTimes(1);
   });
+
+  test('[AUT-152] erro no aceite aparece na tela, não chama onAceito e libera o botão', async () => {
+    aceitar.mockResolvedValue({ ok: false, erro: 'Não foi possível registrar o aceite. Tente novamente.' });
+    const onAceito = jest.fn();
+    render(<AceiteTermos onAceito={onAceito} />);
+
+    fireEvent.click(screen.getByRole('checkbox', { name: /Li e aceito os Termos de Uso/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Continuar' }));
+
+    expect(await screen.findByRole('alert'))
+      .toHaveTextContent('Não foi possível registrar o aceite. Tente novamente.');
+    expect(onAceito).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Continuar' })).toBeEnabled();
+  });
+
+  test('[AUT-152] se recarregar o perfil falhar, mostra o erro e o botão volta a funcionar', async () => {
+    aceitar.mockResolvedValue({ ok: true });
+    const onAceito = jest.fn().mockRejectedValue(new Error('rede'));
+    render(<AceiteTermos onAceito={onAceito} />);
+
+    fireEvent.click(screen.getByRole('checkbox', { name: /Li e aceito os Termos de Uso/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Continuar' }));
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Continuar' })).toBeEnabled());
+    expect(screen.getByRole('alert')).toHaveTextContent('Não foi possível registrar o aceite. Tente novamente.');
+    expect(onAceito).toHaveBeenCalledTimes(1);
+  });
 });

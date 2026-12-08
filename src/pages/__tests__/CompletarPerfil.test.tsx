@@ -1,0 +1,69 @@
+import React from 'react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+
+const mockUpsert = jest.fn();
+jest.mock('../../lib/supabaseClient', () => ({
+  supabase: {
+    rpc: jest.fn(),
+    from: jest.fn(),
+    auth: { signOut: jest.fn() },
+  },
+}));
+
+const mockRefreshProfile = jest.fn();
+jest.mock('../../contexts/AuthContext', () => ({
+  useAuth: () => ({
+    user: { id: 'uuid-ana', email: 'ana@exemplo.com', user_metadata: { full_name: 'Ana Souza' } },
+    refreshProfile: mockRefreshProfile,
+  }),
+}));
+
+import CompletarPerfil from '../CompletarPerfil';
+import { supabase } from '../../lib/supabaseClient';
+
+const preencher = (container: HTMLElement) => {
+  const campo = (nome: string, valor: string) =>
+    fireEvent.change(container.querySelector(`[name="${nome}"]`) as Element, { target: { name: nome, value: valor } });
+  campo('cpf', '52998224725');
+  campo('phone', '11987654321');
+  campo('birthDate', '01011990');
+  campo('gender', 'female');
+  campo('rua', 'Rua A');
+  campo('numero', '10');
+  campo('bairro', 'Centro');
+  campo('cidade', 'São Paulo');
+  campo('estado', 'SP');
+  campo('cep', '01001000');
+  fireEvent.click(screen.getByRole('checkbox'));
+};
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  (supabase.rpc as jest.Mock).mockResolvedValue({ data: false, error: null });
+  (supabase.from as jest.Mock).mockReturnValue({ upsert: mockUpsert });
+  mockRefreshProfile.mockResolvedValue(undefined);
+  global.fetch = jest.fn(() => Promise.resolve({ json: () => Promise.resolve({ erro: true }) })) as any;
+});
+
+// RF047 — Termos de Uso versionados com aceite obrigatório
+describe('Completar perfil do login Google (RF047)', () => {
+  test('[AUT-151] grava o aceite da versão vigente dos Termos e, sem a migração, repete sem ele', async () => {
+    mockUpsert
+      .mockResolvedValueOnce({ error: { code: 'PGRST204', message: 'coluna não existe' } })
+      .mockResolvedValueOnce({ error: null });
+    const { container } = render(<CompletarPerfil />);
+    preencher(container);
+    fireEvent.click(screen.getByRole('button', { name: 'CONCLUIR CADASTRO' }));
+
+    await waitFor(() => expect(mockRefreshProfile).toHaveBeenCalled());
+    const [[primeira], [segunda]] = mockUpsert.mock.calls.map(([linhas]) => linhas);
+    expect(primeira).toEqual(expect.objectContaining({
+      auth_id: 'uuid-ana',
+      aceite_termos_versao: '2026-12-v1',
+      aceite_termos_em: expect.any(String),
+      aceite_privacidade_em: expect.any(String),
+    }));
+    expect(segunda).not.toHaveProperty('aceite_termos_versao');
+    expect(segunda).toHaveProperty('aceite_privacidade_em');
+  });
+});
