@@ -1,6 +1,6 @@
 import { corsHeaders, createServiceClient, jsonResponse } from "../_shared/mp.ts";
 import { usuarioDaRequisicao } from "../_shared/auth.ts";
-import { ehErroDeRegra } from "../_shared/evidencia_regras.ts";
+import { ehErroDeRegra, MENSAGEM_FORMATO_ARQUIVO } from "../_shared/evidencia_regras.ts";
 import { BUCKET_EVIDENCIAS } from "../_shared/evidencia_servidor.ts";
 
 // Começa uma prova: o banco confere participante, papel, etapa e versão do contrato,
@@ -43,10 +43,8 @@ Deno.serve(async (req) => {
       return jsonResponse({ error: "Tipo de prova inválido." }, 400);
     }
     if (extensao !== undefined && extensao !== null && !EXTENSOES[tipo].includes(String(extensao))) {
-      return jsonResponse(
-        { error: tipo === "foto" ? "Formato de foto não aceito." : "Formato de vídeo não aceito." },
-        400,
-      );
+      // Mesma mensagem de evidencia_iniciar_server.
+      return jsonResponse({ error: MENSAGEM_FORMATO_ARQUIVO }, 400);
     }
 
     const params: Record<string, unknown> = {

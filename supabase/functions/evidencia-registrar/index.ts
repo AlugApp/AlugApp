@@ -2,8 +2,11 @@ import { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.57.4";
 import { corsHeaders, createServiceClient, jsonResponse } from "../_shared/mp.ts";
 import { usuarioDaRequisicao } from "../_shared/auth.ts";
 import {
-  ehErroDeRegra,
+  assinaturaConfere,
   ehIdProva,
+  ehObjetoNaoEncontrado,
+  ehRecusaDoRegistro,
+  MENSAGEM_FORMATO_ARQUIVO,
   MENSAGEM_PRAZO_VENCIDO,
   mimeBase,
   paraHex,
@@ -13,12 +16,14 @@ import {
 } from "../_shared/evidencia_regras.ts";
 import { apagarArquivosProva, BUCKET_EVIDENCIAS, carimbarProva } from "../_shared/evidencia_servidor.ts";
 
-// Registra uma prova já enviada para a URL assinada: baixa o arquivo, confere tipo e
-// tamanho, calcula o SHA-256 e grava com evidencia_registrar_server (horário do
-// servidor; o banco recusa depois de 15 min da emissão do desafio). Depois pede o
-// carimbo de tempo; se a TSA falhar, a prova vale assim mesmo (carimbo: false).
+// Registra uma prova já enviada para a URL assinada: baixa o arquivo, confere tipo,
+// tamanho e a assinatura dos bytes, calcula o SHA-256 e grava com
+// evidencia_registrar_server (horário do servidor; o banco recusa depois de 15 min da
+// emissão do desafio). Depois pede o carimbo de tempo; se a TSA falhar, a prova vale
+// assim mesmo (carimbo: false).
 // Body: { id } → 200 { sha256, registrado_em, carimbo }; prova ou arquivo ausente → 404;
-// arquivo inválido ou prazo vencido → apaga o arquivo e responde 422 { error }.
+// arquivo inválido, prazo vencido ou recusa do registro → apaga o arquivo e responde
+// 422 { error }; outras falhas → 500 e o arquivo fica.
 
 // Pré-conferência do prazo só para não baixar à toa um arquivo que o banco vai recusar.
 // Quem decide é o banco (mesmo relógio de desafio_emitido_em); a folga evita recusar
@@ -91,7 +96,11 @@ Deno.serve(async (req) => {
       .from(BUCKET_EVIDENCIAS)
       .download(prova.caminho);
     if (downloadErr || !arquivo) {
-      return jsonResponse({ error: "Arquivo da prova não encontrado. Envie de novo." }, 404);
+      if (!downloadErr || ehObjetoNaoEncontrado(downloadErr)) {
+        return jsonResponse({ error: "Arquivo da prova não encontrado. Envie de novo." }, 404);
+      }
+      console.error("evidencia-registrar: download falhou", downloadErr.name ?? "");
+      return jsonResponse({ error: "Erro interno ao registrar a prova" }, 500);
     }
 
     const erroArquivo = validarArquivoProva(prova.tipo, arquivo.type, arquivo.size);
@@ -100,7 +109,14 @@ Deno.serve(async (req) => {
       return jsonResponse({ error: erroArquivo }, 422);
     }
 
-    const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", await arquivo.arrayBuffer()));
+    // O Content-Type do upload é só declarado: os bytes precisam ser do formato.
+    const bytes = new Uint8Array(await arquivo.arrayBuffer());
+    if (!assinaturaConfere(arquivo.type, bytes)) {
+      await apagarArquivosProva(service, [prova.caminho]);
+      return jsonResponse({ error: MENSAGEM_FORMATO_ARQUIVO }, 422);
+    }
+
+    const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
     const sha256 = paraHex(hash);
 
     const { data: registro, error: registroErr } = await service.rpc("evidencia_registrar_server", {
@@ -112,25 +128,34 @@ Deno.serve(async (req) => {
 
     if (registroErr) {
       // Outra chamada pode ter registrado a mesma prova ao mesmo tempo: o arquivo fica.
+      // A releitura é segura porque evidencia_registrar_server trava a linha
+      // (select ... for update) antes de qualquer checagem: a chamada que perdeu espera
+      // a outra terminar e só então recusa com 'Esta prova já foi registrada.', então
+      // aqui a linha já aparece registrada.
       const atual = await lerProva(service, id);
       if (atual?.registrado_em) return respostaJaRegistrada(atual);
 
-      if (ehErroDeRegra(registroErr.code)) {
-        // Recusada pelo banco (prazo vencido, arquivo fora do limite, etapa que mudou):
+      if (ehRecusaDoRegistro(registroErr.code)) {
+        // Recusada pelo registro (prazo vencido, formato, tamanho, prova inexistente):
         // esta prova não será registrada; o arquivo sai e a pessoa grava de novo.
         await apagarArquivosProva(service, [prova.caminho]);
         return jsonResponse({ error: registroErr.message }, 422);
       }
-      // Falha do banco: o arquivo fica para a pessoa tentar de novo dentro do prazo.
+      // Qualquer outra falha: o arquivo fica para a pessoa tentar de novo dentro do prazo.
       console.error("evidencia-registrar: evidencia_registrar_server falhou", registroErr.code ?? "");
       return jsonResponse({ error: "Erro interno ao registrar a prova" }, 500);
     }
 
+    // Já registrada: uma falha daqui em diante não pode virar erro para o app.
     let registradoEm = typeof (registro as { registrado_em?: unknown } | null)?.registrado_em === "string"
       ? (registro as { registrado_em: string }).registrado_em
       : null;
     if (!registradoEm) {
-      registradoEm = (await lerProva(service, id))?.registrado_em ?? null;
+      try {
+        registradoEm = (await lerProva(service, id))?.registrado_em ?? null;
+      } catch {
+        registradoEm = null;
+      }
     }
 
     const carimbo = await carimbarProva(service, id, hash);
