@@ -42,6 +42,18 @@ export function dentroDaJanela(desafioEmitidoEm: string, agora: Date): boolean {
   return passou >= 0 && passou <= LIMITES_PROVA.janelaMs;
 }
 
+/**
+ * true só quando `agora` já passou da janela de 15 min mais `folgaMs`. Data ilegível
+ * → false (quem decide é o banco). Serve à Edge Function para não baixar à toa um
+ * arquivo que o banco vai recusar; a folga cobre a diferença entre os relógios.
+ */
+export function prazoVencido(desafioEmitidoEm: string, agora: Date, folgaMs = 0): boolean {
+  const emitido = Date.parse(normalizarTimestamp(desafioEmitidoEm));
+  const instante = agora.getTime();
+  if (!Number.isFinite(emitido) || !Number.isFinite(instante)) return false;
+  return instante - emitido > LIMITES_PROVA.janelaMs + folgaMs;
+}
+
 // O PostgREST devolve timestamptz em ISO 8601; o formato de texto do Postgres
 // ('2026-12-08 10:00:00.123456+00') também é aceito.
 function normalizarTimestamp(valor: string): string {
@@ -131,6 +143,17 @@ export function paraHex(bytes: Uint8Array): string {
     hex += (bytes[i] < 16 ? '0' : '') + bytes[i].toString(16);
   }
   return hex;
+}
+
+/** Hexadecimal (como o sha256 gravado) em bytes; null se não for hexadecimal válido. */
+export function deHex(hex: string): Uint8Array | null {
+  const limpo = String(hex ?? '');
+  if (limpo.length % 2 !== 0 || !/^[0-9a-fA-F]*$/.test(limpo)) return null;
+  const bytes = new Uint8Array(limpo.length / 2);
+  for (let i = 0; i < bytes.length; i++) {
+    bytes[i] = parseInt(limpo.slice(i * 2, i * 2 + 2), 16);
+  }
+  return bytes;
 }
 
 const ALFABETO_BASE64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';

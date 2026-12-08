@@ -3,6 +3,7 @@
 import {
   LIMITES_PROVA,
   MENSAGEM_PRAZO_VENCIDO,
+  deHex,
   dentroDaJanela,
   ehErroDeRegra,
   ehIdProva,
@@ -11,6 +12,7 @@ import {
   montarPedidoTsa,
   paraBase64,
   paraHex,
+  prazoVencido,
   respostaTsaConcedida,
   validarArquivoProva,
 } from '../../../supabase/functions/_shared/evidencia_regras';
@@ -54,6 +56,15 @@ describe('Regras das provas (Edge Functions)', () => {
     expect(dentroDaJanela('2026-12-08 10:00:00.123456+00', new Date('2026-12-08T10:14:59Z'))).toBe(true);
     expect(dentroDaJanela('não é data', new Date('2026-12-08T10:00:00Z'))).toBe(false);
     expect(MENSAGEM_PRAZO_VENCIDO).toBe('O tempo para enviar esta prova acabou. Grave de novo.');
+
+    // Pré-conferência da Edge Function: só "vencido" depois da janela (+ folga do relógio).
+    expect(prazoVencido(emitido, new Date('2026-12-08T10:15:00Z'))).toBe(false);
+    expect(prazoVencido(emitido, new Date('2026-12-08T10:15:01Z'))).toBe(true);
+    expect(prazoVencido(emitido, new Date('2026-12-08T10:15:04Z'), 5000)).toBe(false);
+    expect(prazoVencido(emitido, new Date('2026-12-08T10:15:06Z'), 5000)).toBe(true);
+    expect(prazoVencido(emitido, new Date('2026-12-08T09:59:00Z'))).toBe(false);
+    expect(prazoVencido('2026-12-08T10:00:00.123456+00:00', new Date('2026-12-08T10:20:00Z'))).toBe(true);
+    expect(prazoVencido('não é data', new Date('2027-01-01T00:00:00Z'))).toBe(false);
   });
 
   test('[AUT-185] pedido RFC 3161 em DER para SHA-256', () => {
@@ -98,6 +109,11 @@ describe('Regras das provas (Edge Functions)', () => {
 
   test('ajudantes das Edge Functions: hex, base64, id da prova e erro de regra do banco', () => {
     expect(paraHex(bytes(0x00, 0x0f, 0xff))).toBe('000fff');
+    expect(Array.from(deHex('000fFF') as Uint8Array)).toEqual([0x00, 0x0f, 0xff]);
+    const hash = new Uint8Array(32).fill(0xab);
+    expect(Array.from(deHex(paraHex(hash)) as Uint8Array)).toEqual(Array.from(hash));
+    expect(deHex('abc')).toBeNull();
+    expect(deHex('zz')).toBeNull();
 
     const amostras = [bytes(), bytes(0x4d), bytes(0x4d, 0x61), bytes(0x4d, 0x61, 0x6e), bytes(0, 255, 128, 7, 9)];
     for (const amostra of amostras) {
