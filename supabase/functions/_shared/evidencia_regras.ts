@@ -188,6 +188,33 @@ export function gerarCodigoDesafio(aleatorio: () => number): string {
   return String(Number.isFinite(n) ? n : 0).padStart(4, '0');
 }
 
+export const MENSAGEM_FORMATO_ARQUIVO = 'Formato de arquivo não aceito.';
+
+/**
+ * true se os primeiros bytes são do formato declarado (o Content-Type do upload
+ * é só declarado por quem envia): JPEG `FF D8 FF`; WebM `1A 45 DF A3` (EBML);
+ * MP4 `ftyp` nos bytes 4 a 7. Outro MIME → false.
+ */
+export function assinaturaConfere(mime: string, bytes: Uint8Array): boolean {
+  const comeca = (inicio: number, esperado: number[]) => {
+    if (!bytes || bytes.length < inicio + esperado.length) return false;
+    for (let i = 0; i < esperado.length; i++) {
+      if (bytes[inicio + i] !== esperado[i]) return false;
+    }
+    return true;
+  };
+  switch (mimeBase(mime)) {
+    case 'image/jpeg':
+      return comeca(0, [0xff, 0xd8, 0xff]);
+    case 'video/webm':
+      return comeca(0, [0x1a, 0x45, 0xdf, 0xa3]);
+    case 'video/mp4':
+      return comeca(4, [0x66, 0x74, 0x79, 0x70]);
+    default:
+      return false;
+  }
+}
+
 /** true se o valor tem o formato de um uuid (id de uma prova). */
 export function ehIdProva(valor: unknown): valor is string {
   return typeof valor === 'string' &&
@@ -196,11 +223,35 @@ export function ehIdProva(valor: unknown): valor is string {
 
 /**
  * true se o erro do banco é uma regra recusando o pedido (raise exception com
- * mensagem para a pessoa), pelos códigos usados nas funções do projeto: P0xxx, 22xxx,
- * 23xxx, 42501 e 55000. Falhas de conexão, de função ausente (PGRST…) e afins ficam
- * de fora e viram erro interno.
+ * mensagem para a pessoa). As funções das provas (20261221_evidencias) usam 22023,
+ * 42501 e P0002; P0001 é o código padrão de raise exception. Falhas de conexão, de
+ * função ausente (PGRST…), de constraint e afins ficam de fora e viram erro interno.
  */
 export function ehErroDeRegra(codigo: unknown): boolean {
-  if (typeof codigo !== 'string') return false;
-  return /^(P0|22|23)[0-9A-Z]{3}$/.test(codigo) || codigo === '42501' || codigo === '55000';
+  return codigo === '22023' || codigo === '42501' || codigo === 'P0002' || codigo === 'P0001';
+}
+
+/**
+ * true se o erro de evidencia_registrar_server é a recusa da própria prova
+ * (22023: já registrada, prazo, formato, tamanho, hash; P0002: prova não
+ * encontrada). Só nesse caso a Edge Function apaga o arquivo enviado; qualquer
+ * outro erro mantém o arquivo para a pessoa tentar de novo.
+ */
+export function ehRecusaDoRegistro(codigo: unknown): boolean {
+  return codigo === '22023' || codigo === 'P0002';
+}
+
+/**
+ * true se o erro do Storage (StorageApiError) é "objeto não encontrado": status
+ * HTTP 400 ou 404 com statusCode '404', código NoSuchKey/not_found ou mensagem
+ * "not found". Outros erros (rede, permissão, 5xx) → false.
+ */
+export function ehObjetoNaoEncontrado(erro: unknown): boolean {
+  if (!erro || typeof erro !== 'object') return false;
+  const e = erro as { status?: unknown; statusCode?: unknown; error?: unknown; message?: unknown };
+  const status = Number(e.status);
+  if (status !== 400 && status !== 404) return false;
+  if (String(e.statusCode ?? '') === '404') return true;
+  const texto = `${String(e.statusCode ?? '')} ${String(e.error ?? '')} ${String(e.message ?? '')}`;
+  return /not[_ ]?found|NoSuchKey/i.test(texto);
 }

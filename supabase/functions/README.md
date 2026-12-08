@@ -58,11 +58,11 @@ Foto e vídeo de entrega, recebimento, devolução e provas extras, em aluguéis
 | Função | JWT Usuário | Quem chama | Descrição |
 | :--- | :---: | :--- | :--- |
 | `evidencia-iniciar` | Sim | App | `{ idsolicitacao, momento, tipo: 'foto'\|'video', extensao?: 'jpg'\|'webm'\|'mp4' }` → `evidencia_iniciar_server` cria a prova (com o código de 4 dígitos, no vídeo) → `200 { id, codigo, path, token }` (`createSignedUploadUrl` do caminho, **sem upsert**). Recusa do banco → `409 { error }` com a mensagem do banco. |
-| `evidencia-registrar` | Sim | App | `{ id }` → baixa o arquivo, confere tipo e tamanho (foto JPEG até 5 MB; vídeo WebM ou MP4 até 10 MB), calcula o SHA-256 e chama `evidencia_registrar_server` (horário do servidor) → `200 { sha256, registrado_em, carimbo }`. Depois pede o carimbo RFC 3161; se a TSA falhar, a prova vale assim mesmo (`carimbo: false`). Prova de outra pessoa ou inexistente → `404`; arquivo que não chegou → `404` (pode enviar de novo); arquivo inválido, prazo de 15 min vencido ou recusa do banco → apaga o arquivo e responde `422 { error }`. Prova já registrada → `200` com o registro (pedido repetido). |
-| `evidencia-url` | Sim | App | `{ id }` → `evidencia_caminho_para_leitura` → `200 { url }` (URL assinada de leitura, 300 s) ou `403`; arquivo já apagado → `404`. |
+| `evidencia-registrar` | Sim | App | `{ id }` → baixa o arquivo, confere tipo e tamanho (foto JPEG até 5 MB; vídeo WebM ou MP4 até 10 MB) e a assinatura dos bytes (JPEG `FF D8 FF`, WebM `1A 45 DF A3`, MP4 `ftyp`), calcula o SHA-256 e chama `evidencia_registrar_server` (horário do servidor) → `200 { sha256, registrado_em, carimbo }`. Depois pede o carimbo RFC 3161; se a TSA falhar, a prova vale assim mesmo (`carimbo: false`). Prova de outra pessoa ou inexistente → `404`; arquivo que não chegou (objeto não encontrado no Storage) → `404` (pode enviar de novo); arquivo inválido ("Formato de arquivo não aceito." quando os bytes não são do formato), prazo de 15 min vencido ou recusa do registro (errcode `22023`/`P0002`) → apaga o arquivo e responde `422 { error }`. Prova já registrada → `200` com o registro (pedido repetido). |
+| `evidencia-url` | Sim | App | `{ id }` → `evidencia_caminho_para_leitura` → `200 { url }` (URL assinada de leitura, 300 s) ou `403` (não é parte do aluguel, prova não registrada ou arquivo já apagado); objeto ausente no Storage → `404`. |
 | `evidencias-manutencao` | Interno (`x-internal-secret`) | pg_cron | `{ acao }` → `200 { processados }`. `tsa`: carimbo das provas registradas sem carimbo (até 50 por vez). `apagar`: `evidencias_para_apagar(100)`, apaga os arquivos do Storage e marca `arquivo_apagado_em` (as linhas ficam). `limpar_pendentes`: provas iniciadas e nunca registradas há mais de 1 dia (até 100 por vez): apaga o arquivo, se existir, e a linha. |
 
-Respostas de erro: `401` sem sessão; `403` conta bloqueada ("Sua conta está bloqueada. Fale com o suporte do AlugApp."); `400` corpo inválido; `500` falha interna (o arquivo enviado fica, e a pessoa pode tentar de novo dentro dos 15 min).
+Respostas de erro: `401` sem sessão; `403` conta bloqueada ("Sua conta está bloqueada. Fale com o suporte do AlugApp."); `400` corpo inválido; `500` falha interna, inclusive erro do Storage que não é "objeto não encontrado" e erro do banco fora das recusas de regra (o arquivo enviado fica, e a pessoa pode tentar de novo dentro dos 15 min).
 
 O envio não aceita upsert: um segundo envio para o mesmo caminho é recusado pelo Storage ("already exists"). Se isso acontecer depois de um envio que caiu, o arquivo já chegou: seguir para `evidencia-registrar`.
 
@@ -75,7 +75,7 @@ Publicar com a pasta `_shared` inteira. Nenhuma delas muda `mp.ts` nem `split.ts
 
 ## Secrets
 
-- `TSA_URL` (opcional): padrão `https://freetsa.org/tsr`. Pedido `application/timestamp-query`, prazo de 5 s.
+- `TSA_URL` (opcional): ausente ou vazia usa `https://freetsa.org/tsr`. Pedido `application/timestamp-query`, prazo de 5 s.
 - `MP_WORKER_INTERNAL_SECRET` (já existe): reaproveitado por `evidencias-manutencao`.
 - `SUPABASE_URL`, `SUPABASE_ANON_KEY` e `SUPABASE_SERVICE_ROLE_KEY` vêm do próprio Supabase.
 

@@ -1,6 +1,6 @@
 import { corsHeaders, createServiceClient, jsonResponse } from "../_shared/mp.ts";
 import { usuarioDaRequisicao } from "../_shared/auth.ts";
-import { ehErroDeRegra, ehIdProva } from "../_shared/evidencia_regras.ts";
+import { ehErroDeRegra, ehIdProva, ehObjetoNaoEncontrado } from "../_shared/evidencia_regras.ts";
 import { BUCKET_EVIDENCIAS } from "../_shared/evidencia_servidor.ts";
 
 // Leitura de uma prova: o banco (evidencia_caminho_para_leitura) diz se quem pede pode
@@ -47,7 +47,11 @@ Deno.serve(async (req) => {
       .from(BUCKET_EVIDENCIAS)
       .createSignedUrl(caminho, VALIDADE_URL_LEITURA_S);
     if (urlErr || !assinada?.signedUrl) {
-      return jsonResponse({ error: "Arquivo da prova não encontrado." }, 404);
+      if (!urlErr || ehObjetoNaoEncontrado(urlErr)) {
+        return jsonResponse({ error: "Arquivo da prova não encontrado." }, 404);
+      }
+      console.error("evidencia-url: URL assinada não criada", urlErr.name ?? "");
+      return jsonResponse({ error: "Erro interno ao abrir a prova" }, 500);
     }
 
     return jsonResponse({ url: assinada.signedUrl });

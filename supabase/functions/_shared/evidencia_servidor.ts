@@ -20,7 +20,7 @@ export async function carimbarProva(
   id: string,
   sha256: Uint8Array,
 ): Promise<boolean> {
-  const tsaUrl = Deno.env.get("TSA_URL") ?? TSA_URL_PADRAO;
+  const tsaUrl = (Deno.env.get("TSA_URL") ?? "").trim() || TSA_URL_PADRAO;
   try {
     const pedido = montarPedidoTsa(sha256);
     // O prazo vale para a resposta inteira (cabeçalho e corpo).

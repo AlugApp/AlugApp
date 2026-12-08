@@ -2,11 +2,15 @@
 // que o servidor aplica ao registrar foto e vídeo.
 import {
   LIMITES_PROVA,
+  MENSAGEM_FORMATO_ARQUIVO,
   MENSAGEM_PRAZO_VENCIDO,
+  assinaturaConfere,
   deHex,
   dentroDaJanela,
   ehErroDeRegra,
   ehIdProva,
+  ehObjetoNaoEncontrado,
+  ehRecusaDoRegistro,
   gerarCodigoDesafio,
   mimeBase,
   montarPedidoTsa,
@@ -130,11 +134,51 @@ describe('Regras das provas (Edge Functions)', () => {
     expect(ehIdProva(42)).toBe(false);
 
     // Mensagens das regras (raise exception) chegam à pessoa; falhas do banco, não.
-    for (const codigo of ['P0001', 'P0002', '22023', '22001', '23505', '23514', '42501', '55000']) {
+    for (const codigo of ['P0001', 'P0002', '22023', '42501']) {
       expect(ehErroDeRegra(codigo)).toBe(true);
     }
-    for (const codigo of ['PGRST202', '42883', '08006', '57014', '40001', 'XX000', '', undefined, null]) {
+    for (const codigo of ['22001', '22P02', '23505', '55000', 'PGRST202', '42883', '08006', '57014', '40001', 'XX000', '', undefined, null]) {
       expect(ehErroDeRegra(codigo)).toBe(false);
     }
+
+    // Só a recusa do próprio registro (22023/P0002) apaga o arquivo enviado.
+    expect(ehRecusaDoRegistro('22023')).toBe(true);
+    expect(ehRecusaDoRegistro('P0002')).toBe(true);
+    for (const codigo of ['42501', '23505', 'P0001', 'PGRST202', '08006', '', undefined, null]) {
+      expect(ehRecusaDoRegistro(codigo)).toBe(false);
+    }
+
+    // Storage: 404 só para objeto não encontrado; o resto é falha interna.
+    expect(ehObjetoNaoEncontrado({ status: 400, statusCode: '404', message: 'Object not found' })).toBe(true);
+    expect(ehObjetoNaoEncontrado({ status: 404, statusCode: 'NoSuchKey', message: 'Object not found' })).toBe(true);
+    expect(ehObjetoNaoEncontrado({ status: 400, statusCode: '400', error: 'not_found', message: 'x' })).toBe(true);
+    expect(ehObjetoNaoEncontrado({ status: 404, statusCode: '404', message: 'HTTP 404 error' })).toBe(true);
+    expect(ehObjetoNaoEncontrado({ status: 400, statusCode: '403', message: 'invalid signature' })).toBe(false);
+    expect(ehObjetoNaoEncontrado({ status: 500, statusCode: '500', message: 'Object not found' })).toBe(false);
+    expect(ehObjetoNaoEncontrado({ name: 'StorageUnknownError', message: 'fetch failed' })).toBe(false);
+    expect(ehObjetoNaoEncontrado(null)).toBe(false);
+  });
+
+  test('confere a assinatura dos bytes com o formato declarado', () => {
+    const jpeg = bytes(0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10);
+    const webm = bytes(0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42);
+    const mp4 = bytes(0x00, 0x00, 0x00, 0x20, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d);
+    const png = bytes(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a);
+
+    expect(assinaturaConfere('image/jpeg', jpeg)).toBe(true);
+    expect(assinaturaConfere('video/webm', webm)).toBe(true);
+    expect(assinaturaConfere('video/webm;codecs=vp8,opus', webm)).toBe(true);
+    expect(assinaturaConfere('video/mp4', mp4)).toBe(true);
+
+    // Content-Type declarado não basta: os bytes precisam ser do formato.
+    expect(assinaturaConfere('image/jpeg', png)).toBe(false);
+    expect(assinaturaConfere('image/jpeg', webm)).toBe(false);
+    expect(assinaturaConfere('video/webm', mp4)).toBe(false);
+    expect(assinaturaConfere('video/mp4', webm)).toBe(false);
+    expect(assinaturaConfere('image/png', png)).toBe(false);
+    expect(assinaturaConfere('image/jpeg', bytes(0xff, 0xd8))).toBe(false);
+    expect(assinaturaConfere('video/mp4', bytes(0, 0, 0, 0x20, 0x66, 0x74, 0x79))).toBe(false);
+    expect(assinaturaConfere('video/webm', new Uint8Array(0))).toBe(false);
+    expect(MENSAGEM_FORMATO_ARQUIVO).toBe('Formato de arquivo não aceito.');
   });
 });
