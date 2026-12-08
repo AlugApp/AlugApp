@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Política de Privacidade — AlugApp</title>
-<meta name="description" content="Como o AlugApp coleta, usa, compartilha, guarda e protege os dados dos usuários, inclusive os do contrato de cada aluguel." />
+<meta name="description" content="Como o AlugApp coleta, usa, compartilha, guarda e protege os dados dos usuários, inclusive os do contrato e das provas de cada aluguel." />
 <link rel="icon" href="/Logo-AlugApp-Azul.ico" />
 <style>
   :root { --bg:#f7f9fc; --card:#fff; --text:#1f2937; --muted:#6b7280; --brand:#004AAD; --line:#e5e7eb; }
@@ -65,17 +65,19 @@
   <tr><td>Aluguéis e avaliações</td><td>Solicitações de aluguel, datas, status das transações, fotos do estado do item, notas e comentários de avaliação</td><td>Ao solicitar, aceitar, entregar, devolver ou avaliar um aluguel</td></tr>
   <tr><td>Contrato de cada aluguel</td><td>Texto do contrato aceito, que identifica as partes pelo nome e pelo id AlugApp (sem CPF), com o item, as datas e os valores (aluguel, valor de reposição e diária de atraso); data, hora e endereço IP de cada aceite; e o código SHA-256 do texto, que permite conferir depois que ele não mudou</td><td>Ao pedir um aluguel (locatário) e ao aceitar o pedido (locador)</td></tr>
   <tr><td>Anexo de identificação do contrato</td><td>Nome completo e CPF das duas partes, em duas versões: uma com parte do CPF oculta (por exemplo, <code>***.456.789-**</code>), que a outra parte vê no app, e uma completa, com o CPF inteiro, guardada cifrada só pelo AlugApp</td><td>Quando o pagamento do aluguel é confirmado (o AlugApp gera o anexo a partir do cadastro das partes)</td></tr>
+  <tr><td>Provas do aluguel (foto e vídeo)</td><td>Fotos e vídeos do item feitos na hora pela câmera do app, que podem mostrar a sua imagem, a sua voz (no vídeo, inclusive o código falado) e o ambiente ao redor; a conta que enviou, a hora em que a prova começou e a hora do registro no servidor, a impressão digital do arquivo (código SHA-256), o tipo e o tamanho do arquivo e o carimbo de tempo</td><td>Na entrega, no recebimento e na devolução dos aluguéis com contrato a partir da versão 2, e nas provas extras que você registrar</td></tr>
   <tr><td>Pagamentos</td><td>Valor pago, situação do pagamento e do estorno, meio de pagamento e, no cartão, só os 4 últimos dígitos. Do locador, a autorização da conta Mercado Pago que recebe o dinheiro, guardada cifrada</td><td>Ao pagar um aluguel ou ao vincular a conta Mercado Pago</td></tr>
 </table></div>
 
 <h3>2.2 Dados coletados automaticamente ou do dispositivo</h3>
 <ul>
   <li><strong>Localização (precisa e aproximada):</strong> com a sua permissão, o app usa a localização do dispositivo <em>somente quando você pede</em>: ao cadastrar um anúncio e buscar por proximidade (coordenadas aproximadas) ou ao definir o ponto de entrega ou retirada de um aluguel (coordenadas precisas, vistas pela outra parte). A localização não é coletada em segundo plano. Se você negar a permissão, pode informar o endereço manualmente.</li>
+  <li><strong>Câmera e microfone:</strong> com a sua permissão, o app usa a câmera (e, no vídeo, o microfone) <em>somente enquanto a tela de provas do aluguel está aberta</em>, e os libera ao fechar ou ao terminar a foto ou o vídeo. Nada é gravado em segundo plano. Se você negar a permissão, não consegue registrar as provas, e o aluguel não passa para a etapa seguinte.</li>
   <li><strong>Dados de sessão:</strong> identificadores de conta e tokens de autenticação necessários para manter você conectado, armazenados localmente no dispositivo.</li>
   <li><strong>Dados de acesso à rede:</strong> o app verifica o estado da conexão com a internet para funcionar corretamente.</li>
   <li><strong>Endereço IP do aceite do contrato:</strong> em cada aceite de contrato, o servidor do AlugApp registra o endereço IP de onde veio o aceite, junto com a data e a hora. O IP é um <strong>dado auxiliar</strong>: ajuda a mostrar de onde veio o aceite, mas sozinho não prova quem aceitou (pode ser o IP da operadora ou da rede usada). Ele não aparece no app.</li>
 </ul>
-<p>O AlugApp <strong>não</strong> acessa contatos, SMS, registros de chamadas, microfone nem arquivos do dispositivo além das imagens que você escolher enviar. O app <strong>não</strong> utiliza publicidade nem ferramentas de rastreamento de terceiros. O pagamento do aluguel é feito pelo Mercado Pago: os dados do cartão são digitados no ambiente do Mercado Pago, e o AlugApp não recebe nem guarda o número do cartão (só os 4 últimos dígitos, para o histórico de pagamentos).</p>
+<p>O AlugApp <strong>não</strong> acessa contatos, SMS, registros de chamadas nem arquivos do dispositivo além das imagens que você escolher enviar (fotos do anúncio e do perfil); as provas do aluguel são feitas só pela câmera do app, sem acesso à galeria. O app <strong>não</strong> utiliza publicidade nem ferramentas de rastreamento de terceiros. O pagamento do aluguel é feito pelo Mercado Pago: os dados do cartão são digitados no ambiente do Mercado Pago, e o AlugApp não recebe nem guarda o número do cartão (só os 4 últimos dígitos, para o histórico de pagamentos).</p>
 
 <h3>2.3 Login com Google</h3>
 <p>Se você optar por entrar com sua conta Google, recebemos do Google o seu nome, endereço de e-mail e foto de perfil, conforme autorizado por você na tela de consentimento do Google.</p>
@@ -86,6 +88,7 @@
   <li>Exibir seus anúncios e permitir que outros usuários os encontrem, inclusive por proximidade;</li>
   <li>Viabilizar o contato entre locador e locatário pelo chat e o andamento das solicitações de aluguel;</li>
   <li>Registrar o contrato de cada aluguel e o aceite das duas partes, e gerar o anexo de identificação depois do pagamento;</li>
+  <li>Registrar as provas do estado do item (fotos e vídeos com a hora do servidor e a impressão digital), para que as partes possam mostrar como o item foi entregue, recebido e devolvido;</li>
   <li>Processar o pagamento do aluguel e o estorno, quando houver, pelo Mercado Pago;</li>
   <li>Guardar os registros de cada aluguel para que as partes possam exercer seus direitos, inclusive na Justiça;</li>
   <li>Exibir avaliações para dar mais confiança às negociações;</li>
@@ -95,12 +98,13 @@
 </ul>
 <p>As bases legais utilizadas são a execução do contrato de uso da plataforma, o cumprimento de obrigação legal, o legítimo interesse (segurança e prevenção a fraudes) e o seu consentimento (por exemplo, para a localização).</p>
 
-<h3>3.1 Contrato de cada aluguel: para que serve e base legal</h3>
+<h3>3.1 Contrato e provas de cada aluguel: para que servem e base legal</h3>
 <div class="table-wrap"><table>
   <tr><th>Dados</th><th>Para quê</th><th>Base legal (LGPD)</th></tr>
   <tr><td>Contrato, aceites (data, hora e IP) e anexo com o CPF parcialmente oculto (<code>***.456.789-**</code>)</td><td>Formar o contrato entre locador e locatário e mostrar a cada parte com quem ela está alugando</td><td>Execução de contrato (art. 7º, V)</td></tr>
   <tr><td>Identificação completa (nome completo e CPF inteiro), guardada cifrada</td><td>Permitir que as partes exerçam seus direitos sobre o aluguel; fornecida só quando a lei exigir</td><td>Execução de contrato (art. 7º, V) e exercício regular de direitos em processo judicial, administrativo ou arbitral (art. 7º, VI)</td></tr>
   <tr><td>Guarda dos registros do aluguel por 5 anos e anonimização da conta excluída</td><td>Manter as provas do aluguel enquanto as partes ainda podem precisar delas</td><td>Exercício regular de direitos (art. 7º, VI)</td></tr>
+  <tr><td>Provas do aluguel: fotos e vídeos (com imagem, voz e ambiente), hora do registro, impressão digital e carimbo de tempo</td><td>Registrar o estado do item na entrega, no recebimento e na devolução, como prova para as duas partes</td><td>Execução de contrato (art. 7º, V) e exercício regular de direitos (art. 7º, VI)</td></tr>
   <tr><td>Endereço IP do aceite</td><td>Dado auxiliar para mostrar de onde veio o aceite</td><td>Execução de contrato (art. 7º, V) e exercício regular de direitos (art. 7º, VI)</td></tr>
 </table></div>
 
@@ -108,15 +112,16 @@
 <p>Não vendemos seus dados pessoais. Compartilhamos dados apenas nas situações abaixo:</p>
 <ul>
   <li><strong>Outros usuários do AlugApp:</strong> seu nome, foto de perfil, anúncios (com fotos e localização aproximada), avaliações e as mensagens que você enviar ficam visíveis para os usuários com quem você interage. Seu CPF, e-mail, telefone e endereço completo não são exibidos publicamente. Em um aluguel pago, o endereço do ponto combinado (o do locador na retirada, o do locatário na entrega) é mostrado à outra parte até a devolução. Ao abrir a rota, o destino é enviado ao aplicativo de mapas escolhido (Waze, Google Maps ou Apple Maps).</li>
-  <li><strong>A outra parte do aluguel:</strong> vê o contrato, que identifica você pelo nome e pelo id AlugApp. Depois do pagamento, ela também vê o anexo de identificação, com o seu nome completo e o CPF com parte dos números oculta (por exemplo, <code>***.456.789-**</code>). O CPF completo e os endereços IP dos aceites nunca aparecem no app.</li>
+  <li><strong>A outra parte do aluguel:</strong> vê o contrato, que identifica você pelo nome e pelo id AlugApp. Depois do pagamento, ela também vê o anexo de identificação, com o seu nome completo e o CPF com parte dos números oculta (por exemplo, <code>***.456.789-**</code>). O CPF completo e os endereços IP dos aceites nunca aparecem no app. Ela também vê as provas que você registrar naquele aluguel (fotos e vídeos, com a hora e a impressão digital) enquanto os arquivos estiverem guardados.</li>
   <li><strong>Mercado Pago</strong> (<a href="https://www.mercadopago.com.br/privacidade" target="_blank" rel="noopener">política</a>): processa o pagamento e o estorno do aluguel. Recebe o valor, a descrição do aluguel e o e-mail de quem paga; o locador vincula a conta dele no Mercado Pago para receber.</li>
-  <li><strong>Supabase</strong> (<a href="https://supabase.com/privacy" target="_blank" rel="noopener">política</a>): provedor de banco de dados, autenticação e armazenamento de imagens onde os dados da plataforma ficam hospedados.</li>
+  <li><strong>Supabase</strong> (<a href="https://supabase.com/privacy" target="_blank" rel="noopener">política</a>): provedor de banco de dados, autenticação e armazenamento de imagens e vídeos onde os dados da plataforma ficam hospedados.</li>
+  <li><strong>Entidade de carimbo de tempo</strong> (por exemplo, <a href="https://freetsa.org" target="_blank" rel="noopener">FreeTSA</a>): recebe só a impressão digital (código SHA-256) de cada prova, para confirmar o horário. Não recebe o arquivo nem nenhum dado pessoal.</li>
   <li><strong>Vercel</strong> (<a href="https://vercel.com/legal/privacy-policy" target="_blank" rel="noopener">política</a>): hospedagem da versão web do app.</li>
   <li><strong>Google</strong> (<a href="https://policies.google.com/privacy" target="_blank" rel="noopener">política</a>): apenas se você usar o login com Google.</li>
   <li><strong>ViaCEP</strong> (<a href="https://viacep.com.br" target="_blank" rel="noopener">viacep.com.br</a>): recebe somente o CEP digitado, para preencher o endereço automaticamente.</li>
   <li><strong>OpenStreetMap / Nominatim</strong> (<a href="https://osmfoundation.org/wiki/Privacy_Policy" target="_blank" rel="noopener">política</a>): recebe o endereço informado em um anúncio para convertê-lo em coordenadas geográficas.</li>
   <li><strong>Disify</strong> (<a href="https://disify.com" target="_blank" rel="noopener">disify.com</a>): recebe o e-mail informado no cadastro apenas para verificar se ele é válido e não descartável.</li>
-  <li><strong>Partes do aluguel e autoridades:</strong> o AlugApp pode fornecer os registros de um aluguel às partes daquele aluguel, para que exerçam seus direitos, e às autoridades quando exigido por lei, ordem judicial ou para proteger direitos, a segurança dos usuários ou da plataforma. A identificação completa do anexo (com o CPF inteiro) só é fornecida quando a lei exigir.</li>
+  <li><strong>Partes do aluguel e autoridades:</strong> o AlugApp pode fornecer os registros de um aluguel às partes daquele aluguel, para que exerçam seus direitos, e às autoridades quando exigido por lei, ordem judicial ou para proteger direitos, a segurança dos usuários ou da plataforma. A identificação completa do anexo (com o CPF inteiro) só é fornecida quando a lei exigir. A equipe do AlugApp só abre os arquivos das provas para apurar uma denúncia de fraude ou quando a lei exigir.</li>
 </ul>
 <p>Alguns desses provedores podem armazenar dados fora do Brasil; nesses casos, adotamos fornecedores que oferecem garantias adequadas de proteção, conforme a LGPD.</p>
 
@@ -126,6 +131,7 @@
   <li>Senhas são armazenadas apenas na forma de hash pelo serviço de autenticação;</li>
   <li>O acesso ao banco de dados é restrito por regras de segurança por linha (RLS), de modo que cada usuário só acessa os dados que lhe são permitidos;</li>
   <li>O CPF do cadastro é guardado cifrado. A identificação completa do anexo do contrato também fica cifrada, e o app não tem acesso a ela nem aos endereços IP dos aceites;</li>
+  <li>As provas do aluguel ficam num armazenamento privado, sem endereço público: cada arquivo só abre por um link temporário (5 minutos), liberado às partes do aluguel. A impressão digital registrada permite conferir depois que o arquivo não mudou;</li>
   <li>Depois de aceito, o contrato não pode ser alterado. O código SHA-256 do texto e o do anexo permitem conferir depois que eles não mudaram.</li>
 </ul>
 <p>Nenhum sistema é totalmente imune a falhas; caso ocorra um incidente de segurança relevante, os usuários afetados e as autoridades competentes serão comunicados conforme a lei.</p>
@@ -135,7 +141,8 @@
 <div class="table-wrap"><table>
   <tr><th>O quê</th><th>Por quanto tempo</th></tr>
   <tr><td>Registros de cada aluguel com contrato: o contrato e o anexo de identificação (inclusive a identificação completa, cifrada), os aceites com data, hora e IP, os pagamentos e as mensagens do chat do aluguel</td><td><strong>5 anos</strong> depois do fim do aluguel; depois são apagados</td></tr>
-  <tr><td>Fotos e vídeos do estado do item</td><td><strong>90 dias</strong> depois do fim do aluguel. Se houver reclamação, 90 dias depois do encerramento com acordo cumprido, ou <strong>1 ano</strong> depois do encerramento sem acordo ou com acordo descumprido; nesse caso, as partes são avisadas antes, para baixarem os arquivos</td></tr>
+  <tr><td>Fotos e vídeos do estado do item (arquivos das provas)</td><td><strong>90 dias</strong> depois do fim do aluguel. Se houver reclamação, 90 dias depois do encerramento com acordo cumprido, ou <strong>1 ano</strong> depois do encerramento sem acordo ou com acordo descumprido; nesse caso, as partes são avisadas antes, para baixarem os arquivos</td></tr>
+  <tr><td>Registro de cada prova (conta, horários, impressão digital e carimbo de tempo)</td><td><strong>5 anos</strong> depois do fim do aluguel, como os demais registros (o arquivo pode já ter sido apagado)</td></tr>
   <tr><td>Demais dados da conta</td><td>Enquanto a conta existir</td></tr>
 </table></div>
 
