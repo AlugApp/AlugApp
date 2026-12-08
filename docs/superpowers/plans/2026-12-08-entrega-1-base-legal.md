@@ -23,7 +23,7 @@
 - Testes Jest com prefixo `[AUT-150]` a `[AUT-169]` e o RF entre parênteses no `describe` (RF047 Termos, RF048 anúncio protegido, RF049 contrato).
 - Testes SQL em `supabase/testes/teste_base_legal.sql`, no formato de `supabase/testes/teste_rls.sql` (tabela temporária de resultado, sub-blocos desfeitos com `P0001`, colunas esperado/obtido/situação). Quem aplica migrations e roda scripts SQL é o dono do produto; o executor escreve e revisa.
 - Commits na branch `feat/protecao-alugueis`, sem push, terminando com `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
-- Textos jurídicos (Termos, modelo v1, Política) levam no topo um comentário HTML `<!-- RASCUNHO: revisar com advogado antes de publicar -->`.
+- Textos jurídicos levam a marca de rascunho até a revisão do advogado: Termos e Política, no topo, o comentário HTML `<!-- RASCUNHO: revisar com advogado antes de publicar -->`; o modelo de contrato, o comentário SQL `-- RASCUNHO: revisar com advogado antes de publicar` logo acima do insert (nunca dentro do texto do modelo, que aparece para as partes e entra no hash).
 
 ## Review Focus
 
@@ -352,7 +352,7 @@ Novas seções/itens: dados do contrato (nome, id, IP, data/hora do aceite); ane
 
 - [ ] **Step 2: DOCUMENTACAO.md**
 
-Seção "Proteção dos aluguéis — Entrega 1": objetivo, ressalva jurídica (texto da seção 1 do spec), tabelas/funções novas, ordem de aplicação (`20261215` → `20261218`), script `supabase/testes/teste_base_legal.sql`, e o aviso: **publicar o build novo do Android junto**, porque apps antigos não enviam `hash_contrato_visto` e não conseguem pedir aluguel.
+Seção "Proteção dos aluguéis — Entrega 1": objetivo, ressalva jurídica (texto da seção 1 do spec), tabelas/funções novas, ordem de aplicação (`20261215` → `20261218`), script `supabase/testes/teste_base_legal.sql`, e o aviso: **publicar o build novo do Android junto**, porque apps antigos não enviam `hash_contrato_visto` e não conseguem pedir aluguel. Checklist antes de publicar: (1) revisão do advogado nos Termos, no modelo v1 e na Política, e só então tirar a marca de rascunho; (2) num aceite real pelo celular e pelo navegador, conferir que `ip_aceite` grava o IP do aparelho e não o do proxy do Supabase (se gravar o do proxy, registrar como limitação: o IP é dado auxiliar).
 
 - [ ] **Step 3: Qase**
 

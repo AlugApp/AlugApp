@@ -17,6 +17,7 @@
 - Migrations `20261219_` e `20261220_`, idempotentes, com rollback; testes SQL em `supabase/testes/teste_provas.sql` no formato de `teste_rls.sql`.
 - Modelo de contrato desta entrega: `versao = 'v2'`, `numero = 2`, vira o vigente (v1 deixa de ser vigente, continua existindo).
 - Termos: `'2026-12-v2'` em `termos_versao_vigente()` e `VERSAO_TERMOS`.
+- Marca de rascunho jurídico como na Entrega 1: comentário HTML no topo dos Termos e da Política; comentário SQL `-- RASCUNHO: revisar com advogado antes de publicar` acima do insert do modelo v2 (nunca dentro do texto).
 - Limites: vídeo até **60 s** (o app para sozinho) e até **10 MB** (`10 * 1024 * 1024`, checado no servidor); foto JPEG até **5 MB**; janela **15 min** entre `desafio_emitido_em` e o registro, para foto e vídeo; código de desafio de **4 dígitos**, só para vídeo.
 - MIME aceitos: foto `image/jpeg`; vídeo `video/webm` ou `video/mp4`. O upload usa o tipo base, sem `;codecs=`.
 - Bucket `evidencias` privado; caminho `<idsolicitacao>/<uuid>.<jpg|webm|mp4>`; **nenhuma** política de storage para clientes.
@@ -264,7 +265,7 @@ Expected: FAIL
 - `AndroidManifest.xml`: `CAMERA`, `RECORD_AUDIO`, `MODIFY_AUDIO_SETTINGS`; `<uses-feature android:name="android.hardware.camera" android:required="false" />`.
 - `termos.ts`: `VERSAO_TERMOS = '2026-12-v2'`. `termos-de-uso.html`: versão `2026-12-v2` e seção "Provas do aluguel" (quando é foto ou vídeo, captura só pelo app, código falado, registro de hora e impressão digital, carimbo, `TEXTO_O_QUE_AS_PROVAS_PROVAM`, guarda de 90 dias / 1 ano dos arquivos).
 - `politica-privacidade.html`: imagem, voz e ambiente gravados; finalidade (prova do estado do item); quem acessa (as duas partes; Admin em denúncia de fraude); guarda dos arquivos; bucket privado.
-- `DOCUMENTACAO.md`: seção "Entrega 2 — Provas" com ordem de aplicação (`20261219`, `20261220`), deploy das quatro funções, crons e teste em aparelho Android real.
+- `DOCUMENTACAO.md`: seção "Entrega 2 — Provas" com ordem de aplicação (`20261219`, `20261220`), deploy das quatro funções, crons (`pg_cron`, `pg_net` e Vault já estão instalados no projeto) e checklist antes de publicar: gravação em aparelho Android real (`getUserMedia` no WebView do Capacitor 8); cota de Storage do plano do Supabase comparada ao volume esperado (vídeo até 10 MB e foto até 5 MB por prova, guardados 90 dias a 1 ano); a TSA gratuita respondendo (sem ela a prova fica "Carimbo de tempo: pendente" e o job tenta de novo); revisão do advogado nos Termos v2, no modelo v2 e na Política.
 - `qase/casos.json`: AUT-170 a AUT-186 + manuais "Gravar vídeo da entrega no Android" e "Negar câmera e ver a mensagem".
 
 - [ ] **Step 4: Full check**
