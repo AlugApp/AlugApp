@@ -20,11 +20,15 @@ Planos: `docs/superpowers/plans/2026-12-08-entrega-{1,2,3,4}-*.md`, executados e
 | 1. Termos de Uso | concluída e revisada | `f009138`, `02a86dd` |
 | 2. Anúncio protegido | concluída e revisada; faixa da reposição ajustada depois | `4b819f1`, `36b16c6` |
 | 3. Contrato no banco | concluída e revisada duas vezes (achados, CPF mascarado e ajustes da segunda revisão corrigidos), **aguarda o dono** aplicar `20261217_cadastro_sem_oraculo_cpf` e `20261217_contrato_aluguel` e rodar `teste_base_legal.sql` | `ffbfc35`, `8d1f692`, `9e54c0a`, `ef2d8f1` |
-| 4. Contrato no app | a fazer | — |
+| 4. Contrato no app | concluída e revisada (achados da revisão corrigidos) | `3854299`, `6738032` (merge `3ee6a94`) |
 | 5. Guarda e exclusão | a fazer | — |
-| 6. Política e documentação | a fazer | — |
+| 6. Política e documentação | concluída (conferida pelo coordenador) | `2cf7f49` (merge `f96e404`), `102be66` |
 
 Suíte do app depois da Task 3 (com a main mesclada em `589d692`): 51 suítes, 171 testes passando (AUT-165 novo); `tsc` limpo.
+
+Suíte do app com as Tasks 3, 4 e 6 juntas (`3ee6a94`): 55 suítes, 186 testes passando (AUT-157 a 163 e 166 a 169 novos); `tsc` limpo.
+
+As Tasks 4, 5 e 6 foram feitas em paralelo, cada uma numa branch própria (`feat/protecao-t4`, `-t5`, `-t6`) a partir de `ef9de65`, revisadas e depois mescladas aqui.
 
 Fora dos planos, já na branch: `supabase/migrations/20261214_agendamentos_mp.sql` liga os agendamentos `mp-expirar-pagamentos` e `mp-reconcile-30m` (independente; pode ser aplicada antes).
 
@@ -65,9 +69,17 @@ Fora dos planos, já na branch: `supabase/migrations/20261214_agendamentos_mp.sq
 - Task 3, Termos de Uso ajustados no mesmo commit (anexo mascarado; 5 anos para os registros; 90 dias / 1 ano para fotos e vídeos). A versão continua `2026-12-v1`, porque os Termos ainda não foram publicados.
 - Task 3, pedidos feitos antes de `20261217` não têm contrato e seguem as regras de hoje (o locador aceita sem contrato).
 
+- Task 4, pedido: o botão "Ver contrato e pedir" chama `previa_contrato` e relê `item.valor_reposicao` ao mesmo tempo; o destaque do valor de reposição no modal usa o valor relido (o texto do servidor é o que vale). "O contrato foi atualizado" reabre a prévia nova com a caixa desmarcada. Erros do INSERT que não são do contrato continuam "Erro ao enviar solicitação: ...". Anúncio sem valor de reposição: "Alugar" e "Ver contrato e pedir" desabilitados, com o motivo.
+- Task 4, aceite no Chat: o app decide se o pedido tem contrato por `solicitacao_aluguel.hash_contrato_visto` (a linha que já vem carregada). Sem hash: aceita como antes. Com hash: confere a conta Mercado Pago, lê o contrato, abre o modal "Aceitar contrato e pedido", chama `aceitar_contrato` e só então muda o status. Se a leitura do contrato falhar, mostra "Não foi possível abrir o contrato. Tente novamente." e não muda nada. Aceite e mudança de status não são uma operação só: se a mudança falhar, tocar em "Aceitar" de novo segue direto para o status.
+- Task 4, leitura de `contrato_aluguel`: sempre com as colunas pelo nome (`COLUNAS_CONTRATO`, `COLUNAS_RESUMO`), nunca IP nem `anexo_completo_*`. O "Ver contrato" aparece para as duas partes e mostra o anexo mascarado. O modal do contrato prende o foco, fecha com Esc (fora do envio) e devolve o foco a quem abriu.
+- Task 4, aba "Regras" do anúncio e regras do cadastro de anúncio alinhadas com o contrato v1 (pagamento pelo app via Mercado Pago; reposição, ou conserto até o valor de reposição; diária de atraso; sem caução).
+- Task 6: Política de Privacidade com bases legais (art. 7º, V e VI), tabela de guarda (5 anos depois do fim do aluguel; fotos e vídeos 90 dias / 1 ano), anexo mascarado e exclusão com anonimização. Corrigido o trecho antigo que dizia que o app não processa pagamentos (agora cita o Mercado Pago). Marca de rascunho mantida; a data de "Última atualização" deve ser trocada no dia da publicação. `DOCUMENTACAO.md` ganhou a seção 13 (Entrega 1) com o roteiro de publicação. `qase/casos.json` com AUT-150 a 169 e os casos manuais CT-057 e CT-058 (nada foi enviado ao QASE).
+
 ### Pendências da Task 3 (para o dono conferir)
 
 - **Publicação:** depois de aplicar `20261217`, o app atual não consegue pedir aluguel ("Atualize o AlugApp para pedir este aluguel.") e o locador não consegue aceitar pedido com contrato até ter o botão de aceite. Aplicar junto com a publicação da Task 4 no site e no Android.
+- Task 4: no Chat, "O contrato mudou. Abra de novo e aceite." (hash divergente no aceite do locador) só mostra o erro, sem reabrir sozinho; não deve acontecer, porque o hash gravado não muda.
+- Task 6: `qase/README.md` ainda cita as faixas antigas de casos (CT-001 a CT-050, AUT-001 a AUT-088).
 - Advogado: revisar o texto antes de aplicar. Depois de aplicado, o v1 não pode mudar; uma revisão vira modelo novo (`v2`, número 2), marcado como vigente no lugar do v1.
 - Modalidade (entrega ou retirada) não aparece no texto do contrato: confirmar com o dono se deve entrar.
 - Funções do Admin que apagam pedidos de verdade vão falhar quando o pedido tiver contrato (chave com `on delete restrict`). Tratar na Task 5.
@@ -76,7 +88,7 @@ Fora dos planos, já na branch: `supabase/migrations/20261214_agendamentos_mp.sq
 - Troca da chave `cpf_chave` do Vault: ver "Troca da chave cpf_chave" abaixo (também no cabeçalho de `20261217_contrato_aluguel.sql`).
 - O que sobra do oráculo de CPF: ao gravar o perfil, um CPF que já existe é recusado (23505) e a conta pode tentar outro; um CPF livre fica gravado e não muda mais pelo app. Cada palpite errado custa uma conta nova (e-mail confirmado ou conta Google), sujeita aos limites de cadastro do Supabase Auth. Não dá para fechar sem tirar a checagem de CPF repetido.
 - Achado fora do escopo, sem mudança: `cadastro_existe` responde a visitante (anon), sem limite, se um e-mail ou um telefone tem cadastro. O Cadastro e o CompletarPerfil dependem disso. Não revela CPF; avaliar limite de chamadas ou mensagem genérica numa entrega futura.
-- Achado fora do escopo: `locador_tem_conta_recebedor_ativa` (security definer) usa `current_user`, que lá dentro é sempre o dono; qualquer usuário logado consegue saber se outro usuário tem conta Mercado Pago ativa. Não foi mudado.
+- Achado fora do escopo, já resolvido: `locador_tem_conta_recebedor_ativa` usava `current_user` dentro de security definer. Corrigido na main por `20261219_conta_mp_consulta_restrita` (aplicada em produção pelo dono em 08/12/2026; teste com 4 OK).
 - Achado fora do escopo: o `check` de status de `solicitacao_aluguel` não tem `'moderacao'`. O teste do canal de moderação aceita só sucesso sem contrato ou o erro 23514 desse `check` (roda depois de todos os gatilhos BEFORE).
 - Testes que não dá para fazer no script de produção: anúncio com reposição fora da faixa (o `check` não deixa criar) e troca do modelo vigente (mexeria na linha v1, que já existe). O segundo foi trocado por mudar o preço do anúncio do próprio script entre a prévia e o pedido (mesmo mecanismo de hash).
 - Rollback `20261217_contrato_aluguel`: para com erro se já houver contrato gravado (são registros legais). O rollback de `20261217_cadastro_sem_oraculo_cpf` volta o `cadastro_existe` de `20261213` e tira `trg_users_cpf_fixo`; com o contrato aplicado, isso reabre o oráculo.
