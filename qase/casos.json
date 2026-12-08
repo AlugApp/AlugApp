@@ -3082,6 +3082,49 @@
             "RF034"
           ],
           "file": "src/lib/__tests__/admin.test.ts"
+        },
+        {
+          "key": "AUT-165",
+          "title": "não consulta cadastro_existe pelo CPF e mostra \"CPF já cadastrado\" quando o índice users_cpf_hash_key recusa (23505)",
+          "rf": [
+            "RF001",
+            "RF049"
+          ],
+          "file": "src/pages/__tests__/CompletarPerfil.test.tsx",
+          "behavior": "negative"
+        },
+        {
+          "key": "AUT-166",
+          "title": "anúncio sem valor de reposição: pedir fica desabilitado, com o motivo",
+          "rf": [
+            "RF049"
+          ],
+          "file": "src/pages/__tests__/DetalhesItemContrato.test.tsx",
+          "behavior": "negative"
+        },
+        {
+          "key": "AUT-167",
+          "title": "pedir aluguel aceitando o contrato: prévia das datas, hash e entrega no pedido, erro comum como antes e contrato atualizado reaberto com o valor de reposição atual",
+          "rf": [
+            "RF049"
+          ],
+          "file": "src/pages/__tests__/DetalhesItemContrato.test.tsx"
+        },
+        {
+          "key": "AUT-168",
+          "title": "quem alugou abre \"Ver contrato\" e vê o texto e o anexo, lidos pelas colunas liberadas",
+          "rf": [
+            "RF049"
+          ],
+          "file": "src/pages/__tests__/ChatContrato.test.tsx"
+        },
+        {
+          "key": "AUT-169",
+          "title": "modal do contrato acessível: foco dentro, Esc fecha fora do envio, Tab não sai e o foco volta a quem abriu",
+          "rf": [
+            "RF049"
+          ],
+          "file": "src/components/__tests__/ModalContrato.test.tsx"
         }
       ]
     }

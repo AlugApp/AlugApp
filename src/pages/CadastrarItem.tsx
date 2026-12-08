@@ -450,11 +450,12 @@ export default function AnunciarItem({ onGoBack }: AnunciarItemProps) {
               <h2 className="font-bold text-gray-900 mb-3">Regras do aluguel</h2>
               <ul className="space-y-3">
                 {[
-                  { titulo: "Condições de devolução", texto: "O item deve ser devolvido nas mesmas condições em que foi entregue." },
-                  { titulo: "Verificação", texto: "O responsável pelo item deve verificar seu estado no momento da devolução." },
-                  { titulo: "Responsabilidade por danos", texto: "Em caso de danos, o locatário deve arcar com os custos de reparo ou reposição." },
+                  { titulo: "Condições de devolução", texto: "O item deve ser devolvido até a data combinada, nas mesmas condições em que foi entregue." },
+                  { titulo: "Estado do item", texto: "O estado do item fica registrado no app com fotos: na entrega, pelo locador, e no recebimento, por quem alugou." },
+                  { titulo: "Perda ou dano", texto: "Se o item se perder, não for devolvido ou quebrar sem conserto, quem alugou paga ao dono o valor de reposição do anúncio; se tiver conserto, paga o conserto até esse valor. O AlugApp não cobra caução." },
+                  { titulo: "Atraso", texto: "Devolução depois da data combinada: quem alugou paga ao dono a diária de atraso do anúncio, por dia." },
                   { titulo: "Disponibilidade", texto: "O responsável pelo item deve estar disponível para a entrega e retirada nos horários combinados." },
-                  { titulo: "Pagamento", texto: "O pagamento poderá ser processado pelo aplicativo ou diretamente ao responsável pelo item." },
+                  { titulo: "Pagamento", texto: "O pagamento é feito pelo app, via Mercado Pago, e vai para a conta do locador. A taxa do AlugApp e a tarifa do pagamento são cobradas de quem aluga." },
                 ].map((r) => (
                   <li key={r.titulo} className="flex gap-3">
                     <span className="w-2 h-2 rounded-full bg-blue-400 flex-shrink-0 mt-1.5" />
