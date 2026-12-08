@@ -19,9 +19,14 @@ import {
   resolverAlertaMp,
   listarCategoriasVideo,
   definirSugereVideo,
+  listarDenunciasAbertas,
+  agruparDenunciasPorAvaliacao,
+  decidirDenunciaAvaliacao,
   AdminAuditLog,
+  DenunciaAvaliacao,
   TarifaPagamentoAdmin,
 } from '../lib/admin';
+import { rotuloMotivoDenuncia } from '../lib/avaliacoes';
 import { STATUS_ALUGUEL_CONFIG } from '../lib/aluguel';
 import { avisar, confirmar } from '../lib/dialogo';
 import Cabecalho from '../components/Cabecalho';
@@ -46,6 +51,7 @@ import {
   Star,
   FileText,
   Calendar,
+  Flag,
 } from 'lucide-react';
 import { LIMITES_TEXTO, VALOR_MAXIMO_MENSAL, VALOR_MAXIMO_SEMANAL, validarValorDiaria } from '../lib/limites';
 
@@ -140,6 +146,7 @@ export default function Admin({
   const [itemsList, setItemsList] = useState<ItemRecord[]>([]);
   const [rentalsList, setRentalsList] = useState<RentalRecord[]>([]);
   const [reviewsList, setReviewsList] = useState<ReviewRecord[]>([]);
+  const [denunciasAbertas, setDenunciasAbertas] = useState<DenunciaAvaliacao[]>([]);
   const [auditLogsList, setAuditLogsList] = useState<AdminAuditLog[]>([]);
   const [mpAlertas, setMpAlertas] = useState<any[]>([]);
   const [tarifasPagamento, setTarifasPagamento] = useState<TarifaPagamentoAdmin[]>([]);
@@ -158,6 +165,7 @@ export default function Admin({
   const [searchItems, setSearchItems] = useState('');
   const [searchRentals, setSearchRentals] = useState('');
   const [searchReviews, setSearchReviews] = useState('');
+  const [soDenunciadas, setSoDenunciadas] = useState(false);
   const [searchLogs, setSearchLogs] = useState('');
 
   // Modais de Anúncios
@@ -194,8 +202,15 @@ export default function Admin({
     [adminEmails]
   );
 
-  // Modal de Exclusão de Avaliação
-  const [deletingReviewId, setDeletingReviewId] = useState<number | null>(null);
+  // Modal de decisão sobre avaliação: "Remover" (com ou sem denúncia) e
+  // "Manter" (só com denúncia aberta). Com denúncia, pede o motivo.
+  const [reviewAction, setReviewAction] = useState<{
+    rev: ReviewRecord;
+    acao: 'remover' | 'manter';
+    iddenuncia: number | null;
+    totalDenuncias: number;
+  } | null>(null);
+  const [motivoDecisao, setMotivoDecisao] = useState('');
 
   const [actionInProgress, setActionInProgress] = useState(false);
 
@@ -349,11 +364,12 @@ export default function Admin({
         };
       });
 
-      const [adminsServer, logsServer, tarifasServer, categoriasServer] = await Promise.all([
+      const [adminsServer, logsServer, tarifasServer, categoriasServer, denunciasServer] = await Promise.all([
         listarAdminsServidor(),
         listarLogsAuditoriaAdmin(),
         listarTarifasPagamento(),
         listarCategoriasVideo(),
+        listarDenunciasAbertas(),
       ]);
 
       setUsersList(formattedUsers);
@@ -361,6 +377,7 @@ export default function Admin({
       setItemsList(formattedItems);
       setRentalsList(formattedRentals);
       setReviewsList(formattedReviews);
+      setDenunciasAbertas(denunciasServer);
       setAuditLogsList(logsServer);
       setTarifasPagamento(tarifasServer);
       setCategoriasVideo(categoriasServer);
@@ -584,12 +601,45 @@ export default function Admin({
 
   // ─── Moderação de Avaliações ─────────────────────────────────────────────────
 
-  const handleConfirmDeleteReview = async () => {
-    if (!deletingReviewId) return;
+  // Denúncias abertas por avaliação (RF055).
+  const denunciasPorAvaliacao = useMemo(
+    () => agruparDenunciasPorAvaliacao(denunciasAbertas),
+    [denunciasAbertas]
+  );
+
+  const totalAvaliacoesDenunciadas = useMemo(
+    () => reviewsList.filter((rv) => denunciasPorAvaliacao.has(rv.idavaliacao)).length,
+    [reviewsList, denunciasPorAvaliacao]
+  );
+
+  const abrirDecisaoAvaliacao = (rev: ReviewRecord, acao: 'remover' | 'manter') => {
+    const grupo = denunciasPorAvaliacao.get(rev.idavaliacao);
+    setMotivoDecisao('');
+    setReviewAction({ rev, acao, iddenuncia: grupo ? grupo.ids[0] : null, totalDenuncias: grupo ? grupo.total : 0 });
+  };
+
+  const fecharDecisaoAvaliacao = () => {
+    setReviewAction(null);
+    setMotivoDecisao('');
+  };
+
+  // Com denúncia aberta, remover e manter passam pela decisão auditada (o
+  // servidor encerra todas as denúncias da avaliação). Sem denúncia, "Remover"
+  // continua a exclusão de antes.
+  const handleConfirmReviewAction = async () => {
+    if (!reviewAction) return;
+    const { rev, acao, iddenuncia } = reviewAction;
+    if (iddenuncia === null && acao === 'manter') {
+      fecharDecisaoAvaliacao();
+      return;
+    }
     setActionInProgress(true);
-    const res = await deleteAvaliacao(deletingReviewId);
+    const res =
+      iddenuncia !== null
+        ? await decidirDenunciaAvaliacao(iddenuncia, acao, motivoDecisao)
+        : await deleteAvaliacao(rev.idavaliacao);
     setActionInProgress(false);
-    setDeletingReviewId(null);
+    fecharDecisaoAvaliacao();
     setFeedback({ type: res.success ? 'success' : 'error', text: res.message });
     if (res.success) {
       loadData();
@@ -632,15 +682,18 @@ export default function Admin({
   }, [rentalsList, searchRentals]);
 
   const filteredReviews = useMemo(() => {
+    const base = soDenunciadas
+      ? reviewsList.filter((rv) => denunciasPorAvaliacao.has(rv.idavaliacao))
+      : reviewsList;
     const q = searchReviews.toLowerCase().trim();
-    if (!q) return reviewsList;
-    return reviewsList.filter(
+    if (!q) return base;
+    return base.filter(
       (rv) =>
         rv.comentario?.toLowerCase().includes(q) ||
         rv.avaliador_nome?.toLowerCase().includes(q) ||
         rv.avaliado_nome?.toLowerCase().includes(q)
     );
-  }, [reviewsList, searchReviews]);
+  }, [reviewsList, searchReviews, soDenunciadas, denunciasPorAvaliacao]);
 
   const filteredLogs = useMemo(() => {
     const q = searchLogs.toLowerCase().trim();
@@ -1446,6 +1499,19 @@ export default function Admin({
                 placeholder="Buscar avaliações por comentário, avaliador ou avaliado..."
                 className="w-full bg-transparent text-sm text-gray-800 placeholder-gray-400 focus:outline-none"
               />
+              <button
+                type="button"
+                onClick={() => setSoDenunciadas((v) => !v)}
+                aria-pressed={soDenunciadas}
+                className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap flex items-center gap-1.5 border transition ${
+                  soDenunciadas
+                    ? 'bg-red-600 text-white border-red-600'
+                    : 'bg-red-50 text-red-700 border-red-200 hover:bg-red-100'
+                }`}
+              >
+                <Flag size={14} />
+                <span>Só denunciadas ({totalAvaliacoesDenunciadas})</span>
+              </button>
             </div>
 
             {loading ? (
@@ -1456,14 +1522,23 @@ export default function Admin({
             ) : filteredReviews.length === 0 ? (
               <div className="bg-white p-12 text-center rounded-2xl border border-gray-200">
                 <Star size={40} className="mx-auto text-gray-300 mb-2" />
-                <p className="font-semibold text-gray-600">Nenhuma avaliação encontrada.</p>
+                <p className="font-semibold text-gray-600">
+                  {soDenunciadas ? 'Nenhuma avaliação denunciada.' : 'Nenhuma avaliação encontrada.'}
+                </p>
               </div>
             ) : (
               <div className="space-y-3">
-                {filteredReviews.map((rev) => (
+                {filteredReviews.map((rev) => {
+                  const denuncias = denunciasPorAvaliacao.get(rev.idavaliacao);
+                  const detalhes = denuncias
+                    ? denunciasAbertas.filter((d) => d.idavaliacao === rev.idavaliacao && d.detalhe)
+                    : [];
+                  return (
                   <div
                     key={rev.idavaliacao}
-                    className="bg-white rounded-2xl border border-gray-200 p-4 shadow-sm hover:shadow-md transition flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                    className={`bg-white rounded-2xl border p-4 shadow-sm hover:shadow-md transition flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
+                      denuncias ? 'border-red-200' : 'border-gray-200'
+                    }`}
                   >
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2 mb-1">
@@ -1497,17 +1572,50 @@ export default function Admin({
                       <p className="text-[11px] text-gray-400 mt-1">
                         Data: {rev.data_avaliacao ? new Date(rev.data_avaliacao).toLocaleDateString('pt-BR') : '-'}
                       </p>
+
+                      {denuncias && (
+                        <div className="mt-2 text-xs text-red-800 bg-red-50 border border-red-200 rounded-xl p-2.5">
+                          <p className="font-semibold flex items-center gap-1.5">
+                            <Flag size={13} />
+                            <span>
+                              {denuncias.total === 1 ? '1 denúncia aberta' : `${denuncias.total} denúncias abertas`}:{' '}
+                              {denuncias.motivos.map(rotuloMotivoDenuncia).join(', ')}
+                            </span>
+                          </p>
+                          {detalhes.length > 0 && (
+                            <ul className="mt-1 space-y-0.5 list-disc pl-5 text-red-700">
+                              {detalhes.map((d) => (
+                                <li key={d.id} className="break-words">{d.detalhe}</li>
+                              ))}
+                            </ul>
+                          )}
+                        </div>
+                      )}
                     </div>
 
-                    <button
-                      onClick={() => setDeletingReviewId(rev.idavaliacao)}
-                      className="px-3 py-1.5 rounded-xl bg-red-50 hover:bg-red-100 text-red-600 text-xs font-semibold flex items-center gap-1.5 transition border border-red-200 self-end sm:self-center"
-                    >
-                      <Trash2 size={14} />
-                      <span>Excluir Avaliação</span>
-                    </button>
+                    <div className="flex gap-2 self-end sm:self-center">
+                      {denuncias && (
+                        <button
+                          type="button"
+                          onClick={() => abrirDecisaoAvaliacao(rev, 'manter')}
+                          className="px-3 py-1.5 rounded-xl bg-green-50 hover:bg-green-100 text-green-700 text-xs font-semibold flex items-center gap-1.5 transition border border-green-200"
+                        >
+                          <CheckCircle size={14} />
+                          <span>Manter</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => abrirDecisaoAvaliacao(rev, 'remover')}
+                        className="px-3 py-1.5 rounded-xl bg-red-50 hover:bg-red-100 text-red-600 text-xs font-semibold flex items-center gap-1.5 transition border border-red-200"
+                      >
+                        <Trash2 size={14} />
+                        <span>Remover</span>
+                      </button>
+                    </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
@@ -1563,6 +1671,8 @@ export default function Admin({
                           return <span className="bg-blue-100 text-blue-700 text-[10px] font-bold px-2 py-0.5 rounded-full">Alterou Preço</span>;
                         case 'delete_review':
                           return <span className="bg-orange-100 text-orange-700 text-[10px] font-bold px-2 py-0.5 rounded-full">Excluiu Avaliação</span>;
+                        case 'keep_review':
+                          return <span className="bg-green-100 text-green-700 text-[10px] font-bold px-2 py-0.5 rounded-full">Manteve Avaliação</span>;
                         case 'resolve_mp_alert':
                           return <span className="bg-teal-100 text-teal-700 text-[10px] font-bold px-2 py-0.5 rounded-full">Resolveu Alerta MP</span>;
                         case 'update_tarifa_pagamento':
@@ -1682,38 +1792,82 @@ export default function Admin({
         </div>
       )}
 
-      {/* ─── MODAL DE CONFIRMAÇÃO DE EXCLUSÃO DE AVALIAÇÃO ──────────────────── */}
-      {deletingReviewId && (
+      {/* ─── MODAL DE DECISÃO SOBRE AVALIAÇÃO (REMOVER / MANTER) ─────────────── */}
+      {reviewAction && (
         <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-sm w-full p-6 shadow-2xl animate-in fade-in zoom-in-95">
-            <div className="w-12 h-12 rounded-full bg-red-100 text-red-600 flex items-center justify-center mx-auto mb-3">
-              <Star size={24} />
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="decisao-avaliacao-titulo"
+            className="bg-white rounded-3xl max-w-sm w-full p-6 shadow-2xl animate-in fade-in zoom-in-95"
+          >
+            <div
+              className={`w-12 h-12 rounded-full flex items-center justify-center mx-auto mb-3 ${
+                reviewAction.acao === 'remover' ? 'bg-red-100 text-red-600' : 'bg-green-100 text-green-700'
+              }`}
+            >
+              {reviewAction.acao === 'remover' ? <Star size={24} /> : <CheckCircle size={24} />}
             </div>
-            <h3 className="font-bold text-gray-900 text-base text-center">
-              Excluir Avaliação?
+            <h3 id="decisao-avaliacao-titulo" className="font-bold text-gray-900 text-base text-center">
+              {reviewAction.acao === 'remover' ? 'Remover avaliação?' : 'Manter avaliação?'}
             </h3>
             <p className="text-xs text-gray-500 mt-2 text-center">
-              Tem certeza que deseja remover esta avaliação? Ela deixará de constar no perfil do usuário avaliado.
+              {reviewAction.acao === 'manter'
+                ? `A avaliação continua no perfil de ${reviewAction.rev.avaliado_nome}.`
+                : `A avaliação sai do perfil de ${reviewAction.rev.avaliado_nome}.`}
+              {reviewAction.iddenuncia !== null &&
+                ` ${
+                  reviewAction.totalDenuncias === 1
+                    ? 'A denúncia aberta dela é encerrada'
+                    : `As ${reviewAction.totalDenuncias} denúncias abertas dela são encerradas`
+                } e a decisão fica no log de auditoria.`}
             </p>
+
+            {reviewAction.iddenuncia !== null && (
+              <div className="mt-4">
+                <label htmlFor="motivo-decisao-avaliacao" className="block text-xs font-semibold text-gray-700 mb-1">
+                  Motivo da decisão
+                </label>
+                <textarea
+                  id="motivo-decisao-avaliacao"
+                  value={motivoDecisao}
+                  onChange={(e) => setMotivoDecisao(e.target.value)}
+                  maxLength={500}
+                  rows={3}
+                  disabled={actionInProgress}
+                  placeholder={
+                    reviewAction.acao === 'remover'
+                      ? 'Ex.: ofensa ao usuário avaliado, viola os Termos'
+                      : 'Ex.: crítica ao aluguel, não viola os Termos'
+                  }
+                  className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+            )}
+
             <div className="flex gap-2 mt-6">
               <button
                 type="button"
                 disabled={actionInProgress}
-                onClick={() => setDeletingReviewId(null)}
+                onClick={fecharDecisaoAvaliacao}
                 className="flex-1 py-2.5 rounded-xl border border-gray-200 text-gray-700 text-xs font-semibold hover:bg-gray-50 transition"
               >
                 Cancelar
               </button>
               <button
                 type="button"
-                disabled={actionInProgress}
-                onClick={handleConfirmDeleteReview}
-                className="flex-1 py-2.5 rounded-xl bg-red-600 text-white text-xs font-semibold hover:bg-red-700 transition flex items-center justify-center gap-1.5 shadow-sm"
+                disabled={actionInProgress || (reviewAction.iddenuncia !== null && !motivoDecisao.trim())}
+                onClick={handleConfirmReviewAction}
+                className={`flex-1 py-2.5 rounded-xl text-white text-xs font-semibold transition flex items-center justify-center gap-1.5 shadow-sm disabled:opacity-50 disabled:cursor-not-allowed ${
+                  reviewAction.acao === 'remover' ? 'bg-red-600 hover:bg-red-700' : 'bg-green-600 hover:bg-green-700'
+                }`}
               >
                 {actionInProgress ? (
                   <RefreshCw size={14} className="animate-spin" />
+                ) : reviewAction.acao === 'remover' ? (
+                  'Remover'
                 ) : (
-                  'Excluir'
+                  'Manter'
                 )}
               </button>
             </div>

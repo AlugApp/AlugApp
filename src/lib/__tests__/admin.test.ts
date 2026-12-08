@@ -10,8 +10,10 @@ jest.mock('../supabaseClient', () => ({
 
 import { supabase } from '../supabaseClient';
 import {
+  agruparDenunciasPorAvaliacao,
   atualizarTarifaPagamento,
   banUser,
+  decidirDenunciaAvaliacao,
   definirSugereVideo,
   deleteUserAccount,
   demoteAdmin,
@@ -307,5 +309,55 @@ describe('Exclusão pelo Admin com contrato guardado (RF049)', () => {
       success: true,
       message: 'Anúncio removido com sucesso pela moderação.',
     });
+  });
+});
+
+// RF055 — Denúncia de avaliação: decisão do Admin
+describe('Denúncias de avaliação no Admin (RF055)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    (supabase.rpc as jest.Mock).mockResolvedValue({ data: null, error: null });
+  });
+
+  test('[AUT-240] decidirDenunciaAvaliacao exige motivo e chama a RPC', async () => {
+    expect(await decidirDenunciaAvaliacao(4, 'remover', '   ')).toEqual({
+      success: false,
+      message: 'Informe o motivo.',
+    });
+    expect(supabase.rpc).not.toHaveBeenCalled();
+
+    const removida = await decidirDenunciaAvaliacao(4, 'remover', 'ofensiva');
+    expect(removida.success).toBe(true);
+    expect(supabase.rpc).toHaveBeenCalledWith('admin_decidir_denuncia_avaliacao', {
+      p_iddenuncia: 4,
+      p_decisao: 'remover',
+      p_motivo: 'ofensiva',
+    });
+
+    const mantida = await decidirDenunciaAvaliacao(5, 'manter', ' Crítica ao aluguel ');
+    expect(mantida.success).toBe(true);
+    expect(supabase.rpc).toHaveBeenLastCalledWith('admin_decidir_denuncia_avaliacao', {
+      p_iddenuncia: 5,
+      p_decisao: 'manter',
+      p_motivo: 'Crítica ao aluguel',
+    });
+
+    (supabase.rpc as jest.Mock).mockResolvedValueOnce({
+      data: null,
+      error: { message: 'Esta denúncia já foi analisada.' },
+    });
+    expect(await decidirDenunciaAvaliacao(4, 'manter', 'repetida')).toEqual({
+      success: false,
+      message: 'Esta denúncia já foi analisada.',
+    });
+  });
+
+  test('[AUT-241] agruparDenunciasPorAvaliacao soma por avaliação e ignora as sem avaliação', () => {
+    const grupos = agruparDenunciasPorAvaliacao([
+      { id: 1, idavaliacao: 8, motivo: 'ofensiva', detalhe: null, criada_em: '2026-12-08T10:00:00Z' },
+      { id: 2, idavaliacao: 8, motivo: 'falsa', detalhe: 'Nunca aconteceu', criada_em: '2026-12-08T11:00:00Z' },
+      { id: 3, idavaliacao: null, motivo: 'outro', detalhe: 'Avaliação já apagada', criada_em: '2026-12-08T12:00:00Z' },
+    ]);
+    expect(grupos).toEqual(new Map([[8, { total: 2, motivos: ['ofensiva', 'falsa'], ids: [1, 2] }]]));
   });
 });

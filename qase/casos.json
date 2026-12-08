@@ -3229,6 +3229,47 @@
             "RF039"
           ],
           "file": "src/pages/__tests__/PerfilPagamentos.test.tsx"
+        },
+        {
+          "key": "AUT-237",
+          "title": "denunciarAvaliacao chama a RPC e devolve a mensagem do banco",
+          "rf": [
+            "RF055"
+          ],
+          "file": "src/lib/__tests__/avaliacoes.test.ts"
+        },
+        {
+          "key": "AUT-238",
+          "title": "\"Outro motivo\" exige detalhe e o detalhe para em 500 caracteres",
+          "rf": [
+            "RF055"
+          ],
+          "file": "src/components/__tests__/ModalDenunciarAvaliacao.test.tsx",
+          "behavior": "negative"
+        },
+        {
+          "key": "AUT-239",
+          "title": "\"Denunciar\" aparece para pessoa logada que não é a autora",
+          "rf": [
+            "RF055"
+          ],
+          "file": "src/components/__tests__/AvaliacoesUsuario.test.tsx"
+        },
+        {
+          "key": "AUT-240",
+          "title": "decidirDenunciaAvaliacao exige motivo e chama a RPC",
+          "rf": [
+            "RF055"
+          ],
+          "file": "src/lib/__tests__/admin.test.ts"
+        },
+        {
+          "key": "AUT-241",
+          "title": "agruparDenunciasPorAvaliacao soma por avaliação e ignora as sem avaliação",
+          "rf": [
+            "RF055"
+          ],
+          "file": "src/lib/__tests__/admin.test.ts"
         }
       ]
     }

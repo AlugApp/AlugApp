@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Star } from 'lucide-react';
 import { supabase } from '../lib/supabaseClient';
+import { useAuth } from '../contexts/AuthContext';
+import ModalDenunciarAvaliacao from './ModalDenunciarAvaliacao';
 
 interface Avaliacao {
   idavaliacao: number;
@@ -14,9 +16,15 @@ const LIMITE = 5;
 
 type Estado = { situacao: 'carregando' | 'erro' } | { situacao: 'pronto'; lista: Avaliacao[]; nomes: Map<number, string> };
 
-/** Média, quantidade e últimas avaliações recebidas por um usuário. */
+/**
+ * Média, quantidade e últimas avaliações recebidas por um usuário. Quem está
+ * logado e não escreveu a avaliação pode denunciá-la (RF055).
+ */
 export default function AvaliacoesUsuario({ idUsuario }: { idUsuario: number }) {
+  const { profile } = useAuth();
   const [estado, setEstado] = useState<Estado>({ situacao: 'carregando' });
+  const [denunciando, setDenunciando] = useState<number | null>(null);
+  const meuId = profile?.id ?? null;
 
   useEffect(() => {
     let ativo = true;
@@ -68,25 +76,43 @@ export default function AvaliacoesUsuario({ idUsuario }: { idUsuario: number }) 
         <>
           <p className="text-gray-600 mt-1">{resumo()}</p>
           <ul className="mt-2 divide-y divide-gray-100">
-            {estado.lista.slice(0, LIMITE).map((a) => (
-              <li key={a.idavaliacao} className="py-2.5">
-                <div className="flex items-center gap-2">
-                  <span className="flex" role="img" aria-label={`Nota ${a.nota} de 5`}>
-                    {[1, 2, 3, 4, 5].map((i) => (
-                      <Star key={i} className={`w-3.5 h-3.5 ${i <= a.nota ? 'text-yellow-400 fill-yellow-400' : 'text-gray-300'}`} />
-                    ))}
-                  </span>
-                  <span className="font-semibold text-gray-800">{estado.nomes.get(a.idavaliador) || 'Usuário'}</span>
-                  {a.data_avaliacao && (
-                    <span className="text-xs text-gray-400 ml-auto">{new Date(a.data_avaliacao).toLocaleDateString('pt-BR')}</span>
+            {estado.lista.slice(0, LIMITE).map((a) => {
+              const autor = estado.nomes.get(a.idavaliador) || 'Usuário';
+              return (
+                <li key={a.idavaliacao} className="py-2.5">
+                  <div className="flex items-center gap-2">
+                    <span className="flex" role="img" aria-label={`Nota ${a.nota} de 5`}>
+                      {[1, 2, 3, 4, 5].map((i) => (
+                        <Star key={i} className={`w-3.5 h-3.5 ${i <= a.nota ? 'text-yellow-400 fill-yellow-400' : 'text-gray-300'}`} />
+                      ))}
+                    </span>
+                    <span className="font-semibold text-gray-800">{autor}</span>
+                    {a.data_avaliacao && (
+                      <span className="text-xs text-gray-400 ml-auto">{new Date(a.data_avaliacao).toLocaleDateString('pt-BR')}</span>
+                    )}
+                  </div>
+                  {a.comentario && <p className="text-gray-600 mt-1 break-words">{a.comentario}</p>}
+                  {meuId !== null && meuId !== a.idavaliador && (
+                    <button
+                      type="button"
+                      onClick={() => setDenunciando(a.idavaliacao)}
+                      aria-label={`Denunciar avaliação de ${autor}`}
+                      className="mt-1 py-1 text-xs text-gray-400 hover:text-red-600 hover:underline"
+                    >
+                      Denunciar
+                    </button>
                   )}
-                </div>
-                {a.comentario && <p className="text-gray-600 mt-1 break-words">{a.comentario}</p>}
-              </li>
-            ))}
+                </li>
+              );
+            })}
           </ul>
         </>
       )}
+      <ModalDenunciarAvaliacao
+        idavaliacao={denunciando ?? 0}
+        aberto={denunciando !== null}
+        onFechar={() => setDenunciando(null)}
+      />
     </section>
   );
 }
