@@ -2941,6 +2941,46 @@
             "RF039"
           ],
           "file": "src/pages/__tests__/ChatPagamento.test.tsx"
+        },
+        {
+          "key": "AUT-178",
+          "title": "locatário vê aluguel + tarifa = total, sem taxa do AlugApp; locador vê o líquido e soma o líquido no total recebido",
+          "rf": [
+            "RF039"
+          ],
+          "file": "src/pages/__tests__/HistoricoPagamentos.test.tsx"
+        },
+        {
+          "key": "AUT-179",
+          "title": "calcularSplitPagamento e calcularSplitServerCentavos dão o mesmo resultado numa varredura",
+          "rf": [
+            "RF039"
+          ],
+          "file": "src/lib/__tests__/splitParidade.test.ts"
+        },
+        {
+          "key": "AUT-180",
+          "title": "a taxa mostrada ao locador vem das tarifas ativas: a maior delas, ou 10% se não houver",
+          "rf": [
+            "RF039"
+          ],
+          "file": "src/lib/__tests__/pagamentos.test.ts"
+        },
+        {
+          "key": "AUT-181",
+          "title": "usa a taxa lida das tarifas: se muda por meio de pagamento, mostra a maior e o mínimo que o locador recebe",
+          "rf": [
+            "RF039"
+          ],
+          "file": "src/components/__tests__/FormAnuncio.test.tsx"
+        },
+        {
+          "key": "AUT-182",
+          "title": "o Perfil usa a taxa do AlugApp configurada nas tarifas, e não um 10% fixo",
+          "rf": [
+            "RF039"
+          ],
+          "file": "src/pages/__tests__/PerfilPagamentos.test.tsx"
         }
       ]
     }
