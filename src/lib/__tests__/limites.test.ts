@@ -1,5 +1,6 @@
 import {
-  LIMITES_TEXTO, lerDesconto, lerValor, sanitizarDesconto, sanitizarValor, validarDiariaAtraso, validarFaixaPreco,
+  LIMITES_TEXTO, VALOR_REPOSICAO_MAXIMO, VALOR_REPOSICAO_MINIMO, lerDesconto, lerValor, sanitizarDesconto,
+  sanitizarValor, validarDiariaAtraso, validarFaixaPreco,
   validarTamanho, validarValorDiaria, validarValorReposicao, valorParaCampo, verificarIndisponibilidade,
 } from '../limites';
 
@@ -82,13 +83,21 @@ describe('Limites dos campos (#197)', () => {
 
 // RF048 — Anúncio protegido: valor de reposição e diária de atraso
 describe('Valores de proteção do anúncio (RF048)', () => {
-  test('[AUT-153] valor de reposição e diária de atraso: obrigatórios, de R$ 0,01 a R$ 999.999,99', () => {
+  test('[AUT-153] valor de reposição de R$ 1,00 a R$ 1.000.000,00; diária de atraso de R$ 0,01 a R$ 999.999,99', () => {
+    const foraDaFaixa = 'O valor de reposição deve ser de R$ 1,00 a R$ 1.000.000,00.';
+    expect(VALOR_REPOSICAO_MINIMO).toBe(1);
+    expect(VALOR_REPOSICAO_MAXIMO).toBe(1_000_000);
     expect(validarValorReposicao(0)).toBe('Informe o valor de reposição do item.');
     expect(validarValorReposicao(-1)).toBe('Informe o valor de reposição do item.');
-    expect(validarValorReposicao(1_000_000)).toContain('R$ 999.999,99');
+    expect(validarValorReposicao(0.99)).toBe(foraDaFaixa);
+    expect(validarValorReposicao(1_000_000.01)).toBe(foraDaFaixa);
+    expect(validarValorReposicao(1)).toBeNull();
     expect(validarValorReposicao(1500)).toBeNull();
-    expect(validarValorReposicao(0.01)).toBeNull();
-    expect(validarValorReposicao(999_999.99)).toBeNull();
+    expect(validarValorReposicao(1_000_000)).toBeNull();
+    // O campo da reposição aceita 7 dígitos antes da vírgula; os outros, 6.
+    expect(sanitizarValor('1000000,00', 7)).toBe('1000000,00');
+    expect(sanitizarValor('12345678', 7)).toBe('1234567');
+    expect(sanitizarValor('1000000')).toBe('100000');
 
     expect(validarDiariaAtraso(0)).toBe('Informe a diária de atraso.');
     expect(validarDiariaAtraso(1_000_000)).toContain('R$ 999.999,99');

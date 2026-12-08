@@ -2,8 +2,9 @@ import React, { useState } from 'react';
 import { ChevronLeft, ChevronRight, CircleAlert } from 'lucide-react';
 import { calcularPrecosPeriodo } from '../lib/aluguel';
 import {
-  DESCONTO_MAXIMO, VALOR_MAXIMO_TEXTO, lerDesconto, sanitizarDesconto, sanitizarValor, validarDiariaAtraso,
-  validarValorDiaria, validarValorReposicao, verificarIndisponibilidade,
+  DESCONTO_MAXIMO, VALOR_MAXIMO_TEXTO, VALOR_REPOSICAO_MAXIMO_TEXTO, VALOR_REPOSICAO_MINIMO_TEXTO, lerDesconto,
+  sanitizarDesconto, sanitizarValor, validarDiariaAtraso, validarValorDiaria, validarValorReposicao,
+  verificarIndisponibilidade,
 } from '../lib/limites';
 
 /**
@@ -64,7 +65,7 @@ export function CampoValorDiaria({ valor, onChange, numero }: { valor: string; o
 export const AVISO_SEM_CAUCAO = 'Entendo que o AlugApp não cobra caução nem garante o item. A proteção vem do contrato e das provas.';
 
 function CampoValorReais({
-  id, name, rotulo, ajuda, valor, onChange, erro,
+  id, name, rotulo, ajuda, valor, onChange, erro, digitosInteiros,
 }: {
   id: string;
   name: string;
@@ -73,6 +74,8 @@ function CampoValorReais({
   valor: string;
   onChange: (v: string) => void;
   erro: string | null;
+  /** Dígitos antes da vírgula (padrão 6, até R$ 999.999,99). */
+  digitosInteiros?: number;
 }) {
   return (
     <div>
@@ -88,7 +91,7 @@ function CampoValorReais({
           autoComplete="off"
           name={name}
           value={valor}
-          onChange={(e) => onChange(sanitizarValor(e.target.value))}
+          onChange={(e) => onChange(sanitizarValor(e.target.value, digitosInteiros))}
           placeholder="0,00"
           aria-invalid={!!erro}
           aria-describedby={`${id}-ajuda`}
@@ -109,10 +112,11 @@ export function CampoValorReposicao({ valor, onChange, numero }: { valor: string
       id="valor-reposicao"
       name="valor_reposicao"
       rotulo="Valor de reposição do item (R$)"
-      ajuda={`Quanto custa comprar outro igual se o item não voltar. Entra no contrato do aluguel. De R$ 0,01 a ${VALOR_MAXIMO_TEXTO}.`}
+      ajuda={`Quanto custa comprar outro igual. Se o item se perder, não voltar ou quebrar sem conserto, o locatário paga este valor; se tiver conserto, paga o conserto até este valor. Entra no contrato do aluguel. De ${VALOR_REPOSICAO_MINIMO_TEXTO} a ${VALOR_REPOSICAO_MAXIMO_TEXTO}.`}
       valor={valor}
       onChange={onChange}
       erro={valor.trim() !== '' ? validarValorReposicao(numero) : null}
+      digitosInteiros={7}
     />
   );
 }

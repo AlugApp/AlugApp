@@ -18,7 +18,9 @@
 --   * admin_definir_sugere_video(p_idcategoria, p_sugere): única forma de o
 --     Admin mudar a marca da categoria, com registro na auditoria.
 --
--- Valores de R$ 0,01 a R$ 999.999,99, o mesmo teto da diária
+-- Valor de reposição de R$ 1,00 a R$ 1.000.000,00, inclusive
+-- (VALOR_REPOSICAO_MINIMO/VALOR_REPOSICAO_MAXIMO em src/lib/limites.ts).
+-- Diária de atraso de R$ 0,01 a R$ 999.999,99, o mesmo teto da diária
 -- (VALOR_MAXIMO/VALOR_MAXIMO_TEXTO em src/lib/limites.ts).
 --
 -- exige_video é criada com "default false" (preenche os anúncios existentes)
@@ -44,14 +46,16 @@ alter table public.categoria
   add column if not exists sugere_video boolean not null default false;
 
 -- NOT VALID: os anúncios antigos (com nulo) passam; toda linha nova ou
--- alterada é conferida.
+-- alterada é conferida. A faixa do valor de reposição é recriada sempre,
+-- para valer a de R$ 1,00 a R$ 1.000.000,00 mesmo se uma versão anterior
+-- desta migration já tiver rodado.
+alter table public.item drop constraint if exists chk_item_valor_reposicao;
+alter table public.item
+  add constraint chk_item_valor_reposicao
+  check (valor_reposicao is null or (valor_reposicao >= 1 and valor_reposicao <= 1000000)) not valid;
+
 do $$
 begin
-  if not exists (select 1 from pg_constraint where conname = 'chk_item_valor_reposicao') then
-    alter table public.item
-      add constraint chk_item_valor_reposicao
-      check (valor_reposicao is null or (valor_reposicao >= 0.01 and valor_reposicao <= 999999.99)) not valid;
-  end if;
   if not exists (select 1 from pg_constraint where conname = 'chk_item_diaria_atraso') then
     alter table public.item
       add constraint chk_item_diaria_atraso
@@ -119,8 +123,8 @@ begin
   end if;
 
   if new.valor_reposicao is not null
-     and (new.valor_reposicao < 0.01 or new.valor_reposicao > 999999.99) then
-    raise exception 'O valor de reposição deve ser de R$ 0,01 a R$ 999.999,99.' using errcode = '22023';
+     and (new.valor_reposicao < 1 or new.valor_reposicao > 1000000) then
+    raise exception 'O valor de reposição deve ser de R$ 1,00 a R$ 1.000.000,00.' using errcode = '22023';
   end if;
   if new.diaria_atraso is not null
      and (new.diaria_atraso < 0.01 or new.diaria_atraso > 999999.99) then

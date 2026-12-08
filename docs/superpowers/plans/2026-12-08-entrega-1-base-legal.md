@@ -16,7 +16,7 @@
 - Gatilhos que validam o cliente checam `current_user in ('anon','authenticated')`; RPCs security definer validam tudo por conta própria (`set search_path = public` ou `''`).
 - Versão vigente dos Termos: `'2026-12-v1'` — mesma string em `public.termos_versao_vigente()` e em `VERSAO_TERMOS` (`src/lib/termos.ts`).
 - Modelo de contrato desta entrega: `versao = 'v1'`, `numero = 1`.
-- Limites de valor: `valor_reposicao` e `diaria_atraso` entre `0.01` e `999999.99` (mesmo teto de `VALOR_MAXIMO`/`VALOR_MAXIMO_TEXTO` de `src/lib/limites.ts`).
+- Limites de valor: `valor_reposicao` de `1` a `1000000`, inclusive (`VALOR_REPOSICAO_MINIMO`/`VALOR_REPOSICAO_MAXIMO` de `src/lib/limites.ts`; decisão do dono em 08/12/2026); `diaria_atraso` entre `0.01` e `999999.99` (mesmo teto de `VALOR_MAXIMO`/`VALOR_MAXIMO_TEXTO`).
 - Hash: SHA-256 hex minúsculo de `convert_to(texto, 'UTF8')` via `extensions.digest`.
 - Texto do contrato determinístico: sem `now()`, datas em `DD/MM/AAAA`, valores em `R$ 1234,56` (sem separador de milhar), partes identificadas por nome + id AlugApp, **sem CPF**.
 - IP do aceite: `cf-connecting-ip` de `request.headers`; senão o **último** valor de `x-forwarded-for`; senão `null`. Nunca o primeiro valor.

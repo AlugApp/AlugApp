@@ -224,12 +224,38 @@ begin
     begin
       insert into public.item (nome, descricao, idcategoria, valor_aluguel_diario, idlocador, estado,
                                valor_reposicao, aviso_sem_caucao_aceito_em)
-      values ('teste base legal', 'teste', v_cat, 25, a_auth, 'Novo', 1000000, now());
+      values ('teste base legal', 'teste', v_cat, 25, a_auth, 'Novo', 1000000.01, now());
       raise exception using errcode = 'P0001', message = 'inseriu';
     end;
   exception when others then
-    r := r || array['usuário A', 'Criar anúncio com valor_reposicao acima do teto',
-                    'O valor de reposição deve ser de R$ 0,01 a R$ 999.999,99.', sqlerrm];
+    r := r || array['usuário A', 'Criar anúncio com valor_reposicao acima de R$ 1.000.000,00',
+                    'O valor de reposição deve ser de R$ 1,00 a R$ 1.000.000,00.', sqlerrm];
+  end;
+
+  begin
+    begin
+      insert into public.item (nome, descricao, idcategoria, valor_aluguel_diario, idlocador, estado,
+                               valor_reposicao, aviso_sem_caucao_aceito_em)
+      values ('teste base legal', 'teste', v_cat, 25, a_auth, 'Novo', 0.99, now());
+      raise exception using errcode = 'P0001', message = 'inseriu';
+    end;
+  exception when others then
+    r := r || array['usuário A', 'Criar anúncio com valor_reposicao abaixo de R$ 1,00',
+                    'O valor de reposição deve ser de R$ 1,00 a R$ 1.000.000,00.', sqlerrm];
+  end;
+
+  -- Os dois extremos da faixa valem.
+  begin
+    begin
+      insert into public.item (nome, descricao, idcategoria, valor_aluguel_diario, idlocador, estado,
+                               valor_reposicao, aviso_sem_caucao_aceito_em)
+      values ('teste base legal', 'teste', v_cat, 25, a_auth, 'Novo', 1, now()),
+             ('teste base legal', 'teste', v_cat, 25, a_auth, 'Novo', 1000000, now());
+      raise exception using errcode = 'P0001', message = 'inseriu';
+    end;
+  exception when others then
+    r := r || array['usuário A', 'Criar anúncios com valor_reposicao de R$ 1,00 e de R$ 1.000.000,00',
+                    'inseriu', sqlerrm];
   end;
 
   -- Aviso com data antiga vira a hora do servidor; diária de atraso e vídeo

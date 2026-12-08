@@ -33,6 +33,7 @@ Fora dos planos, já na branch: `supabase/migrations/20261214_agendamentos_mp.sq
 - Ordem de publicação: migrations antes do app. O app pode contar com as colunas novas, exceto em telas que bloqueiam a entrada (Task 1 trata a coluna ausente como "sem bloqueio").
 - Task 1: o gatilho de `users` também cobre INSERT, para o `upsert` do CompletarPerfil não gravar aceite falso; CompletarPerfil grava o aceite dos Termos (cadastro pelo Google não vê a tela duas vezes).
 - Task 2: `item.exige_video` não tem valor padrão (o gatilho preenche pela categoria em todo INSERT).
+- Task 2 (ajuste pedido pelo dono em 08/12/2026, antes de aplicar em produção): valor de reposição de **R$ 1,00 a R$ 1.000.000,00**, inclusive (constantes `VALOR_REPOSICAO_MINIMO`/`VALOR_REPOSICAO_MAXIMO`; o campo aceita 7 dígitos antes da vírgula). A diária de atraso continua de R$ 0,01 a R$ 999.999,99. A migration `20261216` recria o `check` da reposição em toda execução.
 - **Para a Task 3:** o cliente pode voltar `item.diaria_atraso` a nulo num UPDATE; ler sempre `coalesce(i.diaria_atraso, i.valor_aluguel_diario)` (texto do contrato e `diaria_atraso_centavos`).
 - A regra "anúncio sem valor de reposição não recebe pedidos" é garantida na Task 3 (`previa_contrato` recusa) e na Task 4 (botão desabilitado).
 
