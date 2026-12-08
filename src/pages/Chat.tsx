@@ -28,6 +28,7 @@ import {
   buscarMinhaContaRecebedor,
   buscarTarifasPagamento,
   calcularOpcoesPagamento,
+  calcularRecebimentoLocador,
   ContaRecebedorResumo,
   formatarCentavosBRL,
   formatarPercentualBps,
@@ -38,6 +39,8 @@ import {
   solicitarEstornoMercadoPago,
   TARIFAS_FALLBACK_PADRAO,
   TarifaPagamentoConfig,
+  taxaAlugappDasTarifas,
+  textoTaxaAlugappLocador,
 } from '../lib/pagamentos';
 import { isNativeApp } from '../lib/deepLink';
 import {
@@ -64,7 +67,17 @@ import {
   BellOff,
   EllipsisVertical,
   Trash2,
+  FileText,
 } from 'lucide-react';
+import ModalContrato from '../components/ModalContrato';
+import {
+  aceitarContrato,
+  buscarContrato,
+  buscarResumosContratos,
+  ContratoAluguel,
+  MENSAGEM_ERRO_ABRIR,
+  ResumoContrato,
+} from '../lib/contrato';
 import ModeracaoChat, { CanalModeracao } from './ModeracaoChat';
 import { avisar, confirmar } from '../lib/dialogo';
 import {
@@ -101,6 +114,8 @@ interface Solicitacao {
   foto_antes_url?: string | null;
   foto_recebimento_url?: string | null;
   foto_devolucao_url?: string | null;
+  /** Hash do contrato aceito no pedido (RF049); nulo em pedido antigo, sem contrato. */
+  hash_contrato_visto?: string | null;
   item?: {
     nome: string;
     foto_url?: string;
@@ -211,6 +226,16 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
   const [minhaContaMp, setMinhaContaMp] = useState<ContaRecebedorResumo | null>(null);
   const [locadorMpPorSol, setLocadorMpPorSol] = useState<Record<number, boolean>>({});
   const [oauthPromptSolId, setOauthPromptSolId] = useState<number | null>(null);
+  // Contrato (RF049): resumo por pedido (valor de reposição) e o contrato aberto no modal.
+  const [contratos, setContratos] = useState<Record<number, ResumoContrato>>({});
+  const [contratoAberto, setContratoAberto] = useState<{
+    idsolicitacao: number;
+    contrato: ContratoAluguel;
+    modo: 'aceitar' | 'ver';
+  } | null>(null);
+  const [abrindoContrato, setAbrindoContrato] = useState<number | null>(null);
+  const [enviandoContrato, setEnviandoContrato] = useState(false);
+  const [erroContrato, setErroContrato] = useState<string | null>(null);
   const [oauthLoading, setOauthLoading] = useState(false);
 
   const [mensagens, setMensagens] = useState<Mensagem[]>([]);
@@ -349,11 +374,18 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
       };
     });
 
+    // Resumo dos contratos e conta MP dos locadores em paralelo. Só pedidos
+    // feitos com contrato têm hash; os antigos seguem sem contrato. Se a
+    // leitura dos contratos falhar, vem vazia e o resto da tela carrega.
     const agPagamento = merged.filter((s) => s.status === 'aguardando_pagamento');
-    if (agPagamento.length > 0) {
-      const checks = await Promise.all(
+    const [resumosContratos, checks] = await Promise.all([
+      buscarResumosContratos(merged.filter((s) => s.hash_contrato_visto).map((s) => s.idsolicitacao)),
+      Promise.all(
         agPagamento.map(async (s) => [s.idsolicitacao, await locadorSolicitacaoTemContaMP(s.idsolicitacao)] as const)
-      );
+      ),
+    ]);
+    setContratos(resumosContratos);
+    if (checks.length > 0) {
       setLocadorMpPorSol((prev) => {
         const next = { ...prev };
         for (const [sid, ok] of checks) next[sid] = ok;
@@ -707,8 +739,22 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
     window.location.assign(authorizeUrl);
   };
 
-  const handleResponder = async (id: number, novoStatus: 'aguardando_pagamento' | 'rejeitado') => {
+  // Lê o contrato do pedido. Falha de leitura (ou contrato que não aparece)
+  // avisa na tela e devolve null: nunca vira "pedido sem contrato".
+  const lerContrato = async (id: number): Promise<ContratoAluguel | null> => {
+    try {
+      const contrato = await buscarContrato(id);
+      if (contrato) return contrato;
+    } catch {
+      // segue para o aviso
+    }
+    setActionError(MENSAGEM_ERRO_ABRIR);
+    return null;
+  };
+
+  const handleResponder = async (sol: Solicitacao, novoStatus: 'aguardando_pagamento' | 'rejeitado') => {
     if (responding !== null) return;
+    const id = sol.idsolicitacao;
     setResponding(id);
     setActionError(null);
 
@@ -720,8 +766,58 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
         setResponding(null);
         return;
       }
+      // Pedido com contrato (RF049, tem hash): o locador lê e aceita antes de
+      // aceitar o pedido. Pedido antigo, sem hash, segue direto como antes.
+      if (sol.hash_contrato_visto) {
+        const contrato = await lerContrato(id);
+        if (!contrato) {
+          setResponding(null);
+          return;
+        }
+        if (!contrato.aceite_locador_em) {
+          setErroContrato(null);
+          setContratoAberto({ idsolicitacao: id, contrato, modo: 'aceitar' });
+          setResponding(null);
+          return;
+        }
+      }
     }
 
+    await atualizarStatusPedido(id, novoStatus);
+    setResponding(null);
+  };
+
+  // Contrato aceito pelo locador: grava o aceite e só então aceita o pedido.
+  const handleAceitarContrato = async (hash: string) => {
+    if (!contratoAberto || enviandoContrato) return;
+    const id = contratoAberto.idsolicitacao;
+    setEnviandoContrato(true);
+    setErroContrato(null);
+    const r = await aceitarContrato(id, hash);
+    setEnviandoContrato(false);
+    if (!r.ok) {
+      setErroContrato(r.erro ?? null);
+      return;
+    }
+    setContratoAberto(null);
+    setResponding(id);
+    await atualizarStatusPedido(id, 'aguardando_pagamento');
+    setResponding(null);
+  };
+
+  // "Ver contrato" em qualquer cartão de pedido com contrato (com o anexo, se já existe).
+  const handleVerContrato = async (id: number) => {
+    if (abrindoContrato !== null) return;
+    setAbrindoContrato(id);
+    setActionError(null);
+    const contrato = await lerContrato(id);
+    setAbrindoContrato(null);
+    if (!contrato) return;
+    setErroContrato(null);
+    setContratoAberto({ idsolicitacao: id, contrato, modo: 'ver' });
+  };
+
+  const atualizarStatusPedido = async (id: number, novoStatus: 'aguardando_pagamento' | 'rejeitado') => {
     const { error } = await supabase
       .from('solicitacao_aluguel')
       .update({ status: novoStatus })
@@ -737,7 +833,6 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
     } else {
       await load(true);
     }
-    setResponding(null);
   };
 
   const handlePagarMercadoPago = async (idsolicitacao: number, metodoEscolhido: string) => {
@@ -1281,6 +1376,20 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
                           <p className="text-sm font-bold text-blue-700 mt-0.5">
                             {fmtBRL(sol.valor_total_previsto)}
                           </p>
+                          {isLocador && (sol.status === 'pendente' || sol.status === 'aguardando_pagamento') && (() => {
+                            // Antes de escolher o meio de pagamento: a maior taxa (pior caso para o locador).
+                            const taxaAlugapp = taxaAlugappDasTarifas(tarifas);
+                            const { taxaAlugappCentavos, valorLocadorCentavos } = calcularRecebimentoLocador(
+                              reaisParaCentavos(sol.valor_total_previsto || 0),
+                              taxaAlugapp.bps
+                            );
+                            return (
+                              <p className="text-[11px] text-gray-600 mt-0.5">
+                                Você recebe {taxaAlugapp.variaPorMeio ? 'pelo menos ' : ''}<strong className="text-gray-800">{formatarCentavosBRL(valorLocadorCentavos)}</strong>
+                                {' '}(taxa do AlugApp de {taxaAlugapp.variaPorMeio ? 'até ' : ''}{formatarPercentualBps(taxaAlugapp.bps)}: {formatarCentavosBRL(taxaAlugappCentavos)})
+                              </p>
+                            );
+                          })()}
                         </>
                       )}
                     </div>
@@ -1298,6 +1407,26 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
                     </div>
                   )}
 
+                  {!sol.eh_moderacao && contratos[sol.idsolicitacao] && (
+                    <div className="mx-4 mb-3 p-3 bg-amber-50 rounded-xl border border-amber-200 space-y-2">
+                      <p className="text-xs text-amber-900 leading-relaxed">
+                        <span className="font-bold">
+                          Valor de reposição: {fmtBRL(contratos[sol.idsolicitacao].valor_reposicao_centavos / 100)}
+                        </span>{' '}
+                        — se o item se perder, não voltar ou quebrar sem conserto, quem alugou paga esse valor ao dono; se tiver conserto, paga o conserto até esse valor.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => handleVerContrato(sol.idsolicitacao)}
+                        disabled={abrindoContrato === sol.idsolicitacao}
+                        className="w-full py-2 text-xs font-semibold text-amber-900 bg-white border border-amber-200 hover:bg-amber-100 rounded-xl transition flex items-center justify-center gap-1.5 disabled:opacity-50"
+                      >
+                        <FileText className="w-3.5 h-3.5" />
+                        {abrindoContrato === sol.idsolicitacao ? 'Abrindo...' : 'Ver contrato'}
+                      </button>
+                    </div>
+                  )}
+
                   {!sol.eh_moderacao && <LocalAluguel idSolicitacao={sol.idsolicitacao} status={sol.status} />}
 
                   {/* Ações (somente para status não terminais e não-moderação) */}
@@ -1307,14 +1436,14 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
                       {sol.status === 'pendente' && isLocador && (
                         <div className="flex gap-2">
                           <button
-                            onClick={() => handleResponder(sol.idsolicitacao, 'rejeitado')}
+                            onClick={() => handleResponder(sol, 'rejeitado')}
                             disabled={isResponding}
                             className="flex-1 py-2 text-sm font-semibold text-red-600 bg-red-50 hover:bg-red-100 rounded-xl transition disabled:opacity-50"
                           >
                             {isResponding ? '...' : 'Rejeitar'}
                           </button>
                           <button
-                            onClick={() => handleResponder(sol.idsolicitacao, 'aguardando_pagamento')}
+                            onClick={() => handleResponder(sol, 'aguardando_pagamento')}
                             disabled={isResponding}
                             className="flex-1 py-2 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-xl transition disabled:opacity-50"
                           >
@@ -1343,7 +1472,7 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
                           {minhaContaMp && !minhaContaMp.conectada && (
                             <div className="bg-red-50 border border-red-200 rounded-xl p-3 space-y-2">
                               <p className="text-xs text-red-800 font-medium">
-                                Conecte sua conta do Mercado Pago para receber este aluguel diretamente. Você recebe o valor integral do aluguel; a taxa do AlugApp é paga por quem aluga.
+                                Conecte sua conta do Mercado Pago para receber este aluguel diretamente. A taxa do AlugApp ({taxaAlugappDasTarifas(tarifas).variaPorMeio ? 'até ' : ''}{formatarPercentualBps(taxaAlugappDasTarifas(tarifas).bps)}) é descontada do valor que você recebe.
                               </p>
                               <button
                                 type="button"
@@ -1421,7 +1550,7 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
                                       <div className="min-w-0">
                                         <p className="text-xs font-bold text-gray-900">{op.rotulo}</p>
                                         <p className="text-[11px] text-gray-500">
-                                          AlugApp {formatarPercentualBps(op.aliquotaPlataformaBps)} + {op.rotulo} {formatarPercentualBps(op.aliquotaGatewayBps)}
+                                          Tarifa do {op.rotulo}: {formatarPercentualBps(op.aliquotaGatewayBps)}
                                           {op.detalheParcelamento ? ` · ${op.detalheParcelamento}` : ''}
                                         </p>
                                       </div>
@@ -1435,19 +1564,15 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
                                 {opcaoAtiva && (
                                   <div className="bg-gray-50 border border-gray-200 rounded-xl p-2.5 text-[11px] text-gray-600 space-y-1">
                                     <div className="flex justify-between">
-                                      <span>Aluguel do item (locador)</span>
-                                      <span>{formatarCentavosBRL(opcaoAtiva.valorLocadorCentavos)}</span>
+                                      <span>Valor do aluguel</span>
+                                      <span>{formatarCentavosBRL(opcaoAtiva.valorAnuncioCentavos)}</span>
                                     </div>
                                     <div className="flex justify-between">
-                                      <span>Taxa de intermediação AlugApp ({formatarPercentualBps(opcaoAtiva.aliquotaPlataformaBps)})</span>
-                                      <span>{formatarCentavosBRL(opcaoAtiva.taxaAlugappCentavos)}</span>
-                                    </div>
-                                    <div className="flex justify-between">
-                                      <span>Tarifa {opcaoAtiva.rotulo} ({formatarPercentualBps(opcaoAtiva.aliquotaGatewayBps)})</span>
+                                      <span>Tarifa do {opcaoAtiva.rotulo} ({formatarPercentualBps(opcaoAtiva.aliquotaGatewayBps)})</span>
                                       <span>{formatarCentavosBRL(opcaoAtiva.taxaGatewayEstimadaCentavos)}</span>
                                     </div>
                                     <div className="flex justify-between pt-1 border-t border-gray-200 font-bold text-gray-900 text-xs">
-                                      <span>Total final</span>
+                                      <span>Total</span>
                                       <span>{formatarCentavosBRL(opcaoAtiva.valorTotalCentavos)}</span>
                                     </div>
                                   </div>
@@ -1990,7 +2115,7 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
                 </div>
               </div>
               <p className="text-xs text-gray-600 leading-relaxed">
-                No AlugApp, o pagamento do aluguel cai <strong>direto na sua conta do Mercado Pago</strong> já com os 10% da plataforma e a tarifa do pagamento calculados por cima para o locatário. Conecte sua conta uma única vez para aceitar esta solicitação.
+                No AlugApp, o pagamento do aluguel cai <strong>direto na sua conta do Mercado Pago</strong>. Quem aluga paga o valor do anúncio mais a tarifa do Pix ou do cartão. {textoTaxaAlugappLocador(undefined, taxaAlugappDasTarifas(tarifas))} Conecte sua conta uma única vez para aceitar esta solicitação.
               </p>
               {actionError && (
                 <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl px-3 py-2">
@@ -2020,6 +2145,23 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
         )}
         {perfilAberto !== null && (
           <PerfilPublico idUsuario={perfilAberto} onFechar={() => setPerfilAberto(null)} onOpenItem={onOpenItem} />
+        )}
+
+        {/* Contrato do pedido (RF049): aceite do locador ou só leitura */}
+        {contratoAberto && (
+          <ModalContrato
+            key={`${contratoAberto.modo}-${contratoAberto.contrato.hash_sha256}`}
+            texto={contratoAberto.contrato.texto}
+            hash={contratoAberto.contrato.hash_sha256}
+            modo={contratoAberto.modo}
+            rotuloAceite="Aceitar contrato e pedido"
+            onAceitar={handleAceitarContrato}
+            onFechar={() => { if (!enviandoContrato) { setContratoAberto(null); setErroContrato(null); } }}
+            anexo={contratoAberto.contrato.anexo_identificacao}
+            valorReposicao={fmtBRL(contratoAberto.contrato.valor_reposicao_centavos / 100)}
+            enviando={enviandoContrato}
+            erro={erroContrato}
+          />
         )}
       </div>
     );

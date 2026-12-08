@@ -2,13 +2,19 @@ import React, { useState } from 'react';
 import { ChevronLeft, ChevronRight, CircleAlert } from 'lucide-react';
 import { calcularPrecosPeriodo } from '../lib/aluguel';
 import {
-  DESCONTO_MAXIMO, VALOR_MAXIMO_TEXTO, lerDesconto, sanitizarDesconto, sanitizarValor, validarValorDiaria,
+  DESCONTO_MAXIMO, VALOR_MAXIMO_TEXTO, VALOR_REPOSICAO_MAXIMO_TEXTO, VALOR_REPOSICAO_MINIMO_TEXTO, lerDesconto,
+  sanitizarDesconto, sanitizarValor, validarDiariaAtraso, validarValorDiaria, validarValorReposicao,
   verificarIndisponibilidade,
 } from '../lib/limites';
+import {
+  calcularRecebimentoLocador, formatarCentavosBRL, TAXA_ALUGAPP_PADRAO, TaxaAlugappExibicao, textoTaxaAlugappLocador,
+} from '../lib/pagamentos';
 
 /**
  * Peças comuns de Criar e Editar Anúncio (#197): contador de caracteres,
- * valor por diária, cartões de preço com desconto e indisponibilidade.
+ * valor por diária, cartões de preço com desconto e indisponibilidade; e a
+ * proteção do anúncio (RF048): valor de reposição, diária de atraso, vídeo
+ * obrigatório e aviso de que não há caução.
  */
 
 export const classeCampo =
@@ -25,12 +31,26 @@ export function ContadorCaracteres({ atual, limite, id }: { atual: number; limit
 
 const fmt = (n: number) => n.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-export function CampoValorDiaria({ valor, onChange, numero }: { valor: string; onChange: (v: string) => void; numero: number }) {
+/** Centavos de um valor digitado (número em reais); 0 se vazio ou inválido. */
+function centavosDoValor(numero: number): number {
+  return Number.isFinite(numero) && numero > 0 ? Math.round(numero * 100) : 0;
+}
+
+export function CampoValorDiaria({
+  valor, onChange, numero, taxaAlugapp = TAXA_ALUGAPP_PADRAO,
+}: {
+  valor: string;
+  onChange: (v: string) => void;
+  numero: number;
+  /** Taxa do AlugApp lida das tarifas (useTaxaAlugapp); 10% se não vier. */
+  taxaAlugapp?: TaxaAlugappExibicao;
+}) {
   const erro = valor.trim() !== '' ? validarValorDiaria(numero) : null;
+  const centavos = !erro ? centavosDoValor(numero) : 0;
   return (
     <div>
       <label htmlFor="valor-diaria" className="text-xs font-semibold text-gray-500 uppercase tracking-wider">
-        Valor que você vai receber por diária (R$) <span className="text-red-500">*</span>
+        Valor da diária (R$) <span className="text-red-500">*</span>
       </label>
       <div className="relative mt-1">
         <span className="absolute left-4 top-1/2 -translate-y-1/2 text-sm text-gray-400" aria-hidden="true">R$</span>
@@ -44,15 +64,164 @@ export function CampoValorDiaria({ valor, onChange, numero }: { valor: string; o
           onChange={(e) => onChange(sanitizarValor(e.target.value))}
           placeholder="0,00"
           aria-invalid={!!erro}
-          aria-describedby="valor-diaria-ajuda"
+          aria-describedby="valor-diaria-ajuda valor-diaria-taxa"
           className={`${classeCampo} pl-11 ${erro ? 'border-red-300 focus:ring-red-400' : ''}`}
           required
         />
       </div>
       <p id="valor-diaria-ajuda" className={`text-xs mt-1 ${erro ? 'text-red-500' : 'text-gray-400'}`}>
-        {erro ?? `De R$ 0,01 a ${VALOR_MAXIMO_TEXTO}. Você recebe este valor líquido; a taxa do AlugApp (10%) e a taxa de pagamento são somadas para o locatário na hora de alugar.`}
+        {erro ?? `De R$ 0,01 a ${VALOR_MAXIMO_TEXTO}. Quem aluga paga este valor mais a tarifa do Pix ou do cartão.`}
+      </p>
+      <p id="valor-diaria-taxa" className="text-xs mt-1 text-gray-600" aria-live="polite">
+        {centavos > 0
+          ? textoTaxaAlugappLocador(centavos, taxaAlugapp, 'Numa diária de')
+          : textoTaxaAlugappLocador(undefined, taxaAlugapp)}
       </p>
     </div>
+  );
+}
+
+// ── Proteção do anúncio (RF048) ───────────────────────────────────────────────
+
+/** Texto da caixa obrigatória ao publicar ou editar; a mesma frase entra no contrato. */
+export const AVISO_SEM_CAUCAO = 'Entendo que o AlugApp não cobra caução nem garante o item. A proteção vem do contrato e das provas.';
+
+function CampoValorReais({
+  id, name, rotulo, ajuda, valor, onChange, erro, digitosInteiros,
+}: {
+  id: string;
+  name: string;
+  rotulo: string;
+  ajuda: string;
+  valor: string;
+  onChange: (v: string) => void;
+  erro: string | null;
+  /** Dígitos antes da vírgula (padrão 6, até R$ 999.999,99). */
+  digitosInteiros?: number;
+}) {
+  return (
+    <div>
+      <label htmlFor={id} className="text-xs font-semibold text-gray-500 uppercase tracking-wider">
+        {rotulo} <span className="text-red-500">*</span>
+      </label>
+      <div className="relative mt-1">
+        <span className="absolute left-4 top-1/2 -translate-y-1/2 text-sm text-gray-400" aria-hidden="true">R$</span>
+        <input
+          id={id}
+          type="text"
+          inputMode="decimal"
+          autoComplete="off"
+          name={name}
+          value={valor}
+          onChange={(e) => onChange(sanitizarValor(e.target.value, digitosInteiros))}
+          placeholder="0,00"
+          aria-invalid={!!erro}
+          aria-describedby={`${id}-ajuda`}
+          className={`${classeCampo} pl-11 ${erro ? 'border-red-300 focus:ring-red-400' : ''}`}
+          required
+        />
+      </div>
+      <p id={`${id}-ajuda`} className={`text-xs mt-1 ${erro ? 'text-red-500' : 'text-gray-400'}`}>
+        {erro ?? ajuda}
+      </p>
+    </div>
+  );
+}
+
+export function CampoValorReposicao({ valor, onChange, numero }: { valor: string; onChange: (v: string) => void; numero: number }) {
+  return (
+    <CampoValorReais
+      id="valor-reposicao"
+      name="valor_reposicao"
+      rotulo="Valor de reposição do item (R$)"
+      ajuda={`Quanto custa comprar outro igual. Se o item se perder, não voltar ou quebrar sem conserto, o locatário paga este valor; se tiver conserto, paga o conserto até este valor. Entra no contrato do aluguel. De ${VALOR_REPOSICAO_MINIMO_TEXTO} a ${VALOR_REPOSICAO_MAXIMO_TEXTO}.`}
+      valor={valor}
+      onChange={onChange}
+      erro={valor.trim() !== '' ? validarValorReposicao(numero) : null}
+      digitosInteiros={7}
+    />
+  );
+}
+
+export function CampoDiariaAtraso({ valor, onChange, numero }: { valor: string; onChange: (v: string) => void; numero: number }) {
+  return (
+    <CampoValorReais
+      id="diaria-atraso"
+      name="diaria_atraso"
+      rotulo="Diária de atraso (R$)"
+      ajuda={`Valor por dia de atraso na devolução. Começa igual à diária; você pode mudar. De R$ 0,01 a ${VALOR_MAXIMO_TEXTO}.`}
+      valor={valor}
+      onChange={onChange}
+      erro={valor.trim() !== '' ? validarDiariaAtraso(numero) : null}
+    />
+  );
+}
+
+/**
+ * Caixa "exige vídeo": acompanha a sugestão da categoria escolhida até o
+ * locador marcar ou desmarcar; depois disso a escolha dele fica.
+ */
+export function useExigeVideo(sugestao: boolean) {
+  const [marcado, setMarcado] = useState(sugestao);
+  const [tocado, setTocado] = useState(false);
+  const [ultimaSugestao, setUltimaSugestao] = useState(sugestao);
+  if (sugestao !== ultimaSugestao) {
+    setUltimaSugestao(sugestao);
+    if (!tocado) setMarcado(sugestao);
+  }
+  const marcar = (v: boolean) => {
+    setTocado(true);
+    setMarcado(v);
+  };
+  return { marcado, tocado, marcar };
+}
+
+export function CampoExigeVideo({
+  marcado, onChange, sugestao, nomeCategoria,
+}: {
+  marcado: boolean;
+  onChange: (v: boolean) => void;
+  sugestao: boolean;
+  nomeCategoria?: string;
+}) {
+  return (
+    <div className="border border-gray-200 rounded-xl p-4 bg-gray-50">
+      <label className="flex items-start gap-3 cursor-pointer">
+        <input
+          type="checkbox"
+          checked={marcado}
+          onChange={(e) => onChange(e.target.checked)}
+          aria-describedby="exige-video-ajuda"
+          className="mt-0.5 w-4 h-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+        />
+        <span className="text-sm font-semibold text-gray-800">
+          Este item liga, tem motor, bateria ou partes móveis
+          {sugestao && nomeCategoria && (
+            <span className="font-normal text-gray-500"> (sugerido pela categoria {nomeCategoria})</span>
+          )}
+        </span>
+      </label>
+      <p id="exige-video-ajuda" className="text-xs text-gray-500 mt-1.5 ml-7">
+        {marcado
+          ? 'Entrega, recebimento e devolução terão vídeo obrigatório, além das fotos.'
+          : 'Entrega, recebimento e devolução terão fotos obrigatórias.'}
+      </p>
+    </div>
+  );
+}
+
+export function CaixaAvisoSemCaucao({ marcado, onChange }: { marcado: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <label className="flex items-start gap-3 border border-amber-200 bg-amber-50 rounded-xl p-4 cursor-pointer">
+      <input
+        type="checkbox"
+        checked={marcado}
+        onChange={(e) => onChange(e.target.checked)}
+        required
+        className="mt-0.5 w-4 h-4 rounded border-amber-300 text-blue-600 focus:ring-blue-500"
+      />
+      <span className="text-sm text-amber-900">{AVISO_SEM_CAUCAO}</span>
+    </label>
   );
 }
 
@@ -81,13 +250,14 @@ function CampoDesconto({ id, valor, onChange, cor }: { id: string; valor: string
 }
 
 export function CartoesPreco({
-  diario, descontoSemanal, descontoMensal, onSemanal, onMensal,
+  diario, descontoSemanal, descontoMensal, onSemanal, onMensal, taxaAlugapp = TAXA_ALUGAPP_PADRAO,
 }: {
   diario: number;
   descontoSemanal: string;
   descontoMensal: string;
   onSemanal: (v: string) => void;
   onMensal: (v: string) => void;
+  taxaAlugapp?: TaxaAlugappExibicao;
 }) {
   const { semanalBase, mensalBase, semanalFinal, mensalFinal } = calcularPrecosPeriodo(diario, lerDesconto(descontoSemanal), lerDesconto(descontoMensal));
   const cartoes = [
@@ -99,7 +269,10 @@ export function CartoesPreco({
       <div className="border border-gray-200 rounded-xl p-3 text-center flex flex-col justify-center gap-1">
         <p className="text-xs text-gray-500 font-semibold">Diária</p>
         <p className="text-lg font-bold text-green-600">R$ {fmt(diario)}</p>
-        <p className="text-[11px] text-gray-400">Você recebe</p>
+        <p className="text-[11px] text-gray-400">
+          Você recebe {taxaAlugapp.variaPorMeio ? 'pelo menos ' : ''}
+          {formatarCentavosBRL(calcularRecebimentoLocador(centavosDoValor(diario), taxaAlugapp.bps).valorLocadorCentavos)}
+        </p>
       </div>
       {cartoes.map((c) => {
         const temDesconto = lerDesconto(c.valor) > 0;

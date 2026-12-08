@@ -1,0 +1,149 @@
+# Progresso da proteção dos aluguéis
+
+Desenho: `docs/superpowers/specs/2026-12-07-protecao-alugueis-design.md`
+Planos: `docs/superpowers/plans/2026-12-08-entrega-{1,2,3,4}-*.md`, executados em ordem.
+
+## Regras do dono do produto
+
+- Todo o trabalho fica na branch `feat/protecao-alugueis`; o merge é do dono.
+- Commits **sem** linha `Co-Authored-By`.
+- Só existe o banco de produção, com pagamentos reais do Mercado Pago. Quem implementa **não** aplica migrations nem roda SQL: escreve a migration, o rollback e o script de `supabase/testes/`. Ao fim de cada entrega, o dono aplica no SQL Editor, roda o script e devolve o resultado antes da entrega seguinte.
+- Edge Functions: `deno check --no-lock supabase/functions/<nome>/index.ts` antes do commit.
+- Testes do app: `CI=true npx react-scripts test --watchAll=false` e `npx tsc --noEmit`.
+
+## Estado em 08/12/2026
+
+### Entrega 1 — Base legal
+
+| Task | Estado | Commits |
+|---|---|---|
+| 1. Termos de Uso | concluída e revisada | `f009138`, `02a86dd` |
+| 2. Anúncio protegido | concluída e revisada; faixa da reposição ajustada depois | `4b819f1`, `36b16c6` |
+| 3. Contrato no banco | concluída e revisada duas vezes (achados, CPF mascarado e ajustes da segunda revisão corrigidos), **aguarda o dono** aplicar `20261217_cadastro_sem_oraculo_cpf` e `20261217_contrato_aluguel` e rodar `teste_base_legal.sql` | `ffbfc35`, `8d1f692`, `9e54c0a`, `ef2d8f1` |
+| 4. Contrato no app | concluída e revisada (achados da revisão corrigidos) | `3854299`, `6738032` (merge `3ee6a94`) |
+| 5. Guarda e exclusão | concluída e revisada (achados da revisão corrigidos, inclusive os NOT NULL de produção) | `0ba53ab`, `a978074` (merge `7dc7ef2`) |
+| 6. Política e documentação | concluída (conferida pelo coordenador) | `2cf7f49` (merge `f96e404`), `102be66` |
+
+Suíte do app depois da Task 3 (com a main mesclada em `589d692`): 51 suítes, 171 testes passando (AUT-165 novo); `tsc` limpo.
+
+Suíte do app com as Tasks 3, 4 e 6 juntas (`3ee6a94`): 55 suítes, 186 testes passando (AUT-157 a 163 e 166 a 169 novos); `tsc` limpo.
+
+Suíte do app com a Entrega 1 inteira (`7dc7ef2`): 55 suítes, 187 testes passando; `tsc` limpo; todos os SQL da Entrega 1 passam no verificador de sintaxe (só parser, nada foi rodado em banco).
+
+**Entrega 1 concluída. PARAR aqui:** o dono aplica as migrations e roda `teste_base_legal.sql` (ver "Antes de aplicar"); só depois começa a Entrega 2.
+
+As Tasks 4, 5 e 6 foram feitas em paralelo, cada uma numa branch própria (`feat/protecao-t4`, `-t5`, `-t6`) a partir de `ef9de65`, revisadas e depois mescladas aqui.
+
+Fora dos planos, já na branch: `supabase/migrations/20261214_agendamentos_mp.sql` liga os agendamentos `mp-expirar-pagamentos` e `mp-reconcile-30m` (independente; pode ser aplicada antes).
+
+### Antes de aplicar (dono)
+
+- Ordem de aplicação da Entrega 1 (a mesma ordem dos nomes): `20261214_agendamentos_mp` (independente), `20261215_termos_uso`, `20261216_anuncio_protecao`, `20261217_cadastro_sem_oraculo_cpf`, `20261217_contrato_aluguel`, `20261218_guarda_exclusao`. **Não** reaplicar `20261215_entrega_retirada` nem `20261219_conta_mp_consulta_restrita` (já aplicadas em produção). A `20261218` para com erro se a `20261217_contrato_aluguel` ainda não tiver sido aplicada. Depois delas, a `20261220_taxa_paga_pelo_locador` (taxa do AlugApp descontada do locador; mesclada nesta branch em `e2e6af0`).
+- Aplicar `20261216` em diante só junto com a publicação do site (Vercel) e do app Android com as Tasks 2 e 4: depois delas, o app antigo não cria anúncio nem pede aluguel.
+- Taxa: a `20261220` vai **antes** de publicar a Edge Function `mp-criar-pagamento`, e o site sobe logo depois da função (nunca antes: o site novo mostraria R$ 10,10 e a função antiga cobraria R$ 11,11). `mp-criar-pagamento` importa `_shared/mp.ts`, que agora importa `_shared/split.ts`: publicar com a pasta `_shared` inteira. Em caso de reversão, voltar só a Edge Function e manter a migration. Suíte com a taxa mesclada (`e2e6af0`): 58 suítes, 200 testes; `tsc` limpo.
+  - `20261217_cadastro_sem_oraculo_cpf` pode ir antes da publicação do app e tem de ir **antes de (ou junto com)** `20261217_contrato_aluguel`: sem ela, o CPF mascarado do anexo vira o CPF inteiro em umas mil perguntas a `cadastro_existe`. O app atual continua funcionando com ela: a pré-checagem do CPF passa a responder "não existe" e o CPF repetido é recusado ao gravar o perfil (índice `users_cpf_hash_key`, erro 23505), que o app atual e o novo já mostram como "CPF já cadastrado. Utilize outro CPF ou faça login.".
+  - `20261217_contrato_aluguel` para com erro logo no começo se encontrar `contrato_aluguel` sem a coluna `anexo_completo_cifrado` (versão anterior da migration aplicada): rodar o rollback dela e aplicar de novo.
+- Antes de aplicar `20261216`: se a coluna `item.valor_reposicao` já existir (alguma versão antiga da migration aplicada), conferir `select count(*) from public.item where valor_reposicao < 1` (esperado 0). Se a coluna ainda não existir, a consulta dá erro de coluna inexistente e não há o que conferir.
+- `teste_base_legal.sql` roda as quatro seções (a 4 é a Task 5: exclusão pelo Admin e pela própria pessoa, com e sem contrato, aluguel pendente recusado, conta sem `auth_id`, registros mantidos e login limpo) com usuários criados pelo próprio script (nenhum perfil real é usado ou alterado). `pg_temp.teste_criar_usuario` preenche todas as colunas NOT NULL de `users` em produção (`fullName`, `email`, `cpf`, `birthDate`, `phone`, `gender`, `created_at`, `is_banned`; `id` vem do padrão da tabela), sempre com um CPF válido e livre (`pg_temp.teste_cpf_livre`); o parâmetro `p_com_cpf` ficou só por compatibilidade. Cada seção termina com a linha "Seção N executada até o fim" = ok; se ela vier com erro ou "ausente", a seção parou no meio.
+- As linhas "servidor (service_role)" usam `set role service_role`. Se vier "permission denied to set role", o papel postgres do projeto não pode assumir service_role e o teste não rodou (não é falha da migration).
+- A linha "postgres (SQL Editor) / Apagar o contrato de teste" confere que, no SQL Editor, a sessão é do postgres (o gatilho de DELETE exige `current_user` e `session_user` = postgres). Se ela falhar, o erro mostra os dois nomes: avisar antes de contar com a limpeza manual ou com o job de guarda da Task 5.
+- Seção 3 também testa o CPF sem oráculo (`20261217_cadastro_sem_oraculo_cpf`): conta logada sem perfil e usuário com perfil recebem "não existe" de `cadastro_existe` com o CPF de outro usuário do script; trocar o CPF já gravado (pelo de outra pessoa ou por um livre) dá "O CPF não pode ser alterado pelo app. Fale com o suporte do AlugApp."; editar o perfil sem mexer no CPF continua valendo; a conta sem perfil que cria o perfil com o CPF de outra pessoa recebe `23505 users_cpf_hash_key` (o índice que o CompletarPerfil procura) e, com um CPF livre, grava o perfil.
+
+### Decisões tomadas durante a execução
+
+- Ordem de publicação: migrations antes do app. O app pode contar com as colunas novas, exceto em telas que bloqueiam a entrada (Task 1 trata a coluna ausente como "sem bloqueio").
+- Task 1: o gatilho de `users` também cobre INSERT, para o `upsert` do CompletarPerfil não gravar aceite falso; CompletarPerfil grava o aceite dos Termos (cadastro pelo Google não vê a tela duas vezes).
+- Task 2: `item.exige_video` não tem valor padrão (o gatilho preenche pela categoria em todo INSERT).
+- Task 2 (ajuste pedido pelo dono em 08/12/2026, antes de aplicar em produção): valor de reposição de **R$ 1,00 a R$ 1.000.000,00**, inclusive (constantes `VALOR_REPOSICAO_MINIMO`/`VALOR_REPOSICAO_MAXIMO`; o campo aceita 7 dígitos antes da vírgula). A diária de atraso continua de R$ 0,01 a R$ 999.999,99. A migration `20261216` recria o `check` da reposição em toda execução.
+- **Para a Task 3:** o cliente pode voltar `item.diaria_atraso` a nulo num UPDATE; ler sempre `coalesce(i.diaria_atraso, i.valor_aluguel_diario)` (texto do contrato e `diaria_atraso_centavos`).
+- A regra "anúncio sem valor de reposição não recebe pedidos" é garantida na Task 3 (`previa_contrato` recusa) e na Task 4 (botão desabilitado).
+- Task 3, quem chamou: no gatilho BEFORE (`trg_solicitacao_regras_contrato`, security invoker) vale `current_user in ('anon','authenticated')`. Nas funções security definer `current_user` é o dono, então elas usam o JWT: `privado.chamada_do_servidor()` (sem claims = SQL Editor/conexão direta; `role` = `service_role`), `meu_usuario_id()` e `is_admin()`. O gatilho AFTER que cria o contrato só olha se o pedido tem hash: a exigência "pedido do app precisa de hash" fica no BEFORE.
+- Task 3, ordem dos gatilhos de `solicitacao_aluguel`: no INSERT, `trg_solicitacao_regras_contrato` roda antes de `trg_solicitacao_validar_insert` e `trg_00_solicitacao_cria_contrato` é o primeiro AFTER (o valor já recalculado pelo servidor). No UPDATE, as regras rodam depois de `trg_solicitacao_protege_colunas` (participante, papel e conta Mercado Pago já conferidos). `trg_solicitacao_contrato_anexo` é AFTER UPDATE OF status.
+- Task 3, texto e hash: o texto sai só do servidor (`previa_contrato` e o gatilho usam a mesma `privado.montar_texto_contrato`); hash SHA-256 do texto em UTF-8. Sem `now()` e sem CPF no texto; partes por nome e id AlugApp. Marcadores trocados numa passada só (um nome com `{{x}}` não é trocado de novo); nomes com espaços e caracteres de controle normalizados. Dinheiro no formato R$ 1.500,00, igual em qualquer idioma do servidor. O modelo é gravado sem `\r`, então o hash não depende do fim de linha do arquivo.
+- Task 3, corrida entre prévia e pedido: o gatilho trava o anúncio (`for no key update`, a mesma trava do UPDATE de `trg_atualiza_disponivel`) e confere `calcular_valor_aluguel` = `valor_total_previsto` antes de comparar o hash. Qualquer diferença dá "O contrato foi atualizado. Revise e aceite de novo." e desfaz o pedido.
+- Task 3, `previa_contrato` também recusa anúncio com reposição fora de R$ 1,00 a R$ 1.000.000,00 e anúncio sem o aviso de que não há caução (mensagem própria).
+- Task 3, colunas que o app não lê (grant por coluna): os IPs dos aceites (`aceite_locatario_ip`, `aceite_locador_ip`), `anexo_completo_cifrado` e `anexo_completo_hash_sha256`. **Para a Task 4:** ler `contrato_aluguel` com as colunas pelo nome; `select('*')` falha.
+- Task 3, contrato imutável (`trg_contrato_aluguel_imutavel`, vale até para o dono do banco): o aceite do locador (data e IP) e o anexo (os cinco campos) entram uma vez, cada grupo inteiro no mesmo UPDATE (também garantido por `check`); o resto nunca muda. Só o postgres conectado como ele apaga contrato (`trg_contrato_aluguel_sem_apagar`, BEFORE DELETE e BEFORE TRUNCATE, exige `current_user` e `session_user` = postgres; uma função security definer chamada pela API não passa): a limpeza manual do rollback e o job de guarda da Task 5 rodam no SQL Editor ou no pg_cron como postgres. service_role (Edge Functions) só tem SELECT em `contrato_aluguel` e `modelo_contrato` (sem INSERT, UPDATE, DELETE e TRUNCATE); quem grava são as funções e gatilhos security definer. `aceitar_contrato` pode ser chamada de novo sem erro (não muda data nem IP) e só aceita com o pedido pendente.
+- Task 3, modelo publicado (`trg_modelo_contrato_imutavel`): só `vigente` muda. Texto novo é versão nova.
+- Task 3, anexo de identificação (pedido do dono de 08/12/2026), gravado quando o status entra em aprovado, aguardando_entrega, em_andamento, aguardando_devolucao ou concluido:
+  - `anexo_identificacao`, visível às duas partes: nome completo e CPF mascarado `***.456.789-**` (ocultos os 3 primeiros dígitos e os 2 verificadores);
+  - `anexo_completo_cifrado`, só para o AlugApp: nome completo e CPF inteiro, cifrado como `users.cpf` (`enc:v1:`, chave `cpf_chave` do Vault; abre com `privado.decifrar_cpf`). Fica no contrato, então sobrevive à anonimização da conta (Task 5 limpa `users.cpf`); fornecido só quando a lei exigir;
+  - três hashes SHA-256: `hash_sha256` (texto do contrato), `anexo_hash_sha256` (anexo mascarado), `anexo_completo_hash_sha256` (anexo completo antes de cifrar). O último não vai para o app: com o nome e os 6 dígitos do meio, ele revelaria o CPF em umas mil tentativas.
+  - Se falhar, só registra um aviso no log do Postgres ("Anexo de identificação do aluguel N não gerado: ..."), nunca impede a confirmação do pagamento, e tenta de novo na próxima mudança de status. A geração fica em `privado.gerar_anexo_contrato(idsolicitacao)`, usada pelo gatilho e por `privado.gerar_anexos_pendentes()` (só o postgres executa; ver "Anexos pendentes" abaixo).
+- Task 3, CPF sem oráculo (`20261217_cadastro_sem_oraculo_cpf`, pedido da revisão de 08/12/2026): `cadastro_existe` mantém a assinatura `(p_email, p_phone, p_cpf)`, mas não consulta o CPF e responde "não existe" para ele; e-mail e telefone seguem iguais. O gatilho novo `trg_users_cpf_fixo` (BEFORE UPDATE, depois de `trg_users_cpf_aceite`) recusa, para `anon` e `authenticated`, qualquer UPDATE que mude o `cpf_hash` de um perfil que já tem CPF, antes do índice único: sem ele, trocar o próprio CPF pela API e ver se dava 23505 era outro oráculo sem limite. Servidor, SQL Editor e funções security definer passam. O CompletarPerfil não pergunta mais pelo CPF e mostra "CPF já cadastrado..." quando o perfil é recusado pelo `users_cpf_hash_key` (AUT-165).
+- Task 3, texto do modelo v1 escrito com os pedidos do dono de 08/12/2026: resumo no início, cláusula clara de reposição (perda, não devolução, quebra sem conserto e conserto até o limite), cláusulas de proteção do AlugApp (não guarda o dinheiro do aluguel nem valores em disputa) e registros guardados por 5 anos depois do fim do aluguel; fotos e vídeos pelo prazo dos Termos (90 dias; 1 ano em reclamação sem acordo ou com acordo descumprido, como no desenho). Sem marca de rascunho: o dono decidiu, em 08/12/2026, publicar sem revisão de advogado. No v1, o registro do estado do item diz sempre "fotos" (o vídeo só entra no texto a partir de um modelo com número 2 ou maior).
+- Task 3, Termos de Uso ajustados no mesmo commit (anexo mascarado; 5 anos para os registros; 90 dias / 1 ano para fotos e vídeos). A versão continua `2026-12-v1`, porque os Termos ainda não foram publicados.
+- Task 3, pedidos feitos antes de `20261217` não têm contrato e seguem as regras de hoje (o locador aceita sem contrato).
+
+- Task 4, pedido: o botão "Ver contrato e pedir" chama `previa_contrato` e relê `item.valor_reposicao` ao mesmo tempo; o destaque do valor de reposição no modal usa o valor relido (o texto do servidor é o que vale). "O contrato foi atualizado" reabre a prévia nova com a caixa desmarcada. Erros do INSERT que não são do contrato continuam "Erro ao enviar solicitação: ...". Anúncio sem valor de reposição: "Alugar" e "Ver contrato e pedir" desabilitados, com o motivo.
+- Task 4, aceite no Chat: o app decide se o pedido tem contrato por `solicitacao_aluguel.hash_contrato_visto` (a linha que já vem carregada). Sem hash: aceita como antes. Com hash: confere a conta Mercado Pago, lê o contrato, abre o modal "Aceitar contrato e pedido", chama `aceitar_contrato` e só então muda o status. Se a leitura do contrato falhar, mostra "Não foi possível abrir o contrato. Tente novamente." e não muda nada. Aceite e mudança de status não são uma operação só: se a mudança falhar, tocar em "Aceitar" de novo segue direto para o status.
+- Task 4, leitura de `contrato_aluguel`: sempre com as colunas pelo nome (`COLUNAS_CONTRATO`, `COLUNAS_RESUMO`), nunca IP nem `anexo_completo_*`. O "Ver contrato" aparece para as duas partes e mostra o anexo mascarado. O modal do contrato prende o foco, fecha com Esc (fora do envio) e devolve o foco a quem abriu.
+- Task 4, aba "Regras" do anúncio e regras do cadastro de anúncio alinhadas com o contrato v1 (pagamento pelo app via Mercado Pago; reposição, ou conserto até o valor de reposição; diária de atraso; sem caução).
+- Task 6: Política de Privacidade com bases legais (art. 7º, V e VI), tabela de guarda (5 anos depois do fim do aluguel; fotos e vídeos 90 dias / 1 ano), anexo mascarado e exclusão com anonimização. Corrigido o trecho antigo que dizia que o app não processa pagamentos (agora cita o Mercado Pago). Marca de rascunho mantida; a data de "Última atualização" deve ser trocada no dia da publicação. `DOCUMENTACAO.md` ganhou a seção 13 (Entrega 1) com o roteiro de publicação. `qase/casos.json` com AUT-150 a 169 e os casos manuais CT-057 e CT-058 (nada foi enviado ao QASE).
+
+- Task 5, fatos de produção conferidos pelo dono em 08/12/2026 (consultas só de estrutura): `users` tem NOT NULL em `fullName`, `email`, `cpf`, `birthDate`, `phone`, `gender`, `created_at` e `is_banned`; índices únicos em `email`, `lower(email)`, `phone` (quando não nulo), `auth_id` e `cpf_hash`; nenhum `check` e nenhuma FK; o único gatilho em `auth.users` é `on_auth_user_email_updated` (copia o e-mail novo para `users.email`); o corpo de produção de `delete_user_account(text)` veio de `pg_get_functiondef` e agora está versionado; ainda existe `delete_user_account()` sem parâmetro; buckets `items` e `avatars` são públicos.
+- Task 5, anonimização (`privado.anonimizar_usuario`, usada pelo Admin e pela própria pessoa): antes de limpar, gera o anexo que faltar nos aluguéis pagos; grava o perfil antes de `auth.users` (a cópia de e-mail do gatilho só regrava o mesmo marcador); valores neutros nas colunas obrigatórias; `is_banned = true` (fecha a janela do JWT ainda válido); no login, `banned_until` daqui a 100 anos (o Auth não lê `infinity`), marcador de e-mail, telefone e metadados limpos, senha e tokens `''`, e apaga sessões, refresh tokens, one-time tokens, identidades, MFA e flow_state; apaga notificações, favoritos e preferências; anúncios saem do ar por exclusão lógica. Ficam: pedidos, contratos, transações, pagamentos, mensagens, avaliações e chamados. Auditoria `anonymize_user` só com "Usuário #id" (autor "próprio usuário" quando é a própria pessoa).
+- Task 5, conta com aluguel em andamento (pendente até aguardando_devolucao, como parte ou dona do anúncio) não é excluída nem anonimizada: o anexo só nasce no pagamento. Conta anonimizada não é desbanida por nenhuma chamada com JWT (só pelo SQL Editor).
+- Task 5, o desvio do gatilho de CPF usa o JWT (servidor, admin ou o dono da conta), porque `fn_users_cpf_aceite` é security definer e lá dentro `current_user` é o dono.
+
+- Taxa paga pelo locador (decisão do dono em 08/12/2026, feita na branch `feat/taxa-paga-pelo-locador`, a partir da main): quem aluga paga o valor do aluguel mais a tarifa do Pix ou do cartão; a taxa do AlugApp (10%) sai do valor do locador como `marketplace_fee` (aluguel de R$ 10,00 no Pix: o locatário paga R$ 10,10 e o locador recebe R$ 9,00). Nesta branch, o texto do contrato v1 (resumo e cláusula 3), os Termos (seção 5) e as Regras do anúncio e do cadastro de anúncio já dizem isso. Os textos de `FormAnuncio`, `Chat`, `Perfil` e `DetalhesItem` ("Opções ao pagar") vêm da branch da taxa: no merge da main nesta branch, ficar com os textos novos. **Aplicar a `20261217` só depois deste ajuste** (o v1 não muda depois de aplicado).
+
+### Pendências da Task 5 (para o dono decidir)
+
+- **Arquivos de foto no Storage:** o bucket `avatars` é público e não tem policy de DELETE; a anonimização limpa `avatar_url`, mas o arquivo continua acessível a quem tiver a URL (o mesmo vale para as fotos de anúncio na exclusão sem contrato). A Política foi ajustada para não prometer que o arquivo é apagado. Resolver com uma policy de DELETE do dono no bucket e a remoção pelo app, ou junto com o job de fotos da Entrega 2.
+- Tokens do Mercado Pago em `privado.contas_recebedor` de quem foi anonimizado: ficam por causa de estornos; decidir prazo.
+- `auth.audit_log_entries` fica (log de segurança do Auth). `cpf_hash` fica até a limpeza da Entrega 3.
+- Menores: policy `mensagem_delete_admin` ainda deixa admin apagar mensagem pela API; selo próprio para `anonymize_user` no log do Admin; diálogo de exclusão de anúncio no Admin ainda fala em apagar fotos e mensagens; a "exclusão física" do Admin não apaga `auth.users` (comportamento antigo).
+
+### Pendências da Task 3 (para o dono conferir)
+
+- **Publicação:** depois de aplicar `20261217`, o app atual não consegue pedir aluguel ("Atualize o AlugApp para pedir este aluguel.") e o locador não consegue aceitar pedido com contrato até ter o botão de aceite. Aplicar junto com a publicação da Task 4 no site e no Android.
+- Task 4: no Chat, "O contrato mudou. Abra de novo e aceite." (hash divergente no aceite do locador) só mostra o erro, sem reabrir sozinho; não deve acontecer, porque o hash gravado não muda.
+- Task 6: `qase/README.md` ainda cita as faixas antigas de casos (CT-001 a CT-050, AUT-001 a AUT-088).
+- Textos jurídicos (contrato v1, Termos e Política) publicados sem revisão de advogado, por decisão do dono em 08/12/2026; marcas de rascunho retiradas. Depois de aplicado, o v1 não pode mudar; uma revisão vira modelo novo (`v2`, número 2), marcado como vigente no lugar do v1.
+- Modalidade (entrega ou retirada) não aparece no texto do contrato: confirmar com o dono se deve entrar.
+- ~~Funções do Admin que apagam pedidos com contrato~~ e ~~mensagens do chat na exclusão de conta~~: resolvidas na Task 5 (anonimização em vez de apagar). O job anual que apaga o que passou dos 5 anos ainda não existe (entra numa entrega futura, antes de 2031) e precisa incluir as mensagens do chat.
+- Entrega 2: o job que apaga fotos e vídeos (90 dias / 1 ano) ainda não existe. Até ele existir, as fotos ficam guardadas por mais tempo do que os Termos dizem; publicar os Termos junto com o job ou avisar o advogado.
+- Troca da chave `cpf_chave` do Vault: ver "Troca da chave cpf_chave" abaixo (também no cabeçalho de `20261217_contrato_aluguel.sql`).
+- O que sobra do oráculo de CPF: ao gravar o perfil, um CPF que já existe é recusado (23505) e a conta pode tentar outro; um CPF livre fica gravado e não muda mais pelo app. Cada palpite errado custa uma conta nova (e-mail confirmado ou conta Google), sujeita aos limites de cadastro do Supabase Auth. Não dá para fechar sem tirar a checagem de CPF repetido.
+- Achado fora do escopo, sem mudança: `cadastro_existe` responde a visitante (anon), sem limite, se um e-mail ou um telefone tem cadastro. O Cadastro e o CompletarPerfil dependem disso. Não revela CPF; avaliar limite de chamadas ou mensagem genérica numa entrega futura.
+- Achado fora do escopo, já resolvido: `locador_tem_conta_recebedor_ativa` usava `current_user` dentro de security definer. Corrigido na main por `20261219_conta_mp_consulta_restrita` (aplicada em produção pelo dono em 08/12/2026; teste com 4 OK).
+- Achado fora do escopo: o `check` de status de `solicitacao_aluguel` não tem `'moderacao'`. O teste do canal de moderação aceita só sucesso sem contrato ou o erro 23514 desse `check` (roda depois de todos os gatilhos BEFORE).
+- Testes que não dá para fazer no script de produção: anúncio com reposição fora da faixa (o `check` não deixa criar) e troca do modelo vigente (mexeria na linha v1, que já existe). O segundo foi trocado por mudar o preço do anúncio do próprio script entre a prévia e o pedido (mesmo mecanismo de hash).
+- Rollback `20261217_contrato_aluguel`: para com erro se já houver contrato gravado (são registros legais). O rollback de `20261217_cadastro_sem_oraculo_cpf` volta o `cadastro_existe` de `20261213` e tira `trg_users_cpf_fixo`; com o contrato aplicado, isso reabre o oráculo.
+- Testes que não dá para fazer no script de produção: a mensagem "Não é permitido apagar o contrato de um aluguel." (só o postgres tem DELETE, e no SQL Editor a sessão já é dele) e uma função security definer chamada pela API tentando apagar; `privado.gerar_anexos_pendentes()` (passaria por contratos reais). O script confere a consulta de pendentes e a geração só no pedido dele, e que anon, authenticated e service_role não executam as duas funções.
+
+#### Anexos pendentes
+
+Consulta de conferência (esperado 0):
+
+```sql
+select count(*)
+from public.contrato_aluguel c
+join public.solicitacao_aluguel s on s.idsolicitacao = c.idsolicitacao
+where c.anexo_identificacao is null
+  and not s.eh_moderacao
+  and s.status in ('aprovado', 'aguardando_entrega', 'em_andamento', 'aguardando_devolucao', 'concluido');
+```
+
+Quando rodar: uma vez por semana, sempre que o log do Postgres mostrar "Anexo de identificação do aluguel N não gerado", depois de mexer no segredo `cpf_chave` do Vault e antes de gerar um dossiê. Se der mais que 0, rodar no SQL Editor `select privado.gerar_anexos_pendentes();`, que devolve quantos anexos gerou. Os que falharem de novo deixam o mesmo aviso no log do Postgres; o motivo mais comum é o `cpf_chave` ausente no Vault.
+
+#### Troca da chave cpf_chave
+
+A chave cifra `users.cpf` e `contrato_aluguel.anexo_completo_cifrado` e é a chave do HMAC de `users.cpf_hash`. Numa transação só, como postgres no SQL Editor, numa hora de pouco uso:
+
+1. `lock table public.users, public.contrato_aluguel in exclusive mode;`
+2. Copiar para uma tabela temporária o texto decifrado com a chave antiga (`privado.decifrar_cpf`) de cada `anexo_completo_cifrado` e de cada `users.cpf`.
+3. Trocar o segredo `cpf_chave` no Vault (`vault.update_secret`).
+4. `alter table public.contrato_aluguel disable trigger trg_contrato_aluguel_imutavel;`
+5. Recifrar cada anexo com `privado.cifrar_texto` **só** quando `privado.hash_texto(texto decifrado) = anexo_completo_hash_sha256` (prova de que o texto não mudou). Se algum não conferir, `rollback`.
+6. `alter table public.contrato_aluguel enable trigger trg_contrato_aluguel_imutavel;`
+7. Regravar `users.cpf` com os dígitos da tabela temporária: o gatilho `trg_users_cpf_aceite` cifra com a chave nova e recalcula `cpf_hash`.
+8. Conferir as contagens e dar `commit`.
+
+Alternativa sem desligar o gatilho: segredo novo no Vault com o prefixo `enc:v2:`, `privado.decifrar_cpf` escolhendo a chave pelo prefixo, e o `check` de `anexo_completo_cifrado` e o gatilho de `users` aceitando `enc:v2:`. O que está em `enc:v1:` continua legível e nada é recifrado.
+
+### Pendências menores para a revisão final da Entrega 1
+
+- Task 1: a tela de Termos aparece antes das telas de MFA e de troca de senha; URL dos Termos repetida em 5 arquivos (existe `URL_TERMOS`).
+- Task 2: `exige_video` sem padrão quebra inserts que pulam gatilhos; no EditarItem, o valor salvo de `exige_video` vence a sugestão da categoria em anúncios antigos; faixa "sem reposição" não some ao digitar; `eslint-disable` no carregamento do EditarItem; AUT-156 só cobre a chamada da RPC.

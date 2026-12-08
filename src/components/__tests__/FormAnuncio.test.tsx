@@ -1,6 +1,9 @@
 import React, { useState } from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
-import { CampoParcelamentoAnuncio, CartoesPreco, IndisponibilidadeAnuncio } from '../FormAnuncio';
+import {
+  AVISO_SEM_CAUCAO, CaixaAvisoSemCaucao, CampoExigeVideo, CampoParcelamentoAnuncio, CampoValorDiaria, CartoesPreco,
+  IndisponibilidadeAnuncio, useExigeVideo,
+} from '../FormAnuncio';
 
 function Precos() {
   const [semanal, setSemanal] = useState('10');
@@ -79,5 +82,76 @@ describe('Formulário do anúncio (#197)', () => {
     const select = screen.getByLabelText(/Máximo de parcelas/i) as HTMLSelectElement;
     expect(select.value).toBe('6');
     expect(screen.getByText(/parcelamento sem juros/i)).toBeInTheDocument();
+  });
+});
+
+// Segue a sugestão da categoria até o locador mexer na caixa (o mesmo hook de Criar e Editar Anúncio).
+function Video({ sugestao }: { sugestao: boolean }) {
+  const video = useExigeVideo(sugestao);
+  return <CampoExigeVideo marcado={video.marcado} onChange={video.marcar} sugestao={sugestao} nomeCategoria="Ferramentas" />;
+}
+
+// RF048 — Anúncio protegido: vídeo e aviso sem caução
+describe('Proteção no formulário do anúncio (RF048)', () => {
+  test('[AUT-154] caixa de vídeo segue a sugestão da categoria até o locador mexer', () => {
+    const { rerender } = render(<Video sugestao />);
+    const caixa = screen.getByRole('checkbox') as HTMLInputElement;
+    expect(caixa.checked).toBe(true);
+    expect(screen.getByText(/Entrega, recebimento e devolução terão vídeo obrigatório/)).toBeInTheDocument();
+    expect(screen.getByText(/sugerido pela categoria Ferramentas/)).toBeInTheDocument();
+
+    fireEvent.click(caixa);
+    expect(caixa.checked).toBe(false);
+    expect(screen.queryByText(/Entrega, recebimento e devolução terão vídeo obrigatório/)).toBeNull();
+
+    rerender(<Video sugestao={false} />);
+    rerender(<Video sugestao />);
+    expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(false);
+  });
+
+  test('[AUT-155] aviso sem caução exige a caixa marcada', () => {
+    expect(AVISO_SEM_CAUCAO).toBe('Entendo que o AlugApp não cobra caução nem garante o item. A proteção vem do contrato e das provas.');
+    const onChange = jest.fn();
+    render(<CaixaAvisoSemCaucao marcado={false} onChange={onChange} />);
+    expect(screen.getByText(AVISO_SEM_CAUCAO)).toBeInTheDocument();
+    const caixa = screen.getByRole('checkbox', { name: AVISO_SEM_CAUCAO }) as HTMLInputElement;
+    expect(caixa.checked).toBe(false);
+    expect(caixa.required).toBe(true);
+    fireEvent.click(caixa);
+    expect(onChange).toHaveBeenCalledWith(true);
+  });
+});
+
+function Valor({ taxa }: { taxa?: { bps: number; variaPorMeio: boolean } }) {
+  const [valor, setValor] = useState('');
+  return <CampoValorDiaria valor={valor} onChange={setValor} numero={Number(valor.replace(',', '.'))} taxaAlugapp={taxa} />;
+}
+
+// Taxa do AlugApp paga pelo locador: o formulário do anúncio deixa a regra explícita.
+describe('Formulário do anúncio: taxa do AlugApp', () => {
+  test('[AUT-173] mostra a taxa de 10% descontada do locador, com o valor que ele recebe calculado do preço digitado', () => {
+    render(<Valor />);
+    expect(screen.getByLabelText(/Valor da diária/)).toBeInTheDocument();
+    expect(screen.queryByText(/Valor que você vai receber/)).toBeNull();
+    expect(screen.getByText('Taxa do AlugApp: 10% de cada aluguel, descontada do valor que você recebe. Num aluguel de R$ 10,00 você recebe R$ 9,00.')).toBeInTheDocument();
+    expect(screen.getByText(/Quem aluga paga este valor mais a tarifa do Pix ou do cartão/)).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText(/Valor da diária/), { target: { value: '25,00' } });
+    expect(screen.getByText('Taxa do AlugApp: 10% de cada aluguel, descontada do valor que você recebe. Numa diária de R$ 25,00 você recebe R$ 22,50.')).toBeInTheDocument();
+    expect(screen.queryByText(/valor integral|valor líquido|somadas para o locatário/)).toBeNull();
+  });
+
+  test('[AUT-181] usa a taxa lida das tarifas: se muda por meio de pagamento, mostra a maior e o mínimo que o locador recebe', () => {
+    render(<Valor taxa={{ bps: 1200, variaPorMeio: true }} />);
+    fireEvent.change(screen.getByLabelText(/Valor da diária/), { target: { value: '25,00' } });
+    expect(screen.getByText('Taxa do AlugApp: até 12% de cada aluguel, conforme o meio de pagamento, descontada do valor que você recebe. Numa diária de R$ 25,00 você recebe pelo menos R$ 22,00.')).toBeInTheDocument();
+
+    render(<CartoesPreco diario={10} descontoSemanal="0" descontoMensal="0" onSemanal={jest.fn()} onMensal={jest.fn()} taxaAlugapp={{ bps: 800, variaPorMeio: false }} />);
+    expect(screen.getByText('Você recebe R$ 9,20')).toBeInTheDocument();
+  });
+
+  test('[AUT-174] o cartão da diária mostra quanto o locador recebe depois da taxa', () => {
+    render(<Precos />);
+    expect(screen.getByText('Você recebe R$ 9,00')).toBeInTheDocument();
   });
 });

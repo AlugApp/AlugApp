@@ -30,6 +30,14 @@ export const VALOR_MAXIMO_TEXTO = 'R$ 999.999,99';
 export const VALOR_MAXIMO_SEMANAL = VALOR_MAXIMO * 7;
 export const VALOR_MAXIMO_MENSAL = VALOR_MAXIMO * 30;
 export const DESCONTO_MAXIMO = 99;
+/**
+ * Valor de reposição (RF048): de R$ 1,00 a R$ 1.000.000,00, inclusive. Faixa
+ * própria, conferida também no banco (20261216_anuncio_protecao.sql).
+ */
+export const VALOR_REPOSICAO_MINIMO = 1;
+export const VALOR_REPOSICAO_MAXIMO = 1_000_000;
+export const VALOR_REPOSICAO_MINIMO_TEXTO = 'R$ 1,00';
+export const VALOR_REPOSICAO_MAXIMO_TEXTO = 'R$ 1.000.000,00';
 
 const MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
 
@@ -37,14 +45,15 @@ const MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julh
 
 /**
  * Deixa no campo só o que forma um valor válido: dígitos, uma vírgula (ponto
- * vira vírgula), até 2 casas decimais e até 6 dígitos antes da vírgula. Sinal
- * de menos e letras nunca entram.
+ * vira vírgula), até 2 casas decimais e até 6 dígitos antes da vírgula (7 no
+ * valor de reposição, que vai até R$ 1.000.000,00). Sinal de menos e letras
+ * nunca entram.
  */
-export function sanitizarValor(entrada: string): string {
+export function sanitizarValor(entrada: string, digitosInteiros = 6): string {
   const limpo = String(entrada ?? '').replace(/[^\d.,]/g, '');
   const i = limpo.search(/[.,]/);
   const inteiroBruto = (i >= 0 ? limpo.slice(0, i) : limpo).replace(/\D/g, '');
-  const inteiro = inteiroBruto.slice(0, 6).replace(/^0+(?=\d)/, '');
+  const inteiro = inteiroBruto.slice(0, digitosInteiros).replace(/^0+(?=\d)/, '');
   if (i < 0) return inteiro;
   const decimais = limpo.slice(i + 1).replace(/\D/g, '').slice(0, 2);
   return `${inteiro || '0'},${decimais}`;
@@ -66,6 +75,26 @@ export function valorParaCampo(valor: number | string | null | undefined): strin
 export function validarValorDiaria(valor: number): string | null {
   if (!(valor > 0)) return 'O valor por diária deve ser maior que R$ 0,00.';
   if (valor >= VALOR_MAXIMO) return `O valor por diária deve ser no máximo ${VALOR_MAXIMO_TEXTO}.`;
+  return null;
+}
+
+/**
+ * Valor de reposição do item (RF048): quanto custa repor o item se ele se
+ * perder, não voltar ou quebrar sem conserto. Obrigatório, de R$ 1,00 a
+ * R$ 1.000.000,00 (a mesma mensagem do banco).
+ */
+export function validarValorReposicao(valor: number): string | null {
+  if (!(valor > 0)) return 'Informe o valor de reposição do item.';
+  if (valor < VALOR_REPOSICAO_MINIMO || valor > VALOR_REPOSICAO_MAXIMO) {
+    return `O valor de reposição deve ser de ${VALOR_REPOSICAO_MINIMO_TEXTO} a ${VALOR_REPOSICAO_MAXIMO_TEXTO}.`;
+  }
+  return null;
+}
+
+/** Diária de atraso (RF048): cobrada por dia de atraso na devolução; mesma faixa da diária. */
+export function validarDiariaAtraso(valor: number): string | null {
+  if (!(valor > 0)) return 'Informe a diária de atraso.';
+  if (valor >= VALOR_MAXIMO) return `A diária de atraso deve ser no máximo ${VALOR_MAXIMO_TEXTO}.`;
   return null;
 }
 

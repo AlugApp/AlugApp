@@ -132,7 +132,11 @@ export default function Historico({ onGoBack, onAbrirConversa, onOpenItem, onGoH
   const pagamentosPorAluguel = useMemo(() => agruparPagamentosPorSolicitacao(pagamentosDoPapel), [pagamentosDoPapel]);
 
   const contagem = useMemo(() => contarPorFiltroAluguel(alugueisDoPapel), [alugueisDoPapel]);
-  const resumo = useMemo(() => resumirPagamentos(pagamentosDoPapel), [pagamentosDoPapel]);
+  // Mesma regra do Histórico de pagamentos: o locador soma o líquido que recebeu.
+  const resumo = useMemo(
+    () => resumirPagamentos(pagamentosDoPapel, { liquidoLocador: papel === 'locador' }),
+    [pagamentosDoPapel, papel]
+  );
 
   const lista = useMemo(
     () => ordenarAlugueis(filtrarAlugueis(alugueisDoPapel, filtro, busca), ordem),

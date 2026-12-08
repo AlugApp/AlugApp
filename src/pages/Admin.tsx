@@ -17,6 +17,8 @@ import {
   atualizarTarifaPagamento,
   sincronizarTarifasMercadoPago,
   resolverAlertaMp,
+  listarCategoriasVideo,
+  definirSugereVideo,
   AdminAuditLog,
   TarifaPagamentoAdmin,
 } from '../lib/admin';
@@ -146,6 +148,10 @@ export default function Admin({
   >({});
   const [salvandoTarifaId, setSalvandoTarifaId] = useState<number | null>(null);
   const [sincronizandoTarifas, setSincronizandoTarifas] = useState(false);
+  const [categoriasVideo, setCategoriasVideo] = useState<
+    Array<{ idcategoria: number; nome_categoria: string; sugere_video: boolean }>
+  >([]);
+  const [salvandoCategoriaId, setSalvandoCategoriaId] = useState<number | null>(null);
 
   // Filtros
   const [searchUsers, setSearchUsers] = useState('');
@@ -343,10 +349,11 @@ export default function Admin({
         };
       });
 
-      const [adminsServer, logsServer, tarifasServer] = await Promise.all([
+      const [adminsServer, logsServer, tarifasServer, categoriasServer] = await Promise.all([
         listarAdminsServidor(),
         listarLogsAuditoriaAdmin(),
         listarTarifasPagamento(),
+        listarCategoriasVideo(),
       ]);
 
       setUsersList(formattedUsers);
@@ -356,6 +363,7 @@ export default function Admin({
       setReviewsList(formattedReviews);
       setAuditLogsList(logsServer);
       setTarifasPagamento(tarifasServer);
+      setCategoriasVideo(categoriasServer);
       const rascunho: Record<number, { gatewayPct: string; plataformaPct: string; fixaReais: string; ativo: boolean }> = {};
       tarifasServer.forEach((t) => {
         rascunho[t.id] = {
@@ -776,6 +784,57 @@ export default function Admin({
         {/* ─── ABA 1: MODERAÇÃO DE ANÚNCIOS ─────────────────────────────────── */}
         {tab === 'items' && (
           <div className="space-y-4">
+            <div className="bg-white border border-gray-200 rounded-2xl p-4 shadow-sm space-y-3">
+              <div>
+                <h3 className="text-sm font-bold text-gray-900 flex items-center gap-1.5">
+                  <Tag size={15} className="text-blue-600" />
+                  Categorias que sugerem vídeo
+                </h3>
+                <p className="text-xs text-gray-500 mt-0.5">
+                  Anúncio novo de uma categoria ligada já vem com a caixa de vídeo obrigatório marcada. O locador pode desmarcar.
+                </p>
+              </div>
+              {categoriasVideo.length === 0 ? (
+                <p className="text-xs text-gray-500">Nenhuma categoria carregada.</p>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
+                  {categoriasVideo.map((c) => (
+                    <label
+                      key={c.idcategoria}
+                      className="flex items-center justify-between gap-2 rounded-xl border border-gray-200 bg-gray-50/70 px-3 py-2 text-xs cursor-pointer"
+                    >
+                      <span className="font-semibold text-gray-800">{c.nome_categoria}</span>
+                      <input
+                        type="checkbox"
+                        role="switch"
+                        aria-checked={c.sugere_video}
+                        aria-label={`Sugerir vídeo em ${c.nome_categoria}`}
+                        checked={c.sugere_video}
+                        disabled={salvandoCategoriaId === c.idcategoria}
+                        onChange={async (e) => {
+                          const sugere = e.target.checked;
+                          setSalvandoCategoriaId(c.idcategoria);
+                          const res = await definirSugereVideo(c.idcategoria, sugere);
+                          setSalvandoCategoriaId(null);
+                          if (res.ok) {
+                            setCategoriasVideo((prev) =>
+                              prev.map((x) => (x.idcategoria === c.idcategoria ? { ...x, sugere_video: sugere } : x))
+                            );
+                          }
+                          setFeedback(
+                            res.ok
+                              ? { type: 'success', text: `${c.nome_categoria}: ${sugere ? 'sugere vídeo' : 'não sugere vídeo'}.` }
+                              : { type: 'error', text: res.erro || 'Não foi possível salvar a categoria.' }
+                          );
+                        }}
+                        className="w-4 h-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                      />
+                    </label>
+                  ))}
+                </div>
+              )}
+            </div>
+
             <div className="bg-white p-3 rounded-2xl border border-gray-200 shadow-sm flex items-center gap-3">
               <Search size={18} className="text-gray-400 ml-2" />
               <input maxLength={LIMITES_TEXTO.busca}
@@ -1086,7 +1145,7 @@ export default function Admin({
                     Tarifas de Pagamento (Split Mercado Pago)
                   </h3>
                   <p className="text-xs text-gray-500 mt-0.5">
-                    Percentuais aplicados no checkout por cima do valor do locador. A rotina diária confere os meios ativos e a taxa efetiva cobrada pelo Mercado Pago.
+                    A tarifa do meio de pagamento é somada ao valor do anúncio no checkout. A taxa do AlugApp sai do valor do locador (marketplace_fee). A rotina diária confere os meios ativos e a taxa efetiva cobrada pelo Mercado Pago.
                   </p>
                 </div>
                 <button
@@ -1508,6 +1567,8 @@ export default function Admin({
                           return <span className="bg-teal-100 text-teal-700 text-[10px] font-bold px-2 py-0.5 rounded-full">Resolveu Alerta MP</span>;
                         case 'update_tarifa_pagamento':
                           return <span className="bg-indigo-100 text-indigo-700 text-[10px] font-bold px-2 py-0.5 rounded-full">Atualizou Tarifa MP</span>;
+                        case 'update_categoria_video':
+                          return <span className="bg-sky-100 text-sky-700 text-[10px] font-bold px-2 py-0.5 rounded-full">Alterou Vídeo da Categoria</span>;
                         default:
                           return <span className="bg-gray-100 text-gray-700 text-[10px] font-bold px-2 py-0.5 rounded-full">Ação</span>;
                       }
@@ -1591,7 +1652,9 @@ export default function Admin({
               Você está prestes a excluir a conta de <strong>"{deletingUserTarget.fullName}"</strong> ({deletingUserTarget.email}).
             </p>
             <p className="text-[11px] text-red-700 bg-red-50 p-2.5 rounded-xl border border-red-200 mt-3 text-center">
-              Esta ação removerá todos os anúncios, fotos, mensagens e transações do usuário sem volta.
+              Sem contratos, esta ação apaga sem volta os anúncios, fotos, mensagens e transações do usuário.
+              Se a pessoa tiver contratos, a conta será anonimizada e os registros do aluguel ficam guardados por 5 anos depois do fim do aluguel.
+              Conta com aluguel em andamento não pode ser excluída.
             </p>
             <div className="flex gap-2 mt-6">
               <button

@@ -862,7 +862,7 @@
     {
       "key": "S05",
       "title": "05 · Fluxo de aluguel (locatário ↔ locador)",
-      "description": "Cenário: o locatário solicita o aluguel de um item; o locador aprova, registra a vistoria fotográfica; o locatário confirma o recebimento e devolve. Requisitos: RF023, RF024, RF025, RF026, RF027.",
+      "description": "Cenário: o locatário solicita o aluguel de um item; o locador aprova, registra a vistoria fotográfica; o locatário confirma o recebimento e devolve. Requisitos: RF023, RF024, RF025, RF026, RF027, RF049.",
       "cases": [
         {
           "key": "CT-026",
@@ -1056,6 +1056,85 @@
             {
               "action": "Com dois pedidos pendentes para o mesmo item, o locador aceita um deles",
               "expected_result": "O pedido aceito vai para aguardando pagamento com prazo de 24h e o outro passa a rejeitado"
+            }
+          ]
+        },
+        {
+          "key": "CT-057",
+          "title": "Pedir aluguel aceitando o contrato",
+          "rf": [
+            "RF023",
+            "RF049"
+          ],
+          "severity": "blocker",
+          "priority": "high",
+          "type": "functional",
+          "behavior": "positive",
+          "tags": [
+            "alfa",
+            "beta",
+            "smoke"
+          ],
+          "preconditions": "Migrations 20261215 a 20261218 aplicadas e app novo publicado (site e Android). Locatário logado e com os Termos aceitos; anúncio de outro usuário com valor de reposição R$ 1.500,00 e diária R$ 50,00; um segundo anúncio antigo, sem valor de reposição.",
+          "steps": [
+            {
+              "action": "Abrir o anúncio antigo, sem valor de reposição",
+              "expected_result": "O botão de pedir aparece desabilitado com o motivo \"Este anúncio ainda não tem valor de reposição.\""
+            },
+            {
+              "action": "Abrir o anúncio com valor de reposição, informar início e fim e tocar em \"Solicitar aluguel\"",
+              "data": "10/01 a 12/01",
+              "expected_result": "Abre o contrato com o resumo (item, período, valor do aluguel, valor de reposição R$ 1.500,00 e diária de atraso), as partes por nome e id AlugApp, sem nenhum CPF, e o código do contrato no rodapé"
+            },
+            {
+              "action": "Tentar tocar em \"Aceitar e pedir\" sem marcar a caixa",
+              "expected_result": "O botão continua desabilitado até marcar \"Li e aceito este contrato\""
+            },
+            {
+              "action": "Marcar \"Li e aceito este contrato\" e tocar em \"Aceitar e pedir\"",
+              "expected_result": "Pedido criado como pendente; no Chat, o cartão do pedido mostra o botão \"Ver contrato\" com o mesmo texto e o mesmo código aceitos"
+            },
+            {
+              "action": "No SQL Editor, conferir o contrato do pedido: select versao_modelo, hash_sha256, aceite_locatario_em, aceite_locatario_ip from contrato_aluguel where idsolicitacao = <id>",
+              "expected_result": "versao_modelo = v1; hash igual ao código mostrado; data e hora do aceite preenchidas; IP do aparelho (se vier o IP do proxy, anotar como limitação: o IP é dado auxiliar)"
+            }
+          ]
+        },
+        {
+          "key": "CT-058",
+          "title": "Locador aceita o contrato antes de aceitar o pedido",
+          "rf": [
+            "RF024",
+            "RF049"
+          ],
+          "severity": "critical",
+          "priority": "high",
+          "type": "functional",
+          "behavior": "positive",
+          "tags": [
+            "alfa"
+          ],
+          "preconditions": "Pedido pendente criado pelo app novo (com contrato), para um anúncio de um locador com conta Mercado Pago vinculada. Locador logado.",
+          "steps": [
+            {
+              "action": "Chat → Pedidos Recebidos → tocar em \"Aceitar\" no pedido",
+              "expected_result": "Antes de mudar o status, abre o contrato com o botão \"Aceitar contrato e pedido\", desabilitado até marcar \"Li e aceito este contrato\""
+            },
+            {
+              "action": "Fechar o contrato sem aceitar",
+              "expected_result": "O pedido continua pendente"
+            },
+            {
+              "action": "Tocar em \"Aceitar\" de novo, marcar a caixa e tocar em \"Aceitar contrato e pedido\"",
+              "expected_result": "O pedido vai para aguardando pagamento, com prazo de 24h, nos dois lados"
+            },
+            {
+              "action": "O locatário paga o aluguel e as duas partes abrem \"Ver contrato\"",
+              "expected_result": "Aparece o anexo de identificação com o nome completo e o CPF parcialmente oculto (***.456.789-**) das duas partes; nenhum CPF completo na tela"
+            },
+            {
+              "action": "Repetir o aceite com um pedido antigo, feito antes da migration 20261217 (sem contrato)",
+              "expected_result": "O pedido é aceito direto, sem abrir contrato, como antes"
             }
           ]
         }
@@ -2877,6 +2956,279 @@
             "RF028"
           ],
           "file": "src/pages/__tests__/ChatConversaNova.test.tsx"
+        },
+        {
+          "key": "AUT-150",
+          "title": "precisa aceitar quando a versão aceita é outra ou não existe",
+          "rf": [
+            "RF047"
+          ],
+          "file": "src/lib/__tests__/termos.test.ts"
+        },
+        {
+          "key": "AUT-151",
+          "title": "aceitarTermos chama a RPC com a versão vigente e traduz erro",
+          "rf": [
+            "RF047"
+          ],
+          "file": "src/lib/__tests__/termos.test.ts"
+        },
+        {
+          "key": "AUT-152",
+          "title": "botão só habilita com a caixa marcada, chama a RPC e depois onAceito",
+          "rf": [
+            "RF047"
+          ],
+          "file": "src/components/__tests__/AceiteTermos.test.tsx"
+        },
+        {
+          "key": "AUT-153",
+          "title": "valor de reposição de R$ 1,00 a R$ 1.000.000,00; diária de atraso de R$ 0,01 a R$ 999.999,99",
+          "rf": [
+            "RF048"
+          ],
+          "file": "src/lib/__tests__/limites.test.ts",
+          "behavior": "negative"
+        },
+        {
+          "key": "AUT-154",
+          "title": "caixa de vídeo segue a sugestão da categoria até o locador mexer",
+          "rf": [
+            "RF048"
+          ],
+          "file": "src/components/__tests__/FormAnuncio.test.tsx"
+        },
+        {
+          "key": "AUT-155",
+          "title": "aviso sem caução exige a caixa marcada",
+          "rf": [
+            "RF048"
+          ],
+          "file": "src/components/__tests__/FormAnuncio.test.tsx"
+        },
+        {
+          "key": "AUT-156",
+          "title": "definirSugereVideo chama a RPC admin_definir_sugere_video",
+          "rf": [
+            "RF048"
+          ],
+          "file": "src/lib/__tests__/admin.test.ts"
+        },
+        {
+          "key": "AUT-157",
+          "title": "buscarPreviaContrato devolve texto e hash da RPC previa_contrato",
+          "rf": [
+            "RF049"
+          ],
+          "file": "src/lib/__tests__/contrato.test.ts"
+        },
+        {
+          "key": "AUT-158",
+          "title": "prévia recusada por falta de valor de reposição devolve a mensagem do servidor",
+          "rf": [
+            "RF049"
+          ],
+          "file": "src/lib/__tests__/contrato.test.ts",
+          "behavior": "negative"
+        },
+        {
+          "key": "AUT-159",
+          "title": "aceitarContrato chama aceitar_contrato com id e hash",
+          "rf": [
+            "RF049"
+          ],
+          "file": "src/lib/__tests__/contrato.test.ts"
+        },
+        {
+          "key": "AUT-160",
+          "title": "mensagemErroContrato traduz hash divergente, app desatualizado e erro desconhecido",
+          "rf": [
+            "RF049"
+          ],
+          "file": "src/lib/__tests__/contrato.test.ts",
+          "behavior": "negative"
+        },
+        {
+          "key": "AUT-161",
+          "title": "no modo aceitar, o botão só habilita depois de marcar \"Li e aceito este contrato\"",
+          "rf": [
+            "RF049"
+          ],
+          "file": "src/components/__tests__/ModalContrato.test.tsx"
+        },
+        {
+          "key": "AUT-162",
+          "title": "no modo ver, mostra o hash (primeiros 12 caracteres), sem caixa de aceite, e mostra o anexo quando existe",
+          "rf": [
+            "RF049"
+          ],
+          "file": "src/components/__tests__/ModalContrato.test.tsx"
+        },
+        {
+          "key": "AUT-163",
+          "title": "aceitar pedido com contrato pendente abre o contrato antes de mudar o status",
+          "rf": [
+            "RF049",
+            "RF024"
+          ],
+          "file": "src/pages/__tests__/ChatContrato.test.tsx"
+        },
+        {
+          "key": "AUT-164",
+          "title": "excluir usuário com contrato informa que a conta foi anonimizada",
+          "rf": [
+            "RF049",
+            "RF033",
+            "RF034"
+          ],
+          "file": "src/lib/__tests__/admin.test.ts"
+        },
+        {
+          "key": "AUT-165",
+          "title": "não consulta cadastro_existe pelo CPF e mostra \"CPF já cadastrado\" quando o índice users_cpf_hash_key recusa (23505)",
+          "rf": [
+            "RF001",
+            "RF049"
+          ],
+          "file": "src/pages/__tests__/CompletarPerfil.test.tsx",
+          "behavior": "negative"
+        },
+        {
+          "key": "AUT-166",
+          "title": "anúncio sem valor de reposição: pedir fica desabilitado, com o motivo",
+          "rf": [
+            "RF049"
+          ],
+          "file": "src/pages/__tests__/DetalhesItemContrato.test.tsx",
+          "behavior": "negative"
+        },
+        {
+          "key": "AUT-167",
+          "title": "pedir aluguel aceitando o contrato: prévia das datas, hash e entrega no pedido, erro comum como antes e contrato atualizado reaberto com o valor de reposição atual",
+          "rf": [
+            "RF049"
+          ],
+          "file": "src/pages/__tests__/DetalhesItemContrato.test.tsx"
+        },
+        {
+          "key": "AUT-168",
+          "title": "quem alugou abre \"Ver contrato\" e vê o texto e o anexo, lidos pelas colunas liberadas",
+          "rf": [
+            "RF049"
+          ],
+          "file": "src/pages/__tests__/ChatContrato.test.tsx"
+        },
+        {
+          "key": "AUT-169",
+          "title": "modal do contrato acessível: foco dentro, Esc fecha fora do envio, Tab não sai e o foco volta a quem abriu",
+          "rf": [
+            "RF049"
+          ],
+          "file": "src/components/__tests__/ModalContrato.test.tsx"
+        },
+        {
+          "key": "AUT-170",
+          "title": "aluguel de R$ 10,00: Pix cobra R$ 10,10 e cartão R$ 10,53, com marketplace_fee de R$ 1,00",
+          "rf": [
+            "RF039"
+          ],
+          "file": "src/lib/__tests__/pagamentos.test.ts"
+        },
+        {
+          "key": "AUT-171",
+          "title": "arredonda o total para cima: o locador nunca recebe menos que o anúncio menos 10%, de 1 centavo a valores altos",
+          "rf": [
+            "RF039"
+          ],
+          "file": "src/lib/__tests__/pagamentos.test.ts"
+        },
+        {
+          "key": "AUT-172",
+          "title": "texto da taxa do AlugApp para o locador mostra quanto ele recebe",
+          "rf": [
+            "RF039"
+          ],
+          "file": "src/lib/__tests__/pagamentos.test.ts"
+        },
+        {
+          "key": "AUT-173",
+          "title": "mostra a taxa de 10% descontada do locador, com o valor que ele recebe calculado do preço digitado",
+          "rf": [
+            "RF039"
+          ],
+          "file": "src/components/__tests__/FormAnuncio.test.tsx"
+        },
+        {
+          "key": "AUT-174",
+          "title": "o cartão da diária mostra quanto o locador recebe depois da taxa",
+          "rf": [
+            "RF039"
+          ],
+          "file": "src/components/__tests__/FormAnuncio.test.tsx"
+        },
+        {
+          "key": "AUT-175",
+          "title": "a aba Pagamentos do Perfil diz que a taxa de 10% do AlugApp sai do valor do locador",
+          "rf": [
+            "RF039"
+          ],
+          "file": "src/pages/__tests__/PerfilPagamentos.test.tsx"
+        },
+        {
+          "key": "AUT-176",
+          "title": "o locatário vê valor do aluguel + tarifa do Pix ou do cartão = total, sem linha de taxa do AlugApp",
+          "rf": [
+            "RF039"
+          ],
+          "file": "src/pages/__tests__/ChatPagamento.test.tsx"
+        },
+        {
+          "key": "AUT-177",
+          "title": "o locador vê no cartão do pedido quanto vai receber depois da taxa de 10% do AlugApp",
+          "rf": [
+            "RF039"
+          ],
+          "file": "src/pages/__tests__/ChatPagamento.test.tsx"
+        },
+        {
+          "key": "AUT-178",
+          "title": "locatário vê aluguel + tarifa = total, sem taxa do AlugApp; locador vê o líquido e soma o líquido no total recebido",
+          "rf": [
+            "RF039"
+          ],
+          "file": "src/pages/__tests__/HistoricoPagamentos.test.tsx"
+        },
+        {
+          "key": "AUT-179",
+          "title": "calcularSplitPagamento e calcularSplitServerCentavos dão o mesmo resultado numa varredura",
+          "rf": [
+            "RF039"
+          ],
+          "file": "src/lib/__tests__/splitParidade.test.ts"
+        },
+        {
+          "key": "AUT-180",
+          "title": "a taxa mostrada ao locador vem das tarifas ativas: a maior delas, ou 10% se não houver",
+          "rf": [
+            "RF039"
+          ],
+          "file": "src/lib/__tests__/pagamentos.test.ts"
+        },
+        {
+          "key": "AUT-181",
+          "title": "usa a taxa lida das tarifas: se muda por meio de pagamento, mostra a maior e o mínimo que o locador recebe",
+          "rf": [
+            "RF039"
+          ],
+          "file": "src/components/__tests__/FormAnuncio.test.tsx"
+        },
+        {
+          "key": "AUT-182",
+          "title": "o Perfil usa a taxa do AlugApp configurada nas tarifas, e não um 10% fixo",
+          "rf": [
+            "RF039"
+          ],
+          "file": "src/pages/__tests__/PerfilPagamentos.test.tsx"
         }
       ]
     }

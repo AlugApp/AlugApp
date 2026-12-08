@@ -7,6 +7,7 @@ import type { IconBaseProps } from 'react-icons';
 import { FaGoogle } from 'react-icons/fa';
 import { Eye, EyeOff, Loader2, Calendar } from 'lucide-react';
 import { LIMITES_TEXTO } from '../lib/limites';
+import { VERSAO_TERMOS } from '../lib/termos';
 
 type MessageState = { type: 'success' | 'error'; text: string } | null;
 
@@ -354,7 +355,13 @@ const Cadastro: React.FC<RegistrationFormProps> = ({ onGoToLogin }) => {
         p_cidade: formData.cidade,
         p_estado: formData.estado,
       };
-      let { error: profileError } = await supabase.rpc('criar_perfil_cadastro', { ...perfil, p_aceite: true });
+      let { error: profileError } = await supabase.rpc('criar_perfil_cadastro', {
+        ...perfil, p_aceite: true, p_versao_termos: VERSAO_TERMOS,
+      });
+      // Banco ainda sem a migração 20261215: a função não conhece p_versao_termos.
+      if (profileError?.code === 'PGRST202') {
+        ({ error: profileError } = await supabase.rpc('criar_perfil_cadastro', { ...perfil, p_aceite: true }));
+      }
       // Banco ainda sem a migração 20261130: a função não conhece p_aceite.
       if (profileError?.code === 'PGRST202') {
         ({ error: profileError } = await supabase.rpc('criar_perfil_cadastro', perfil));

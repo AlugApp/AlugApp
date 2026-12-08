@@ -206,12 +206,24 @@ export interface ResumoPagamentos {
 /**
  * Soma os valores capturados e estornados. Uma tentativa recusada ou pendente
  * não entra no total; um estorno total sem valor informado conta o valor inteiro.
+ *
+ * Com `liquidoLocador` (visão de quem recebe) soma o que caiu na conta do locador
+ * (`valor_locador_centavos`), como o Dashboard, e não o que o locatário pagou. O
+ * estorno parcial entra na mesma proporção. Pagamento antigo sem esse valor
+ * continua somando `valor_centavos`.
  */
-export function resumirPagamentos(lista: PagamentoHistorico[]): ResumoPagamentos {
+export function resumirPagamentos(
+  lista: PagamentoHistorico[],
+  opcoes: { liquidoLocador?: boolean } = {}
+): ResumoPagamentos {
   const r: ResumoPagamentos = { tentativas: lista.length, aprovadas: 0, recusadas: 0, pendentes: 0, pagoCentavos: 0, estornadoCentavos: 0, liquidoCentavos: 0 };
   lista.forEach((p) => {
-    const valor = Math.max(0, Number(p.valor_centavos) || 0);
-    const reembolsado = Math.max(0, Number(p.valor_reembolsado_centavos) || 0);
+    const bruto = Math.max(0, Number(p.valor_centavos) || 0);
+    const reembolsadoBruto = Math.max(0, Number(p.valor_reembolsado_centavos) || 0);
+    const liquidoLocador = Math.max(0, Number(p.valor_locador_centavos) || 0);
+    const usarLiquido = Boolean(opcoes.liquidoLocador) && liquidoLocador > 0 && bruto > 0;
+    const valor = usarLiquido ? liquidoLocador : bruto;
+    const reembolsado = usarLiquido ? Math.round((reembolsadoBruto * liquidoLocador) / bruto) : reembolsadoBruto;
     const status = String(p.status_mp ?? '').toLowerCase();
     const g = grupoStatusPagamento(status);
     if (g === 'recusado') {
@@ -229,6 +241,68 @@ export function resumirPagamentos(lista: PagamentoHistorico[]): ResumoPagamentos
   });
   r.liquidoCentavos = r.pagoCentavos - r.estornadoCentavos;
   return r;
+}
+
+export interface LinhaValorPagamento {
+  rotulo: string;
+  centavos: number;
+  destaque?: boolean;
+}
+
+function rotuloTarifaMeio(p: PagamentoHistorico): string {
+  const escolhido = String(p.metodo_escolhido ?? '').toLowerCase();
+  const tipo = String(p.tipo_pagamento ?? '').toLowerCase();
+  const metodo = String(p.metodo_pagamento ?? '').toLowerCase();
+  if (escolhido === 'pix' || tipo === 'bank_transfer' || metodo === 'pix') return 'Tarifa do Pix';
+  if (escolhido === 'cartao_credito' || tipo.includes('card')) return 'Tarifa do cartão';
+  return 'Tarifa do pagamento';
+}
+
+/**
+ * Como o valor de um pagamento se divide, para cada lado:
+ * - locatário: valor do aluguel + tarifa do Pix ou do cartão = total (a taxa do
+ *   AlugApp sai do locador e não aparece para quem pagou);
+ * - locador: o que ele recebe, a taxa do AlugApp e a tarifa do Mercado Pago.
+ * Pagamento feito com a regra antiga (a taxa do AlugApp era somada para quem
+ * pagava; o locador recebia o valor do anúncio inteiro) mostra a taxa ao
+ * locatário, porque ele de fato a pagou. Sem decomposição gravada: null.
+ */
+export function detalharValoresPagamento(
+  p: PagamentoHistorico,
+  papel: PapelHistorico,
+  valorAnuncioCentavos?: number | null
+): LinhaValorPagamento[] | null {
+  const total = Math.max(0, Number(p.valor_centavos) || 0);
+  const locador = Math.max(0, Number(p.valor_locador_centavos) || 0);
+  const taxaApp = Math.max(0, Number(p.taxa_alugapp_centavos) || 0);
+  const gatewayReal = p.taxa_gateway_real_centavos;
+  const gateway =
+    gatewayReal !== null && gatewayReal !== undefined
+      ? Number(gatewayReal) || 0
+      : Number(p.taxa_gateway_estimada_centavos) || 0;
+  const comJuros = Number(p.total_pago_com_juros_centavos) || 0;
+  if (locador <= 0 && taxaApp <= 0) return null;
+
+  if (papel === 'locador') {
+    const linhas: LinhaValorPagamento[] = [
+      { rotulo: 'Seu líquido', centavos: locador, destaque: true },
+      { rotulo: 'Taxa AlugApp', centavos: taxaApp },
+    ];
+    if (gateway > 0) linhas.push({ rotulo: 'Mercado Pago', centavos: gateway });
+    if (comJuros > total) linhas.push({ rotulo: 'Total c/ juros', centavos: comJuros });
+    return linhas;
+  }
+
+  const regraAntiga =
+    valorAnuncioCentavos !== null && valorAnuncioCentavos !== undefined && valorAnuncioCentavos > 0 &&
+    taxaApp > 0 && locador === valorAnuncioCentavos;
+  const aluguel = regraAntiga ? locador : locador + taxaApp;
+  const linhas: LinhaValorPagamento[] = [{ rotulo: 'Valor do aluguel', centavos: aluguel }];
+  if (regraAntiga) linhas.push({ rotulo: 'Taxa AlugApp', centavos: taxaApp });
+  linhas.push({ rotulo: rotuloTarifaMeio(p), centavos: Math.max(0, total - aluguel - (regraAntiga ? taxaApp : 0)) });
+  linhas.push({ rotulo: 'Total', centavos: total, destaque: true });
+  if (comJuros > total) linhas.push({ rotulo: 'Total c/ juros', centavos: comJuros });
+  return linhas;
 }
 
 export function agruparPagamentosPorSolicitacao(lista: PagamentoHistorico[]): Map<number, PagamentoHistorico[]> {

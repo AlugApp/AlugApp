@@ -289,10 +289,12 @@ export async function unbanUser(target: {
 
 /**
  * Exclusão forçada de anúncio com remoção cascateada de integridade referencial no servidor.
+ * O servidor devolve 'excluido' ou, se o anúncio tiver aluguel com contrato,
+ * 'excluido_logico' (o anúncio só sai do ar e o histórico fica guardado).
  */
 export async function forceDeleteItem(iditem: number): Promise<{ success: boolean; message: string }> {
   try {
-    const { data: rpcSuccess, error: rpcErr } = await supabase.rpc('admin_delete_item', {
+    const { data: resultado, error: rpcErr } = await supabase.rpc('admin_delete_item', {
       p_iditem: iditem,
     });
 
@@ -303,11 +305,15 @@ export async function forceDeleteItem(iditem: number): Promise<{ success: boolea
       };
     }
 
-    if (!rpcSuccess) {
+    if (!resultado) {
       return {
         success: false,
         message: 'A exclusão do anúncio não foi confirmada pelo servidor.',
       };
+    }
+
+    if (resultado === 'excluido_logico') {
+      return { success: true, message: 'Anúncio retirado do ar; o histórico com contrato foi mantido.' };
     }
 
     return { success: true, message: 'Anúncio removido com sucesso pela moderação.' };
@@ -321,6 +327,8 @@ export async function forceDeleteItem(iditem: number): Promise<{ success: boolea
 /**
  * Exclusão definitiva de conta de usuário com remoção de vínculos em cascata no servidor.
  * Proteção estrita: Não permite excluir contas de administradores.
+ * O servidor devolve 'excluido' ou, se a pessoa tiver aluguel com contrato,
+ * 'anonimizado' (dados pessoais limpos, registros do aluguel guardados por 5 anos depois do fim do aluguel).
  */
 export async function deleteUserAccount(target: {
   id: number;
@@ -328,7 +336,8 @@ export async function deleteUserAccount(target: {
   fullName?: string;
 }): Promise<{ success: boolean; message: string }> {
   try {
-    const email = target.email.trim().toLowerCase();
+    // Conta já anonimizada fica sem e-mail.
+    const email = (target.email || '').trim().toLowerCase();
     if (isAdmin({ email }, { email })) {
       return {
         success: false,
@@ -336,7 +345,7 @@ export async function deleteUserAccount(target: {
       };
     }
 
-    const { data: rpcSuccess, error: rpcErr } = await supabase.rpc('admin_delete_user', {
+    const { data: resultado, error: rpcErr } = await supabase.rpc('admin_delete_user', {
       p_iduser: target.id,
     });
 
@@ -347,10 +356,17 @@ export async function deleteUserAccount(target: {
       };
     }
 
-    if (!rpcSuccess) {
+    if (!resultado) {
       return {
         success: false,
         message: 'A exclusão da conta não foi confirmada pelo servidor.',
+      };
+    }
+
+    if (resultado === 'anonimizado') {
+      return {
+        success: true,
+        message: `Conta de ${target.fullName || email} anonimizada: há contratos guardados por 5 anos depois do fim do aluguel.`,
       };
     }
 
@@ -555,6 +571,40 @@ export async function atualizarTarifaPagamento(params: {
 }
 
 /**
+ * Categorias com a marca "sugere vídeo" (RF048): quando marcada, o anúncio novo
+ * da categoria já nasce com a caixa de vídeo obrigatório marcada.
+ */
+export async function listarCategoriasVideo(): Promise<
+  Array<{ idcategoria: number; nome_categoria: string; sugere_video: boolean }>
+> {
+  try {
+    const { data, error } = await supabase
+      .from('categoria')
+      .select('idcategoria, nome_categoria, sugere_video')
+      .order('nome_categoria', { ascending: true });
+    if (error || !Array.isArray(data)) return [];
+    return data.map((row: any) => ({
+      idcategoria: Number(row.idcategoria),
+      nome_categoria: String(row.nome_categoria ?? ''),
+      sugere_video: Boolean(row.sugere_video),
+    }));
+  } catch {
+    return [];
+  }
+}
+
+/** Liga ou desliga a sugestão de vídeo da categoria pela RPC auditada admin_definir_sugere_video. */
+export async function definirSugereVideo(idcategoria: number, sugere: boolean): Promise<{ ok: boolean; erro?: string }> {
+  try {
+    const { error } = await supabase.rpc('admin_definir_sugere_video', { p_idcategoria: idcategoria, p_sugere: sugere });
+    if (error) return { ok: false, erro: error.message || 'Não foi possível salvar a categoria.' };
+    return { ok: true };
+  } catch (err: any) {
+    return { ok: false, erro: err?.message || 'Não foi possível salvar a categoria.' };
+  }
+}
+
+/**
  * Dispara a Edge Function mp-sync-tarifas para conciliar meios ativos e alíquotas reais do Mercado Pago.
  */
 export async function sincronizarTarifasMercadoPago(): Promise<{
@@ -606,7 +656,8 @@ export interface AdminAuditLog {
     | 'update_price'
     | 'delete_review'
     | 'resolve_mp_alert'
-    | 'update_tarifa_pagamento';
+    | 'update_tarifa_pagamento'
+    | 'update_categoria_video';
   target: string;
   details?: string;
 }

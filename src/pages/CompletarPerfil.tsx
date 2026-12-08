@@ -5,10 +5,15 @@ import { maskCPF, maskPhone, maskDate, maskCEP, validateCPF } from '../lib/valid
 import { useAuth } from '../contexts/AuthContext';
 import { Loader2, LogOut } from 'lucide-react';
 import { LIMITES_TEXTO } from '../lib/limites';
+import { VERSAO_TERMOS } from '../lib/termos';
 
 const UFS = ['AC','AL','AP','AM','BA','CE','DF','ES','GO','MA','MT','MS','MG','PA','PB','PR','PE','PI','RJ','RN','RS','RO','RR','SC','SP','SE','TO'];
 
-const inputClass = 'w-full bg-gray-100 rounded-xl px-4 py-3 text-gray-800 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm';
+// Índice único do CPF em users (20261130_cpf_criptografado_aceite.sql).
+const INDICE_CPF = 'users_cpf_hash_key';
+const MSG_CPF_REPETIDO = 'CPF já cadastrado. Utilize outro CPF ou faça login.';
+
+const inputClass ='w-full bg-gray-100 rounded-xl px-4 py-3 text-gray-800 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm';
 
 export default function CompletarPerfil() {
   const { user, refreshProfile } = useAuth();
@@ -107,9 +112,9 @@ export default function CompletarPerfil() {
 
     setLoading(true);
 
-    // CPF duplicado
-    const { data: cpfExists } = await supabase.rpc('cadastro_existe', { p_cpf: formData.cpf });
-    if (cpfExists) { setError('CPF já cadastrado. Utilize outro CPF ou faça login.'); setLoading(false); return; }
+    // CPF duplicado: o banco não responde se um CPF existe (seria um oráculo
+    // do CPF mascarado do contrato); o índice único users_cpf_hash_key recusa
+    // o repetido ao gravar, e o erro 23505 vira a mensagem abaixo.
 
     // Telefone duplicado
     const { data: phoneExists } = await supabase.rpc('cadastro_existe', { p_phone: formData.phone });
@@ -133,16 +138,26 @@ export default function CompletarPerfil() {
     };
     const salvar = (dados: object) => supabase.from('users').upsert([dados], { onConflict: 'auth_id' });
     // o banco grava a hora dele no lugar da enviada
-    let { error: dbError } = await salvar({ ...perfil, aceite_privacidade_em: new Date().toISOString() });
+    const agora = new Date().toISOString();
+    const comPrivacidade = { ...perfil, aceite_privacidade_em: agora };
+    // A caixa aceita também os Termos de Uso; o banco só aceita a versão vigente.
+    let { error: dbError } = await salvar({
+      ...comPrivacidade, aceite_termos_em: agora, aceite_termos_versao: VERSAO_TERMOS,
+    });
+    // Banco ainda sem a migração 20261215: as colunas dos Termos não existem.
+    if (dbError?.code === 'PGRST204') ({ error: dbError } = await salvar(comPrivacidade));
     // Banco ainda sem a migração 20261130: a coluna do aceite não existe.
     if (dbError?.code === 'PGRST204') ({ error: dbError } = await salvar(perfil));
 
     if (dbError) {
       const msg = dbError.message.toLowerCase();
+      // 23505 = chave repetida; o nome do índice vem na mensagem e a coluna, nos detalhes.
+      const ondeRepetiu = `${msg} ${(dbError.details ?? '').toLowerCase()}`;
+      const duplicado = dbError.code === '23505' || msg.includes('duplicate key');
       let text = 'Erro ao salvar perfil. Tente novamente.';
-      if (msg.includes('duplicate key') && msg.includes('cpf')) text = 'CPF já cadastrado. Utilize outro CPF ou faça login.';
-      else if (msg.includes('duplicate key') && msg.includes('phone')) text = 'Número de celular já cadastrado. Utilize outro número ou faça login.';
-      else if (msg.includes('duplicate key')) text = 'Dados duplicados. Verifique CPF e telefone informados.';
+      if (duplicado && (ondeRepetiu.includes(INDICE_CPF) || ondeRepetiu.includes('cpf'))) text = MSG_CPF_REPETIDO;
+      else if (duplicado && ondeRepetiu.includes('phone')) text = 'Número de celular já cadastrado. Utilize outro número ou faça login.';
+      else if (duplicado) text = 'Dados duplicados. Verifique CPF e telefone informados.';
       else if (msg.includes('date/time') || msg.includes('out of range')) text = 'Data de nascimento inválida. Verifique o formato dd/mm/aaaa.';
       else if (msg.includes('null value') || msg.includes('not null')) text = 'Preencha todos os campos obrigatórios.';
       setError(text);

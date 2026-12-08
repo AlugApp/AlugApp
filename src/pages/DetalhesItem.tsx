@@ -31,6 +31,16 @@ import {
   TARIFAS_FALLBACK_PADRAO,
   TarifaPagamentoConfig,
 } from "../lib/pagamentos";
+import {
+  buscarPreviaContrato,
+  contratoFoiAtualizado,
+  ehErroContrato,
+  MENSAGEM_CONTRATO_ATUALIZADO,
+  mensagemErroContrato,
+  PreviaContrato,
+} from "../lib/contrato";
+import { formatarReais } from "../lib/historico";
+import ModalContrato from "../components/ModalContrato";
 
 interface DetalhesProps {
   id: number;
@@ -43,12 +53,14 @@ interface DetalhesProps {
 const MESES = ["Janeiro","Fevereiro","Março","Abril","Maio","Junho","Julho","Agosto","Setembro","Outubro","Novembro","Dezembro"];
 const DIAS_SEMANA = ["Dom","Seg","Ter","Qua","Qui","Sex","Sáb"];
 
+// Resumo do contrato do aluguel (modelo v1) e dos Termos de Uso.
 const REGRAS = [
-  { titulo: "Condições de devolução", texto: "O item deve ser devolvido nas mesmas condições em que foi entregue." },
-  { titulo: "Verificação", texto: "O responsável pelo item deve verificar seu estado no momento da devolução." },
-  { titulo: "Responsabilidade por danos", texto: "Em caso de danos, o locatário deve arcar com os custos de reparo ou reposição." },
+  { titulo: "Condições de devolução", texto: "O item deve ser devolvido até a data combinada, nas mesmas condições em que foi entregue." },
+  { titulo: "Estado do item", texto: "O estado do item fica registrado no app com fotos: na entrega, pelo locador, e no recebimento, por quem alugou." },
+  { titulo: "Perda ou dano", texto: "Se o item se perder, não for devolvido ou quebrar sem conserto, quem alugou paga ao dono o valor de reposição do anúncio; se tiver conserto, paga o conserto até esse valor. O AlugApp não cobra caução." },
+  { titulo: "Atraso", texto: "Devolução depois da data combinada: quem alugou paga ao dono a diária de atraso do anúncio, por dia." },
   { titulo: "Disponibilidade", texto: "O responsável pelo item deve estar disponível para a entrega e retirada nos horários combinados." },
-  { titulo: "Pagamento", texto: "O pagamento poderá ser processado pelo aplicativo ou diretamente ao responsável pelo item." },
+  { titulo: "Pagamento", texto: "O pagamento é feito pelo app, via Mercado Pago, e vai para a conta do locador. Quem aluga paga o valor do aluguel mais a tarifa do Pix ou do cartão. A taxa do AlugApp (10%) é descontada do valor que o locador recebe." },
 ];
 
 function CalendarioLeitura({
@@ -134,6 +146,27 @@ function CalendarioLeitura({
   );
 }
 
+const SEM_REPOSICAO = "Este anúncio ainda não tem valor de reposição.";
+
+/** Valor de reposição do anúncio (RF048/RF049), claro para quem vai pedir. */
+function QuadroReposicao({ valor }: { valor: number | string | null | undefined }) {
+  return (
+    <div className="flex-shrink-0 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-relaxed text-amber-900">
+      {valor == null ? (
+        <p>
+          <span className="text-sm font-bold">{SEM_REPOSICAO}</span> O locador precisa completar o anúncio para receber pedidos.
+        </p>
+      ) : (
+        <p>
+          <span className="text-sm font-bold">Valor de reposição: {formatarReais(valor)}</span> — se o item se perder, não
+          voltar ou quebrar sem conserto, quem alugou paga esse valor ao dono; se tiver conserto, paga o conserto até esse
+          valor. Nada é cobrado antes: o AlugApp não cobra caução.
+        </p>
+      )}
+    </div>
+  );
+}
+
 export default function DetalhesItem({ id, onGoBack, onGoToChat, onOpenItem }: DetalhesProps) {
   const { profile: myProfile, user } = useAuth();
   const [item, setItem] = useState<any>(null);
@@ -189,6 +222,10 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat, onOpenItem }: D
   const [modalidade, setModalidade] = useState<Modalidade>("retirada");
   const [sending, setSending] = useState(false);
   const [sendMsg, setSendMsg] = useState<{ type: "success" | "error"; text: string } | null>(null);
+  // Contrato (RF049): prévia aberta para o locatário aceitar antes do pedido,
+  // com o valor de reposição relido junto (o dono pode ter mudado o anúncio).
+  const [previa, setPrevia] = useState<(PreviaContrato & { valorReposicao: number | string | null }) | null>(null);
+  const [erroContrato, setErroContrato] = useState<string | null>(null);
   const [tarifas, setTarifas] = useState<TarifaPagamentoConfig[]>([...TARIFAS_FALLBACK_PADRAO]);
 
   useEffect(() => {
@@ -306,7 +343,8 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat, onOpenItem }: D
         )
       : null;
 
-  const handleSolicitar = async () => {
+  /** Confere o pedido antes da prévia e de novo antes do INSERT; devolve o cálculo ou null (com o erro na tela). */
+  const validarPedido = () => {
     const check = validarPeriodoAluguel({
       inicio: aluguel.inicio,
       fim: aluguel.fim,
@@ -317,7 +355,7 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat, onOpenItem }: D
     });
     if (!check.valido) {
       setSendMsg({ type: "error", text: check.erro });
-      return;
+      return null;
     }
     const calc = calcularTotalComDesconto(
       aluguel.inicio,
@@ -328,26 +366,69 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat, onOpenItem }: D
     );
     if (!calc || calc.dias <= 0) {
       setSendMsg({ type: "error", text: "Não foi possível calcular o valor do período." });
-      return;
+      return null;
     }
     if (!myProfile?.id || !owner?.id) {
       setSendMsg({ type: "error", text: "Usuário não autenticado." });
-      return;
+      return null;
     }
+    return { calc, idlocatario: myProfile.id, idlocador: owner.id };
+  };
 
+  /**
+   * Prévia do contrato e, junto, o valor de reposição atual do anúncio: o
+   * destaque do modal mostra o mesmo valor da cláusula do texto. Se a releitura
+   * falhar, o destaque não aparece (o valor continua no texto do contrato).
+   */
+  const carregarPrevia = async () => {
+    const [r, atual] = await Promise.all([
+      buscarPreviaContrato(item.iditem, aluguel.inicio, aluguel.fim),
+      supabase.from("item").select("valor_reposicao").eq("iditem", item.iditem).maybeSingle(),
+    ]);
+    const relido = !atual.error && atual.data ? (atual.data as { valor_reposicao: number | string | null }) : null;
+    if (relido) setItem((anterior: any) => (anterior ? { ...anterior, valor_reposicao: relido.valor_reposicao } : anterior));
+    if (!r.ok) return r;
+    return { ok: true as const, previa: { ...r.previa, valorReposicao: relido ? relido.valor_reposicao : null } };
+  };
+
+  // Primeiro passo: o servidor monta o contrato destas datas e o app mostra para aceitar.
+  const handleSolicitar = async () => {
+    if (!validarPedido()) return;
     setSending(true);
     setSendMsg(null);
+    const r = await carregarPrevia();
+    setSending(false);
+    if (!r.ok) {
+      setSendMsg({ type: "error", text: r.erro });
+      return;
+    }
+    setErroContrato(null);
+    setPrevia(r.previa);
+  };
+
+  // Segundo passo: contrato aceito, o pedido vai com o hash que a pessoa viu.
+  const enviarPedido = async (hash: string) => {
+    const pedido = validarPedido();
+    if (!pedido) {
+      setPrevia(null);
+      return;
+    }
+    const { calc, idlocatario, idlocador } = pedido;
+
+    setSending(true);
+    setErroContrato(null);
 
     const obsLimpa = aluguel.observacoes.trim() ? censurarTexto(aluguel.observacoes.trim()) : null;
 
     const basePayload = {
       iditem: item.iditem,
-      idlocador: owner.id,
-      idlocatario: myProfile.id,
+      idlocador,
+      idlocatario,
       data_inicio_prevista: aluguel.inicio,
       data_fim_prevista: aluguel.fim,
       valor_total_previsto: calc.total,
       status: "pendente",
+      hash_contrato_visto: hash,
       // "retirada" é o padrão do banco.
       ...(modalidade === "entrega" && adicionais.includes("Entrega incluída") ? { modalidade_entrega: modalidade } : {}),
     };
@@ -370,12 +451,32 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat, onOpenItem }: D
 
     if (error) {
       console.error("Erro no insert da solicitação:", error);
-      setSendMsg({ type: "error", text: `Erro ao enviar solicitação: ${error.message}` });
+      if (contratoFoiAtualizado(error.message)) {
+        // O contrato mudou entre a prévia e o pedido: mostra o novo para aceitar de novo.
+        const nova = await carregarPrevia();
+        if (nova.ok) {
+          setPrevia(nova.previa);
+          setErroContrato(MENSAGEM_CONTRATO_ATUALIZADO);
+        } else {
+          setPrevia(null);
+          setSendMsg({ type: "error", text: nova.erro });
+        }
+      } else {
+        // Erro das regras do contrato com a mensagem traduzida; os outros (datas, conflito) como hoje.
+        setPrevia(null);
+        setSendMsg({
+          type: "error",
+          text: ehErroContrato(error.message)
+            ? mensagemErroContrato(error.message)
+            : `Erro ao enviar solicitação: ${error.message}`,
+        });
+      }
     } else {
+      setPrevia(null);
       if (obsLimpa && insertedSol?.idsolicitacao) {
         await supabase.from("mensagem").insert({
           idsolicitacao: insertedSol.idsolicitacao,
-          idremetente: myProfile.id,
+          idremetente: idlocatario,
           conteudo: obsLimpa,
         });
       }
@@ -419,6 +520,8 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat, onOpenItem }: D
   // Anúncio com mais de 1 ano (#198): fica visível, mas não aceita pedido nem conversa nova.
   const expirado = !removido && anuncioExpirado(item.expira_em);
   const diario = Number(item.valor_aluguel_diario);
+  // Anúncio antigo sem valor de reposição não recebe pedidos (o servidor também recusa a prévia).
+  const semReposicao = item.valor_reposicao == null;
 
   const TABS = [
     { key: "info", label: "Visão Geral" },
@@ -627,6 +730,8 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat, onOpenItem }: D
                   );
                 })()}
 
+                <QuadroReposicao valor={item.valor_reposicao} />
+
                 {/* Proprietário */}
                 <div className="flex items-center justify-between gap-2 border rounded-xl p-3 flex-shrink-0">
                   <button
@@ -665,8 +770,9 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat, onOpenItem }: D
                     {user?.id !== item.idlocador && item.disponivel !== false && !removido && !expirado && (
                       <button
                         onClick={() => { setShowAluguel(true); setSendMsg(null); }}
-                        title="Solicitar aluguel"
-                        className="px-3 py-2 rounded-xl bg-blue-600 text-white text-xs font-semibold flex items-center gap-1.5 hover:bg-blue-700 transition"
+                        disabled={semReposicao}
+                        title={semReposicao ? SEM_REPOSICAO : "Solicitar aluguel"}
+                        className="px-3 py-2 rounded-xl bg-blue-600 text-white text-xs font-semibold flex items-center gap-1.5 hover:bg-blue-700 transition disabled:opacity-50 disabled:hover:bg-blue-600"
                       >
                         <ShoppingBag className="w-3.5 h-3.5" />
                         <span>Solicitar</span>
@@ -766,6 +872,17 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat, onOpenItem }: D
           <span className="text-sm text-red-500 font-semibold flex items-center gap-1.5">
             <XCircle className="w-5 h-5" /> Item indisponível
           </span>
+        ) : semReposicao ? (
+          <div className="flex flex-col items-end gap-1">
+            <button
+              disabled
+              className="flex items-center gap-2 bg-blue-600 text-white font-semibold px-8 py-2.5 rounded-xl shadow-sm opacity-50"
+            >
+              <ShoppingBag className="w-5 h-5" />
+              Alugar
+            </button>
+            <span className="text-[11px] text-amber-700 font-medium text-right">{SEM_REPOSICAO}</span>
+          </div>
         ) : (
           <button
             onClick={() => { setShowAluguel(true); setSendMsg(null); }}
@@ -848,8 +965,9 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat, onOpenItem }: D
                 )}
 
                 <div>
-                  <label className="text-sm text-gray-600 mb-1 block">Data de início</label>
+                  <label htmlFor="aluguel-inicio" className="text-sm text-gray-600 mb-1 block">Data de início</label>
                   <input
+                    id="aluguel-inicio"
                     type="date"
                     className="w-full border rounded-lg p-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
                     value={aluguel.inicio}
@@ -860,8 +978,9 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat, onOpenItem }: D
                 </div>
 
                 <div>
-                  <label className="text-sm text-gray-600 mb-1 block">Data de devolução</label>
+                  <label htmlFor="aluguel-fim" className="text-sm text-gray-600 mb-1 block">Data de devolução</label>
                   <input
+                    id="aluguel-fim"
                     type="date"
                     className="w-full border rounded-lg p-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
                     value={aluguel.fim}
@@ -900,7 +1019,7 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat, onOpenItem }: D
                       {opcoes.length > 0 && (
                         <div className="pt-2 border-t border-gray-200 space-y-1.5">
                           <p className="text-[11px] font-semibold uppercase tracking-wider text-gray-500">
-                            Opções ao pagar (taxa AlugApp 10% + tarifa do pagamento)
+                            Opções ao pagar (valor do aluguel + tarifa do Pix ou do cartão)
                           </p>
                           {opcoes.map((op) => (
                             <div
@@ -910,7 +1029,7 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat, onOpenItem }: D
                               <div className="min-w-0">
                                 <p className="font-semibold text-gray-800">{op.rotulo}</p>
                                 <p className="text-[11px] text-gray-500">
-                                  AlugApp {formatarPercentualBps(op.aliquotaPlataformaBps)} + {op.rotulo} {formatarPercentualBps(op.aliquotaGatewayBps)}
+                                  Tarifa do {op.rotulo}: {formatarPercentualBps(op.aliquotaGatewayBps)}
                                   {op.detalheParcelamento ? ` · ${op.detalheParcelamento}` : ""}
                                 </p>
                               </div>
@@ -963,15 +1082,31 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat, onOpenItem }: D
                   <button
                     className="flex-1 bg-blue-600 text-white rounded-xl py-2 font-semibold hover:bg-blue-700 transition disabled:opacity-60"
                     onClick={handleSolicitar}
-                    disabled={sending || (validacaoPeriodo !== null && !validacaoPeriodo.valido)}
+                    disabled={sending || semReposicao || (validacaoPeriodo !== null && !validacaoPeriodo.valido)}
                   >
-                    {sending ? "Enviando..." : "Enviar Solicitação"}
+                    {sending ? "Aguarde..." : "Ver contrato e pedir"}
                   </button>
                 </div>
               </>
             )}
           </div>
         </div>
+      )}
+
+      {/* CONTRATO (RF049): aceito pelo locatário junto com o pedido */}
+      {previa && (
+        <ModalContrato
+          key={previa.hash}
+          texto={previa.texto}
+          hash={previa.hash}
+          modo="aceitar"
+          rotuloAceite="Aceitar e pedir"
+          onAceitar={enviarPedido}
+          onFechar={() => { if (!sending) { setPrevia(null); setErroContrato(null); } }}
+          valorReposicao={previa.valorReposicao != null ? formatarReais(previa.valorReposicao) : undefined}
+          enviando={sending}
+          erro={erroContrato}
+        />
       )}
     </div>
   );

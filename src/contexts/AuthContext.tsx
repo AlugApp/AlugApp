@@ -24,6 +24,8 @@ export interface UserProfile {
   role?: string;
   is_admin?: boolean;
   is_banned?: boolean;
+  aceite_termos_em?: string | null;
+  aceite_termos_versao?: string | null;
 }
 
 interface AuthContextType {
