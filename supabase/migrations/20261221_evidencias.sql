@@ -677,7 +677,7 @@ Ao anunciar, o LOCADOR declarou: "Entendo que o AlugApp não cobra caução nem 
 O uso do app segue os Termos de Uso do AlugApp.
 
 5. ESTADO E CUIDADOS COM O ITEM
-O estado do item fica registrado no app com {{registro_item}}: na entrega, pelo LOCADOR, e no recebimento, pelo LOCATÁRIO. Na devolução, o LOCATÁRIO também pode registrar o estado do item.
+O estado do item fica registrado no app com {{registro_item}}: na entrega, pelo LOCADOR, e no recebimento e na devolução, pelo LOCATÁRIO.
 O LOCATÁRIO usa o item com cuidado e só para o uso normal dele.
 
 6. VALOR DE REPOSIÇÃO: ITEM PERDIDO OU QUEBRADO
