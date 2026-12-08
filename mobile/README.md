@@ -84,9 +84,12 @@ usuários.
 |---|---|
 | `INTERNET`, `ACCESS_NETWORK_STATE` | Supabase (dados, auth, chat em tempo real) |
 | `ACCESS_COARSE_LOCATION`, `ACCESS_FINE_LOCATION` | motor de localização — `navigator.geolocation` é ponteado pela WebView do Capacitor, que pede a permissão em runtime |
+| `CAMERA`, `RECORD_AUDIO`, `MODIFY_AUDIO_SETTINGS` | provas do aluguel (foto e vídeo com o código falado) — `getUserMedia` na WebView do Capacitor, que pede a câmera e o microfone em runtime, só quando a pessoa abre a câmera do app |
 
-O GPS é declarado como `required="false"`, então aparelhos sem GPS continuam
-podendo instalar o app.
+O GPS e a câmera são declarados como `required="false"`, então aparelhos sem GPS
+ou sem câmera continuam podendo instalar o app. Na Play Console, a seção
+"Segurança dos dados" precisa incluir fotos, vídeos e gravações de áudio (provas
+do aluguel, guardadas pelo AlugApp e vistas pelas duas partes).
 
 ## Deep links de autenticação (links de e-mail e login com Google)
 

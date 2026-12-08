@@ -53,7 +53,7 @@ jest.mock('./contexts/AuthContext', () => ({
     session: { user: { id: 'uuid-ana' } },
     loading: false,
     signOut: () => Promise.resolve(),
-    profile: { id: 7, fullName: 'Ana Souza', cpf: '00000000000', aceite_termos_versao: '2026-12-v1' },
+    profile: { id: 7, fullName: 'Ana Souza', cpf: '00000000000', aceite_termos_versao: '2026-12-v2' },
     isAdmin: false,
   }),
 }));

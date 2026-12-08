@@ -58,4 +58,13 @@
 
     <!-- GPS nao e' obrigatorio: o app cai para localizacao aproximada / entrada manual. -->
     <uses-feature android:name="android.hardware.location.gps" android:required="false" />
+
+    <!-- Provas do aluguel (RF050): foto e video ao vivo com getUserMedia/MediaRecorder na
+         WebView do Capacitor, que pede CAMERA e RECORD_AUDIO na hora de usar. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+
+    <!-- Sem camera o app instala e funciona; so' as provas ficam indisponiveis. -->
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
 </manifest>

@@ -528,7 +528,7 @@ Duas telas separadas, com linguagem do dia a dia: uma responde "o que eu aluguei
 - **Dados e estado:** uma consulta traz as solicitações dos dois papéis com item e categoria, mais a contagem de itens, as avaliações, os nomes públicos e a situação do pagamento em `transacao_aluguel` (a RLS só mostra as do próprio usuário); mudanças chegam por Realtime. Papel, período, filtros e métrica ficam no `sessionStorage` (`dash_*`).
 
 ### 6.13 `Chat.tsx`
-- **Ações por etapa do aluguel:** aceite/recusa, botão **"Pagar com Mercado Pago"** (Checkout Pro via Orders API), **"Cancelar e Solicitar Estorno"** (estorno oficial via `mp-estornar-pagamento` com aviso visual de confirmação), foto antes da entrega, confirmação com foto no recebimento, devolução em duas etapas (`em_andamento` → `aguardando_devolucao` → `concluido`) e modal de **Avaliação pós-aluguel (1–5 estrelas)**.
+- **Ações por etapa do aluguel:** aceite/recusa, botão **"Pagar com Mercado Pago"** (Checkout Pro via Orders API), **"Cancelar e Solicitar Estorno"** (estorno oficial via `mp-estornar-pagamento` com aviso visual de confirmação), foto antes da entrega, confirmação com foto no recebimento, devolução em duas etapas (`em_andamento` → `aguardando_devolucao` → `concluido`) e modal de **Avaliação pós-aluguel (1–5 estrelas)**. Em aluguéis com contrato `v2` ou maior, as fotos dão lugar às **provas** feitas pela câmera do app, com **"Ver provas"** e **"Registrar prova extra"** no cartão do aluguel (seção 14).
 - **Conversa antes do aluguel (#184):** aparece junto das outras conversas com a mesma pessoa. Quem perguntou vê a conversa em **Minhas Requisições**; o anunciante a vê em **Pedidos Recebidos** a partir da primeira mensagem, com a marca "Conversa antes do aluguel" na lista. Na conversa, um card mostra o item e a situação (**Aberta** ou **Encerrada**). Enquanto houver aluguel em andamento com a pessoa, a mensagem vai para ele; sem aluguel em andamento, vai para a conversa aberta. Quando o aluguel do item é concluído (depois da devolução) ou o anúncio é excluído, a conversa fecha e o campo mostra "Conversa encerrada"; as mensagens continuam visíveis. Se a tabela ainda não existir no banco, o Chat segue funcionando só com os aluguéis.
 - **Perfil público (#200, `components/PerfilPublico.tsx`):** tocar na foto ou no nome no topo da conversa abre o perfil da pessoa por cima do Chat: foto, nome, "No AlugApp desde <mês> de <ano> · há N meses", nota média, as 5 avaliações mais recentes e os anúncios ativos (sem removidos nem expirados; "Alugado no momento" quando for o caso). Tocar num anúncio abre a tela do item. **Voltar** (ou Esc) fecha o perfil e a pessoa continua na mesma conversa. Não tem ícone na barra inferior.
 - **Apagar e silenciar (#199, `lib/conversaPreferencia.ts`):** o botão ⋮ à direita do nome, no topo da conversa, abre **Silenciar conversa** (ou **Voltar a avisar**) e **Apagar conversa**. Silenciar tira o aviso de mensagem nova daquela pessoa (`App.tsx`) e mostra o sino cortado na lista e no topo; as mensagens continuam chegando. Apagar pede confirmação, tira a conversa da lista e esconde o que veio antes, só para quem apagou: nada sai do banco e a outra pessoa continua vendo tudo. Com pedido pendente ou aluguel em andamento com a pessoa, apagar é recusado (no app e no banco). Como no WhatsApp, a conversa volta quando chega mensagem, pedido ou conversa nova, mostrando só o que veio depois (com o aviso "Você apagou esta conversa em …"). Se a migration `20261210_conversa_apagar_silenciar.sql` ainda não foi aplicada, o menu não aparece.
@@ -652,6 +652,7 @@ Admin (e-mail/senha ou Google OAuth) clica "Tornar Admin" ou "Revogar Admin"
 3. **Edge Functions e Secrets (Supabase CLI):** configurar secrets listados na Seção 9 e publicar as 6 funções (`mp-criar-pagamento`, `mp-estornar-pagamento`, `mp-webhook-ingest`, `mp-webhook-worker`, `mp-reconcile`, `admin-promover-usuario`).
 4. **Qualidade:** validar antes de publicar com `CI=true npm test -- --watchAll=false` e `npm run build`, garantindo ausência de segredos ou hashes sensíveis no bundle final (`build/`).
 5. **Proteção dos aluguéis (Entrega 1):** seguir o roteiro da seção 13.5. As migrations `20261216` e `20261217` exigem publicar o site e o Android novos junto.
+6. **Provas (Entrega 2):** seguir o roteiro da seção 14.5. As migrations `20261221` e `20261222` exigem publicar o site e o Android novos junto.
 
 ---
 
@@ -785,7 +786,105 @@ O motivo: depois da `20261216`, o app antigo não consegue criar anúncio, porqu
 
 ### 13.6 Riscos conhecidos
 
-- **Fotos e vídeos guardados por mais tempo que o prometido:** o job que apaga fotos e vídeos (90 dias, ou 1 ano em reclamação sem acordo) só vem na Entrega 2. Até ele existir, as fotos ficam guardadas por mais tempo do que os Termos e a Política dizem. Publicar os textos junto com o job ou avisar o advogado.
+- **Fotos guardadas por mais tempo que o prometido:** a Entrega 2 traz o job que apaga os arquivos das provas novas (bucket `evidencias`, seção 14). As fotos dos aluguéis sem contrato ou com contrato `v1` ficam no bucket público `items` (`rental/...`) e esse job não as apaga: elas continuam guardadas por mais tempo do que os Termos e a Política dizem.
 - **Troca da chave `cpf_chave` do Vault:** além de `users.cpf`, é preciso cifrar de novo `contrato_aluguel.anexo_completo_cifrado`. Sem isso, a cópia completa do anexo deixa de abrir.
 - **Prazo de 5 anos:** só o papel `postgres` apaga contrato. O primeiro contrato completa 5 anos em 2031; até lá, o job anual que apaga os registros vencidos precisa estar agendado.
 - **Modalidade fora do contrato:** a modalidade (entrega ou retirada) não aparece no texto do `v1`. Se o dono decidir que deve entrar, vira um modelo novo.
+
+---
+
+## 14. Proteção dos aluguéis — Entrega 2 (Provas)
+
+### 14.1 Objetivo
+
+Em aluguéis com contrato `v2` ou maior, a entrega (locador), o recebimento e a devolução (locatário) só avançam com **provas feitas na hora pela câmera do app**: uma foto e, quando o contrato tem `exige_video`, também um vídeo de até 60 s em que a pessoa diz em voz alta o código de 4 dígitos mostrado na tela. Cada prova fica no bucket **privado** `evidencias`, com o **SHA-256** do arquivo, o **horário do servidor**, o **carimbo de tempo RFC 3161** (TSA gratuita) e prazo de guarda. Aluguéis sem contrato ou com contrato `v1` continuam com o modal de foto de antes.
+
+Desenho: seções 5.0, 5.2, 5.5 e 7 de `docs/superpowers/specs/2026-12-07-protecao-alugueis-design.md`. Plano: `docs/superpowers/plans/2026-12-08-entrega-2-provas.md` (com os ajustes de `docs/superpowers/plans/PROGRESSO.md`).
+
+O texto "o que as provas provam" é o mesmo nos Termos (seção 7), na tela de provas (`TEXTO_O_QUE_AS_PROVAS_PROVAM` em `src/lib/evidencias.ts`) e, na Entrega 3, no dossiê:
+
+> Esta prova mostra que o arquivo, com a impressão digital indicada, foi enviado pela conta indicada entre a emissão do código e o registro no servidor, e que não foi alterado desde então. Com carimbo de tempo, uma entidade independente confirma que a impressão digital existia naquele horário. A prova não garante que o arquivo foi capturado pela câmera do app, quem segurava o celular, nem que o item mudou de mãos.
+
+### 14.2 Banco, Storage e Edge Functions
+
+| Migration | O que cria ou muda |
+|---|---|
+| `20261221_evidencias.sql` | Bucket `evidencias` (privado, até 10 MB, só `image/jpeg`, `video/webm` e `video/mp4`, **nenhuma** política de storage para clientes); tabela `evidencia` (as partes leem as provas já registradas; só o servidor escreve); `solicitacao_aluguel.encerrado_em` (gatilho, base da guarda); funções `evidencia_iniciar_server`, `evidencia_registrar_server`, `evidencia_tsa_server`, `evidencia_caminho_para_leitura`, `evidencias_para_apagar` (só `service_role`) e `evidencias_completas(p_idsolicitacao, p_momento)`; modelo de contrato `v2` vigente (o `v1` continua guardado); Termos `2026-12-v2` em `termos_versao_vigente()` |
+| `20261222_evidencias_maquina_estados.sql` | `fn_solicitacao_protege_colunas`: em contrato `v2` ou maior, `aprovado → aguardando_entrega`, `aguardando_entrega → em_andamento` e `em_andamento → aguardando_devolucao` exigem `evidencias_completas` ('Registre as provas da entrega/do recebimento/da devolução antes de continuar.'); sem contrato ou `v1`, a regra de foto de antes |
+
+Cada migration tem o rollback em `supabase/rollback/<mesmo nome>_rollback.sql`.
+
+**Edge Functions** (detalhes, segredos e agendamentos em `supabase/functions/README.md`):
+
+| Função | Quem chama | O que faz |
+|---|---|---|
+| `evidencia-iniciar` | App | Cria a prova (com o código de 4 dígitos, no vídeo) e devolve a URL assinada de upload, sem upsert |
+| `evidencia-registrar` | App | Baixa o arquivo, confere tipo e tamanho, calcula o SHA-256, grava a hora do servidor (até 15 min depois de iniciar) e pede o carimbo de tempo; arquivo inválido ou prazo vencido → apaga o arquivo e responde 422 |
+| `evidencia-url` | App | URL assinada de leitura por 5 minutos, só para as partes |
+| `evidencias-manutencao` | pg_cron (`x-internal-secret`) | `tsa` (carimbo pendente, a cada hora), `apagar` (arquivos fora do prazo, 1x/dia às 03:00 UTC), `limpar_pendentes` (provas iniciadas e nunca registradas há mais de 1 dia, 1x/dia às 03:30 UTC) |
+
+### 14.3 No app
+
+- `src/lib/gravacao.ts`: formato do vídeo (`video/webm;codecs=vp8,opus`, `video/webm` ou, no Safari, `video/mp4`), câmera traseira em 720p, ~1 Mbps, limite de 60 s.
+- `src/lib/evidencias.ts`: `iniciarProva`, `enviarProva` (inicia, envia o arquivo com o tipo base, sem `;codecs=`, e registra), `listarProvas` (colunas pelo nome), `urlProva`, `provasPendentes`. Envio que cai pode ser repetido com a mesma prova dentro dos 15 min ("Tentar de novo"); depois disso, ou com o arquivo recusado, aparece a mensagem do servidor e "Gravar de novo" (ou "Tirar outra foto").
+- `src/components/CameraCaptura.tsx`: câmera ao vivo (sem seletor de arquivo nem galeria). Foto = quadro do vídeo em JPEG (lado maior até 1920 px); vídeo = `MediaRecorder` com o código em letras grandes, contador e parada sozinha em 60 s. Libera a câmera e o microfone ao capturar e ao fechar. Mensagens: 'Permita o acesso à câmera e ao microfone para continuar.' e 'Este navegador não grava vídeo. Use o app AlugApp ou o Google Chrome.'
+- `src/components/RegistroProvas.tsx`: o que falta no momento, câmera para cada item, "Enviando...", e `onConcluido` quando tudo está registrado. No vídeo, a prova começa antes de gravar (o código vem do servidor).
+- `src/components/ListaProvas.tsx` ("Ver provas"): cada prova com o momento, a conta, o horário do servidor, a impressão digital (12 primeiros caracteres e a completa), "Carimbo de tempo: sim/pendente", "Abrir" (URL assinada) ou "Arquivo apagado (prazo de guarda)".
+- `src/pages/Chat.tsx`: decide pela versão do contrato do aluguel (`versao_numero` do resumo já carregado; se o resumo não veio, lê o contrato antes). `v2` ou maior: "Registrar provas da entrega", "Confirmar Recebimento" e "Informar Devolução" abrem o `RegistroProvas` e, no fim, fazem a mesma mudança de status de antes, sem `foto_*_url`; o cartão ganha "Ver provas" e, nos status ativos, "Registrar prova extra" (momento `livre`). Sem contrato ou `v1`: o modal de foto de antes, sem mudança. Os dois modais abrem dentro do Chat (nada novo na barra inferior).
+- Termos `2026-12-v2` (`VERSAO_TERMOS` em `src/lib/termos.ts`): todos aceitam de novo ao entrar.
+- Android (`mobile/android/app/src/main/AndroidManifest.xml`): `CAMERA`, `RECORD_AUDIO`, `MODIFY_AUDIO_SETTINGS` e `android.hardware.camera` com `required="false"`. A WebView do Capacitor pede a câmera e o microfone na hora de usar.
+- Textos: Termos (seção 7, "Provas do aluguel"), Política de Privacidade (imagem, voz e ambiente; finalidade; quem acessa; guarda; armazenamento privado), regras do anúncio (`DetalhesItem`, `CadastrarItem`), Central de Ajuda e avisos de status (`App.tsx`).
+
+### 14.4 Script de teste
+
+`supabase/testes/teste_provas.sql` roda no SQL Editor, no mesmo formato de `teste_base_legal.sql` (usuários, anúncios e pedidos do próprio script, desfeitos no fim). Confere: quem pode iniciar cada prova e em que etapa; prazo de 15 min; `evidencias_completas` com e sem vídeo; a máquina de estados em `v2`, `v1` e sem contrato; que o app não lê provas alheias, não escreve em `evidencia` e não vê o bucket; `encerrado_em`; e a escolha dos arquivos a apagar (91 dias sim, 89 não). **Resultado esperado:** todas as linhas OK.
+
+### 14.5 Roteiro de publicação
+
+Só existe o banco de produção. Quem aplica as migrations, roda o script e publica as funções é o dono do produto.
+
+**Antes de publicar (checklist)**
+
+- [ ] **Android real:** gravar foto e vídeo da entrega num aparelho Android com o build novo (`getUserMedia` e `MediaRecorder` na WebView do Capacitor 8): o app pede câmera e microfone, mostra o código, para em 60 s, envia e o cartão mostra "Ver provas"; negar a permissão mostra a mensagem e não muda o status (casos CT-059 e CT-060 do QASE).
+- [ ] **Cota de Storage:** comparar a cota do plano do Supabase com o volume esperado. Vídeo até 10 MB e foto até 5 MB por prova (as fotos do app ficam bem menores, em geral abaixo de 1 MB); um aluguel com vídeo pede 3 fotos e 3 vídeos (até ~33 MB), mais as provas extras; os arquivos ficam 90 dias depois do fim do aluguel (1 ano em reclamação sem acordo, a partir da Entrega 3).
+- [ ] **TSA gratuita respondendo** (`https://freetsa.org/tsr`, ou `TSA_URL`): sem ela, a prova fica "Carimbo de tempo: pendente" e o job `tsa` tenta de novo a cada hora. Conferir depois da primeira prova real:
+
+  ```sql
+  select count(*) from public.evidencia where registrado_em is not null and tsa_em is null;
+  ```
+
+  Esperado: 0 depois de algumas horas.
+- [ ] **Textos jurídicos:** Termos `2026-12-v2`, modelo `v2` (dentro da `20261221`) e Política publicados sem revisão de advogado, por decisão do dono em 08/12/2026, como na Entrega 1 (sem marca de rascunho). Trocar a data de "Última atualização" dos Termos e da Política para o dia da publicação.
+- [ ] **Play Console:** atualizar "Segurança dos dados" com fotos, vídeos e gravações de áudio (provas do aluguel).
+
+**Aplicar, nesta ordem** (cada arquivo inteiro, um por vez; um erro desfaz só aquele arquivo: parar e avisar):
+
+1. `supabase/migrations/20261221_evidencias.sql`
+2. `supabase/migrations/20261222_evidencias_maquina_estados.sql`
+
+**Testar:** rodar `supabase/testes/teste_provas.sql` (seção 14.4). Falha é corrigida antes de seguir.
+
+**Publicar as Edge Functions** (com a pasta `_shared` inteira):
+
+```bash
+npx supabase functions deploy evidencia-iniciar
+npx supabase functions deploy evidencia-registrar
+npx supabase functions deploy evidencia-url
+npx supabase functions deploy evidencias-manutencao --no-verify-jwt
+```
+
+**Agendamentos:** depois de publicar `evidencias-manutencao`, rodar no SQL Editor os três `cron.schedule` de `supabase/functions/README.md` (`pg_cron`, `pg_net` e o segredo `mp_worker_internal_secret` no Vault já existem no projeto). Conferir em `cron.job` (três linhas `evidencias-*`) e, depois da primeira execução, em `net._http_response` (status 200).
+
+**Publicar o site e o Android novo junto, logo depois das migrations e das funções.** O motivo: depois da `20261221`, os aluguéis novos nascem com contrato `v2`, e o app antigo só sabe mandar foto pelo modal de antes, que o banco recusa ('Registre as provas da entrega antes de continuar.'); além disso, os Termos vigentes passam a ser `2026-12-v2` e o app antigo tenta registrar o aceite da `v1`. O app novo antes das migrations também não serve: pediria o aceite dos Termos `v2` a um banco que ainda não os conhece.
+
+**Depois de publicar**
+
+- [ ] Os aluguéis em andamento com contrato `v1` ou sem contrato continuam com a foto de antes.
+- [ ] Um aluguel novo, pago, passa pela entrega, pelo recebimento e pela devolução com as provas, e "Ver provas" mostra as provas das duas partes com "Carimbo de tempo: sim".
+
+### 14.6 Riscos conhecidos
+
+- **A captura ao vivo é uma barreira de interface:** a URL assinada aceita qualquer arquivo do tipo e tamanho certos. O texto "o que as provas provam" diz isso; o código falado e o horário do servidor limitam a janela.
+- **Navegadores sem gravação de vídeo** (iPhone antigo, alguns navegadores embutidos): mostram 'Este navegador não grava vídeo. Use o app AlugApp ou o Google Chrome.' e o aluguel com vídeo obrigatório não avança nesse aparelho.
+- **Prova de vídeo iniciada e abandonada:** a linha nasce antes da gravação (por causa do código). As que nunca são registradas somem com `limpar_pendentes` depois de 1 dia.
+- **Guarda de 1 ano em reclamação:** só existe a partir da Entrega 3; até lá, todos os arquivos das provas são apagados 90 dias depois do fim do aluguel.

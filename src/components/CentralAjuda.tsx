@@ -5,12 +5,12 @@ const PERGUNTAS: { pergunta: string; resposta: string }[] = [
   {
     pergunta: 'Quais são as etapas de um aluguel?',
     resposta:
-      'Pendente: o pedido aguarda a resposta de quem anunciou. Ag. Pagamento: o pedido foi aceito e aguarda o pagamento, indicado no chat. Aprovado: falta registrar a foto antes da entrega. Ag. Entrega: quem alugou confirma o recebimento com uma foto. Em Andamento: o item está em uso. Ag. Devolução: a devolução foi informada e aguarda conferência. Concluído: o aluguel terminou. Um pedido também pode aparecer como Rejeitado ou Cancelado.',
+      'Pendente: o pedido aguarda a resposta de quem anunciou. Ag. Pagamento: o pedido foi aceito e aguarda o pagamento, indicado no chat. Aprovado: falta registrar o estado do item antes da entrega. Ag. Entrega: quem alugou confirma o recebimento registrando o estado do item. Em Andamento: o item está em uso. Ag. Devolução: a devolução foi informada e aguarda conferência. Concluído: o aluguel terminou. Um pedido também pode aparecer como Rejeitado ou Cancelado.',
   },
   {
     pergunta: 'Quando preciso enviar fotos?',
     resposta:
-      'Quem anunciou fotografa o item antes de entregar. Quem alugou fotografa ao receber. Na devolução, a foto é opcional.',
+      'Quem anunciou registra o estado do item antes de entregar; quem alugou registra ao receber e ao devolver. O registro é feito na hora, pela câmera do app: uma foto e, se o anúncio diz que o item liga, tem motor, bateria ou partes móveis, também um vídeo de até 60 segundos, dizendo em voz alta o código que aparece na tela. No chat, "Ver provas" mostra a hora do registro e a impressão digital de cada arquivo. Nos aluguéis antigos, feitos antes desta regra, basta uma foto, e a da devolução é opcional.',
   },
   {
     pergunta: 'Como funciona a devolução?',

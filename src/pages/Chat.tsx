@@ -70,6 +70,9 @@ import {
   FileText,
 } from 'lucide-react';
 import ModalContrato from '../components/ModalContrato';
+import RegistroProvas from '../components/RegistroProvas';
+import ListaProvas from '../components/ListaProvas';
+import type { MomentoProva } from '../lib/evidencias';
 import {
   aceitarContrato,
   buscarContrato,
@@ -77,6 +80,7 @@ import {
   ContratoAluguel,
   MENSAGEM_ERRO_ABRIR,
   ResumoContrato,
+  usaProvasNovas,
 } from '../lib/contrato';
 import ModeracaoChat, { CanalModeracao } from './ModeracaoChat';
 import { avisar, confirmar } from '../lib/dialogo';
@@ -176,6 +180,23 @@ interface ChatProps {
   onOpenItem?: (id: number) => void;
 }
 
+/** Provas obrigatórias (contrato v2 ou maior, RF050): o momento e a mudança de status de cada um. */
+type MomentoObrigatorio = 'entrega' | 'recebimento' | 'devolucao';
+const MOMENTO_DO_MODO: Record<'antes' | 'recebimento' | 'devolucao', MomentoObrigatorio> = {
+  antes: 'entrega',
+  recebimento: 'recebimento',
+  devolucao: 'devolucao',
+};
+const TRANSICAO_DO_MOMENTO: Record<MomentoObrigatorio, { de: string; para: string; erro: string }> = {
+  entrega: { de: 'aprovado', para: 'aguardando_entrega', erro: 'Erro ao registrar a entrega' },
+  recebimento: { de: 'aguardando_entrega', para: 'em_andamento', erro: 'Erro ao confirmar recebimento' },
+  devolucao: { de: 'em_andamento', para: 'aguardando_devolucao', erro: 'Erro ao registrar devolução' },
+};
+/** Status em que qualquer parte pode registrar prova extra (momento livre). */
+const STATUS_PROVA_EXTRA = new Set(['aprovado', 'aguardando_entrega', 'em_andamento', 'aguardando_devolucao']);
+/** Antes do pagamento ainda não há provas. */
+const STATUS_SEM_PROVAS = new Set(['pendente', 'aguardando_pagamento', 'rejeitado']);
+
 const fmtBRL = (v: number) =>
   new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(v);
 const fmtDate = (d: string) =>
@@ -250,6 +271,15 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
   const [uploadingFoto, setUploadingFoto] = useState(false);
   const [fotoError, setFotoError] = useState<string | null>(null);
   const [activeSolForFoto, setActiveSolForFoto] = useState<number | null>(null);
+
+  // Provas (RF050, contrato v2 ou maior): registro de um momento e tela de verificação.
+  const [provasAbertas, setProvasAbertas] = useState<{
+    idsolicitacao: number;
+    momento: MomentoProva;
+    exigeVideo: boolean;
+  } | null>(null);
+  const [listaProvasDe, setListaProvasDe] = useState<number | null>(null);
+  const [abrindoProvas, setAbrindoProvas] = useState<number | null>(null);
 
   // Canal Direto de Moderação (issue #96): separado das solicitações de aluguel
   const [canalModeracao, setCanalModeracao] = useState<CanalModeracao | null>(null);
@@ -977,6 +1007,56 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
     setShowFotoModal(true);
   };
 
+  // Entrega, recebimento e devolução: contrato v2 ou maior usa as provas novas
+  // (RF050); pedido sem contrato ou com contrato v1 abre o modal de foto de sempre.
+  const abrirRegistroEstado = async (mode: 'antes' | 'recebimento' | 'devolucao', sol: Solicitacao) => {
+    const id = sol.idsolicitacao;
+    if (abrindoProvas !== null) return;
+    const resumo = contratos[id];
+    if (!sol.hash_contrato_visto || (resumo && !usaProvasNovas(resumo))) {
+      openFotoModal(mode, id);
+      return;
+    }
+    let exigeVideo = Boolean(resumo?.exige_video);
+    if (!resumo) {
+      // Resumo não carregou: lê o contrato antes de escolher (nunca chuta a versão).
+      setAbrindoProvas(id);
+      setActionError(null);
+      const contrato = await lerContrato(id);
+      setAbrindoProvas(null);
+      if (!contrato) return;
+      if (!usaProvasNovas(contrato)) {
+        openFotoModal(mode, id);
+        return;
+      }
+      exigeVideo = Boolean(contrato.exige_video);
+    }
+    setActionError(null);
+    setProvasAbertas({ idsolicitacao: id, momento: MOMENTO_DO_MODO[mode], exigeVideo });
+  };
+
+  // Provas do momento registradas: a mesma mudança de status de hoje, sem foto_*_url.
+  const concluirProvas = async () => {
+    if (!provasAbertas) return;
+    const { idsolicitacao: id, momento } = provasAbertas;
+    setProvasAbertas(null);
+    const transicao = TRANSICAO_DO_MOMENTO[momento as MomentoObrigatorio];
+    if (!transicao) return;
+    setResponding(id);
+    setActionError(null);
+    const { error } = await supabase
+      .from('solicitacao_aluguel')
+      .update({ status: transicao.para })
+      .eq('idsolicitacao', id)
+      .eq('status', transicao.de);
+    if (error) {
+      setActionError(`${transicao.erro}: ${error.message}`);
+    } else {
+      applyStatus(id, transicao.para);
+    }
+    setResponding(null);
+  };
+
   const closeFotoModal = () => {
     setShowFotoModal(false);
     setFotoFile(null);
@@ -1348,6 +1428,10 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
               };
               const isTerminal = STATUS_TERMINAIS.has(sol.status);
               const checkoutUrl = checkoutLinks[sol.idsolicitacao];
+              const resumoContrato = contratos[sol.idsolicitacao];
+              const provasNovas = usaProvasNovas(resumoContrato);
+              const comVideo = provasNovas && Boolean(resumoContrato?.exige_video);
+              const abrindoEste = abrindoProvas === sol.idsolicitacao;
 
               return (
                 <div
@@ -1424,6 +1508,36 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
                         <FileText className="w-3.5 h-3.5" />
                         {abrindoContrato === sol.idsolicitacao ? 'Abrindo...' : 'Ver contrato'}
                       </button>
+                    </div>
+                  )}
+
+                  {/* Provas (RF050): só em contrato v2 ou maior, depois do pagamento */}
+                  {!sol.eh_moderacao && provasNovas && !STATUS_SEM_PROVAS.has(sol.status) && (
+                    <div className="mx-4 mb-3 flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setListaProvasDe(sol.idsolicitacao)}
+                        className="flex-1 py-2 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-100 rounded-xl transition flex items-center justify-center gap-1.5"
+                      >
+                        <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                        Ver provas
+                      </button>
+                      {STATUS_PROVA_EXTRA.has(sol.status) && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setProvasAbertas({
+                              idsolicitacao: sol.idsolicitacao,
+                              momento: 'livre',
+                              exigeVideo: Boolean(resumoContrato?.exige_video),
+                            })
+                          }
+                          className="flex-1 py-2 text-xs font-semibold text-gray-700 bg-white hover:bg-gray-50 border border-gray-200 rounded-xl transition flex items-center justify-center gap-1.5"
+                        >
+                          <Camera className="w-3.5 h-3.5" aria-hidden="true" />
+                          Registrar prova extra
+                        </button>
+                      )}
                     </div>
                   )}
 
@@ -1619,13 +1733,17 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
                         <div className="space-y-2">
                           <p className="text-xs text-blue-700 font-medium bg-blue-50 py-2 px-3 rounded-lg flex items-center gap-1.5">
                             <CheckCircle className="w-3.5 h-3.5 flex-shrink-0" />
-                            Pagamento confirmado! Registre o estado atual do item antes da entrega.
+                            {provasNovas
+                              ? `Pagamento confirmado! Antes da entrega, registre o estado do item com a câmera do app (foto${comVideo ? ' e vídeo' : ''}).`
+                              : 'Pagamento confirmado! Registre o estado atual do item antes da entrega.'}
                           </p>
                           <button
-                            onClick={() => openFotoModal('antes', sol.idsolicitacao)}
-                            className="w-full py-2.5 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-xl transition flex items-center justify-center gap-2"
+                            onClick={() => abrirRegistroEstado('antes', sol)}
+                            disabled={abrindoEste}
+                            className="w-full py-2.5 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-xl transition flex items-center justify-center gap-2 disabled:opacity-50"
                           >
-                            <Camera className="w-4 h-4" /> Fotografar Estado do Item
+                            <Camera className="w-4 h-4" />{' '}
+                            {abrindoEste ? 'Abrindo...' : provasNovas ? 'Registrar provas da entrega' : 'Fotografar Estado do Item'}
                           </button>
                           <button
                             onClick={() => handleCancelar(sol)}
@@ -1690,13 +1808,16 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
                             </div>
                           )}
                           <p className="text-xs text-blue-700 font-medium bg-blue-50 py-2 px-3 rounded-lg">
-                            O locador preparou o item. Confirme o recebimento com uma foto.
+                            {provasNovas
+                              ? `O locador registrou o estado do item. Ao receber, confirme o recebimento registrando o estado do item com a câmera do app (foto${comVideo ? ' e vídeo' : ''}).`
+                              : 'O locador preparou o item. Confirme o recebimento com uma foto.'}
                           </p>
                           <button
-                            onClick={() => openFotoModal('recebimento', sol.idsolicitacao)}
-                            className="w-full py-2.5 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-xl transition flex items-center justify-center gap-2"
+                            onClick={() => abrirRegistroEstado('recebimento', sol)}
+                            disabled={abrindoEste}
+                            className="w-full py-2.5 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-xl transition flex items-center justify-center gap-2 disabled:opacity-50"
                           >
-                            <Camera className="w-4 h-4" /> Confirmar Recebimento
+                            <Camera className="w-4 h-4" /> {abrindoEste ? 'Abrindo...' : 'Confirmar Recebimento'}
                           </button>
                           <p className="text-xs text-gray-500 text-center">
                             Se o item não for entregue, peça ao locador para cancelar. Nesta etapa o
@@ -1749,11 +1870,11 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
                             Item em uso. Devolução prevista para {fmtDate(sol.data_fim_prevista)}.
                           </p>
                           <button
-                            onClick={() => openFotoModal('devolucao', sol.idsolicitacao)}
-                            disabled={isResponding}
+                            onClick={() => abrirRegistroEstado('devolucao', sol)}
+                            disabled={isResponding || abrindoEste}
                             className="w-full py-2.5 text-sm font-semibold text-white bg-green-600 hover:bg-green-700 rounded-xl transition disabled:opacity-50 flex items-center justify-center gap-2"
                           >
-                            ↩ Informar Devolução
+                            {abrindoEste ? 'Abrindo...' : '↩ Informar Devolução'}
                           </button>
                         </div>
                       )}
@@ -2161,6 +2282,31 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
             valorReposicao={fmtBRL(contratoAberto.contrato.valor_reposicao_centavos / 100)}
             enviando={enviandoContrato}
             erro={erroContrato}
+          />
+        )}
+
+        {/* Provas (RF050): registro de um momento ou prova extra */}
+        {provasAbertas && profile?.id && (
+          <RegistroProvas
+            key={`${provasAbertas.idsolicitacao}-${provasAbertas.momento}`}
+            idsolicitacao={provasAbertas.idsolicitacao}
+            momento={provasAbertas.momento}
+            autor={profile.id}
+            exigeVideo={provasAbertas.exigeVideo}
+            onConcluido={provasAbertas.momento === 'livre' ? () => undefined : concluirProvas}
+            onFechar={() => setProvasAbertas(null)}
+          />
+        )}
+
+        {/* Tela de verificação das provas do aluguel */}
+        {listaProvasDe !== null && (
+          <ListaProvas
+            idsolicitacao={listaProvasDe}
+            autores={{
+              ...(profile?.id ? { [profile.id]: profile.fullName || 'Você' } : {}),
+              [selectedConversa.otherId]: otherUser?.fullName || 'Usuário',
+            }}
+            onFechar={() => setListaProvasDe(null)}
           />
         )}
       </div>
