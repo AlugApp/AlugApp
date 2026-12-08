@@ -6,6 +6,7 @@ export interface CriarPagamentoResponse {
   checkout_url: string;
   external_reference?: string;
   metodo_escolhido?: string;
+  valor_anuncio_centavos?: number;
   valor_locador_centavos?: number;
   taxa_alugapp_centavos?: number;
   taxa_gateway_estimada_centavos?: number;
@@ -29,9 +30,15 @@ export interface TarifaPagamentoConfig {
 }
 
 export interface CalculoSplitPagamento {
+  /** Valor do anúncio (o valor combinado no pedido). */
+  valorAnuncioCentavos: number;
+  /** O que cai na conta do locador: valor do anúncio menos a taxa do AlugApp. */
   valorLocadorCentavos: number;
+  /** Taxa do AlugApp, descontada do locador (vai no `marketplace_fee`). */
   taxaAlugappCentavos: number;
+  /** Tarifa do Mercado Pago somada ao total que o locatário paga. */
   taxaGatewayEstimadaCentavos: number;
+  /** Total que o locatário paga: valor do anúncio + tarifa do Pix ou do cartão. */
   valorTotalCentavos: number;
 }
 
@@ -92,20 +99,41 @@ export function formatarCentavosBRL(centavos: number): string {
   return `R$ ${(Number(centavos || 0) / 100).toFixed(2).replace('.', ',')}`;
 }
 
+/** Taxa padrão do AlugApp (10%) em basis points, usada quando a tabela de tarifas não carrega. */
+export const ALIQUOTA_PLATAFORMA_PADRAO_BPS = 1000;
+
 /**
- * Calcula gross-up em centavos inteiros garantindo valor líquido exato ao locador:
- * 1) Taxa AlugApp (10% sobre B) = round(B * aliquotaPlataformaBps / 10000)
- * 2) Total cobrado = ceil((B + F_app + K_fix) * 10000 / (10000 - aliquotaGatewayBps))
+ * Quanto o locador recebe de um aluguel: a taxa do AlugApp sai do valor dele.
+ * taxa = round(B * aliquota / 10000); recebe = B - taxa.
+ */
+export function calcularRecebimentoLocador(
+  valorAnuncioCentavos: number,
+  aliquotaPlataformaBps: number = ALIQUOTA_PLATAFORMA_PADRAO_BPS
+): { taxaAlugappCentavos: number; valorLocadorCentavos: number } {
+  const base = Math.max(0, Math.round(Number(valorAnuncioCentavos) || 0));
+  const bps = Number(aliquotaPlataformaBps);
+  const taxaAlugappCentavos = Math.round((base * (Number.isFinite(bps) ? bps : 0)) / 10000);
+  return { taxaAlugappCentavos, valorLocadorCentavos: base - taxaAlugappCentavos };
+}
+
+/**
+ * Regra de valores em centavos inteiros (a mesma de `calcularSplitServerCentavos`
+ * em `supabase/functions/_shared/mp.ts`):
+ * 1) Taxa do AlugApp = round(B * aliquotaPlataformaBps / 10000). Sai do locador (`marketplace_fee`).
+ * 2) Total pago pelo locatário = ceil((B + tarifaFixa) * 10000 / (10000 - aliquotaGatewayBps)).
+ *    O Mercado Pago desconta a tarifa dele do vendedor; arredondar para cima garante que
+ *    sobra pelo menos B antes da taxa do AlugApp.
+ * 3) O locador recebe B - taxa do AlugApp.
  */
 export function calcularSplitPagamento(
-  valorLocadorCentavos: number,
+  valorAnuncioCentavos: number,
   tarifa: {
     aliquotaPlataformaBps: number;
     aliquotaGatewayBps: number;
     tarifaFixaCentavos?: number;
   }
 ): CalculoSplitPagamento {
-  if (!Number.isInteger(valorLocadorCentavos) || valorLocadorCentavos <= 0) {
+  if (!Number.isInteger(valorAnuncioCentavos) || valorAnuncioCentavos <= 0) {
     throw new Error('Valor base do aluguel inválido.');
   }
   const pBps = Number(tarifa.aliquotaPlataformaBps);
@@ -119,14 +147,15 @@ export function calcularSplitPagamento(
     throw new Error('Alíquota do gateway inválida.');
   }
 
-  const taxaAlugappCentavos = Math.round((valorLocadorCentavos * pBps) / 10000);
-  const denominador = 10000 - gBps;
-  const numerador = (valorLocadorCentavos + taxaAlugappCentavos + fixa) * 10000;
-  const valorTotalCentavos = Math.ceil(numerador / denominador);
-  const taxaGatewayEstimadaCentavos =
-    valorTotalCentavos - valorLocadorCentavos - taxaAlugappCentavos;
+  const { taxaAlugappCentavos, valorLocadorCentavos } = calcularRecebimentoLocador(
+    valorAnuncioCentavos,
+    pBps
+  );
+  const valorTotalCentavos = Math.ceil(((valorAnuncioCentavos + fixa) * 10000) / (10000 - gBps));
+  const taxaGatewayEstimadaCentavos = valorTotalCentavos - valorAnuncioCentavos;
 
   return {
+    valorAnuncioCentavos,
     valorLocadorCentavos,
     taxaAlugappCentavos,
     taxaGatewayEstimadaCentavos,
@@ -134,13 +163,31 @@ export function calcularSplitPagamento(
   };
 }
 
+/**
+ * Texto para o locador: a taxa do AlugApp sai do valor que ele recebe, com um exemplo.
+ * Padrão: "Taxa do AlugApp: 10% de cada aluguel, descontada do valor que você recebe.
+ * Num aluguel de R$ 10,00 você recebe R$ 9,00."
+ */
+export function textoTaxaAlugappLocador(
+  exemploCentavos = 1000,
+  aliquotaPlataformaBps: number = ALIQUOTA_PLATAFORMA_PADRAO_BPS,
+  rotuloExemplo = 'Num aluguel de'
+): string {
+  const base = Number.isInteger(exemploCentavos) && exemploCentavos > 0 ? exemploCentavos : 1000;
+  const { valorLocadorCentavos } = calcularRecebimentoLocador(base, aliquotaPlataformaBps);
+  return (
+    `Taxa do AlugApp: ${formatarPercentualBps(aliquotaPlataformaBps)} de cada aluguel, descontada do valor que você recebe. ` +
+    `${rotuloExemplo} ${formatarCentavosBRL(base)} você recebe ${formatarCentavosBRL(valorLocadorCentavos)}.`
+  );
+}
+
 /** Gera as opções ativas de pagamento ordenadas para exibição transparente ao locatário. */
 export function calcularOpcoesPagamento(
-  valorLocadorCentavos: number,
+  valorAnuncioCentavos: number,
   tarifas: readonly TarifaPagamentoConfig[],
   opcoesCartao?: { permiteParcelamento?: boolean; maxParcelas?: number }
 ): OpcaoPagamentoCalculada[] {
-  if (!Number.isInteger(valorLocadorCentavos) || valorLocadorCentavos <= 0) return [];
+  if (!Number.isInteger(valorAnuncioCentavos) || valorAnuncioCentavos <= 0) return [];
   const permite = Boolean(opcoesCartao?.permiteParcelamento);
   const maxParcelas = Math.min(12, Math.max(1, Number(opcoesCartao?.maxParcelas ?? 1)));
 
@@ -148,7 +195,7 @@ export function calcularOpcoesPagamento(
     .filter((t) => t.ativo)
     .sort((a, b) => a.ordem - b.ordem)
     .map((t) => {
-      const split = calcularSplitPagamento(valorLocadorCentavos, {
+      const split = calcularSplitPagamento(valorAnuncioCentavos, {
         aliquotaPlataformaBps: t.aliquota_plataforma_bps,
         aliquotaGatewayBps: t.aliquota_gateway_bps,
         tarifaFixaCentavos: t.tarifa_fixa_centavos,
