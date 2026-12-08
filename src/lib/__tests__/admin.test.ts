@@ -276,7 +276,7 @@ describe('Exclusão pelo Admin com contrato guardado (RF049)', () => {
     const anonimizada = await deleteUserAccount({ id: 5, email: 'x@y.com', fullName: 'Ana' });
     expect(anonimizada).toEqual({
       success: true,
-      message: 'Conta de Ana anonimizada: há contratos guardados por 5 anos.',
+      message: 'Conta de Ana anonimizada: há contratos guardados por 5 anos depois do fim do aluguel.',
     });
     expect(supabase.rpc).toHaveBeenCalledWith('admin_delete_user', { p_iduser: 5 });
 
@@ -295,5 +295,17 @@ describe('Exclusão pelo Admin com contrato guardado (RF049)', () => {
     (supabase.rpc as jest.Mock).mockResolvedValueOnce({ data: 'excluido', error: null });
     const removido = await forceDeleteItem(9);
     expect(removido).toEqual({ success: true, message: 'Anúncio removido com sucesso pela moderação.' });
+
+    // Servidor ainda sem 20261218 devolve true: mensagens de antes.
+    (supabase.rpc as jest.Mock).mockResolvedValueOnce({ data: true, error: null });
+    expect(await deleteUserAccount({ id: 5, email: 'x@y.com', fullName: 'Ana' })).toEqual({
+      success: true,
+      message: 'Conta de Ana excluída definitivamente.',
+    });
+    (supabase.rpc as jest.Mock).mockResolvedValueOnce({ data: true, error: null });
+    expect(await forceDeleteItem(9)).toEqual({
+      success: true,
+      message: 'Anúncio removido com sucesso pela moderação.',
+    });
   });
 });

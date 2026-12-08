@@ -8,10 +8,11 @@
 --     script; o administrador é simulado pelo JWT de um deles.
 -- O script só cria e altera linhas próprias: usuários de teste (auth.users e
 -- users, e-mail @exemplo.invalid, CPF válido gerado aqui), conta Mercado Pago
--- fictícia, anúncios, pedidos e um modelo de contrato de teste. Nenhuma linha
--- que já existe é alterada. Cada seção roda dentro de um sub-bloco que termina
--- com errcode 'P0001' e é desfeito, então nada fica gravado, mesmo que algo
--- falhe. Pode rodar em produção.
+-- fictícia, anúncios, pedidos, um modelo de contrato e, na seção 4,
+-- transação, pagamento, mensagens, notificação e sessão de login de teste.
+-- Nenhuma linha que já existe é alterada. Cada seção roda dentro de um
+-- sub-bloco que termina com errcode 'P0001' e é desfeito, então nada fica
+-- gravado, mesmo que algo falhe. Pode rodar em produção.
 -- Resultado: tabela com uma linha por teste (OK / FALHOU), na ordem das seções.
 -- Cada seção termina com a linha "Seção N executada até o fim" (esperado ok).
 -- Se a seção parou no meio, essa linha traz o erro; se a linha nem existir, o
@@ -23,7 +24,8 @@
 --   2. Anúncio protegido: reposição, diária de atraso, vídeo e aviso sem
 --      caução (20261216_anuncio_protecao)
 --   3. Contrato do aluguel (20261217_contrato_aluguel)
---   4. Guarda e exclusão: conta com contrato é anonimizada, não apagada
+--   4. Guarda e exclusão: conta com contrato é anonimizada, não apagada;
+--      aluguel em andamento impede a exclusão
 --      (20261218_guarda_exclusao)
 -- =============================================================================
 
@@ -1375,13 +1377,16 @@ end $$;
 -- ============================================================================
 -- 4. Guarda e exclusão
 -- ============================================================================
--- Usuários A (locador, com CPF), B (locatário, com CPF), C (administrador
--- simulado pelo JWT, sem CPF), D e E (sem contrato, sem CPF), conta Mercado
--- Pago fictícia de A, um anúncio de A e um de D, um pedido de B com contrato,
--- pago (com o anexo), e uma mensagem do chat desse aluguel: tudo criado aqui e
--- desfeito no fim. Cada exclusão roda num sub-bloco desfeito, então uma não
--- interfere na outra. As mensagens esperadas são cópias das da migration
--- 20261218.
+-- Usuários (todos com CPF, como em produção): A (locador), B (locatário), C
+-- (administrador simulado pelo JWT), D e E (sem contrato), F (locador) e G
+-- (locatário) de um pedido pendente sem contrato, e H, perfil sem conta de
+-- login (auth_id nulo). Conta Mercado Pago fictícia de A, anúncios de A, D e
+-- F, um pedido de B com contrato, pago (com o anexo) e concluído, com mensagem
+-- do chat, mensagem do chat antigo, transação, pagamento, notificação e
+-- sessão de login de teste: tudo criado aqui e desfeito no fim. Cada exclusão
+-- roda num sub-bloco desfeito, então uma não interfere na outra. As mensagens
+-- esperadas são cópias das da migration 20261218 (e de 20261213, para a conta
+-- bloqueada).
 do $$
 declare
   a_id bigint; a_auth uuid; a_email text; a_cpf text;
@@ -1389,19 +1394,27 @@ declare
   c_id bigint; c_auth uuid; c_email text; c_cpf text;
   d_id bigint; d_auth uuid; d_email text; d_cpf text;
   e_id bigint; e_auth uuid; e_email text; e_cpf text;
+  f_id bigint; f_auth uuid; f_email text; f_cpf text;
+  g_id bigint; g_auth uuid; g_email text; g_cpf text;
+  h_id bigint;
   v_cat integer;
-  v_item integer; v_item_d integer;
+  v_item integer; v_item_d integer; v_item_f integer;
   v_ini date; v_fim date;
   v_prev jsonb;
-  v_sol integer;
+  v_sol integer; v_trans integer;
   v_hash_a text; v_hash_b text;
+  v_n_chat bigint; v_n_pag bigint; v_n_trans bigint;
+  v_cols text; v_vals text;
   v_ret text;
   v_esperado text;
   v_txt text;
   r text[] := '{}';
-  m_acesso  constant text := 'Acesso restrito a administradores';
-  m_campo   constant text := 'Não é permitido alterar anonimizado_em do perfil';
-  m_removida constant text := 'Esta conta foi removida e não pode ser alterada.';
+  m_acesso      constant text := 'Acesso restrito a administradores';
+  m_campo       constant text := 'Não é permitido alterar anonimizado_em do perfil';
+  m_bloqueada   constant text := 'Sua conta está bloqueada. Fale com o suporte do AlugApp.';
+  m_desbloqueio constant text := 'Esta conta foi removida e não pode ser desbloqueada.';
+  m_ativo       constant text := 'Você tem um aluguel em andamento. Conclua ou cancele antes de excluir a conta.';
+  m_ativo_admin constant text := 'Esta conta tem aluguel em andamento. Conclua ou cancele antes de excluir.';
 begin
   select c.idcategoria into v_cat
   from public.categoria c
@@ -1420,16 +1433,24 @@ begin
     perform set_config('request.jwt.claims', '', false);
     perform set_config('request.jwt.claim.sub', '', false);
 
-    select * into a_id, a_auth, a_email, a_cpf
-    from pg_temp.teste_criar_usuario('Ana Teste Guarda', true);
-    select * into b_id, b_auth, b_email, b_cpf
-    from pg_temp.teste_criar_usuario('Bruno Teste Guarda', true);
-    select * into c_id, c_auth, c_email, c_cpf
-    from pg_temp.teste_criar_usuario('Carla Teste Guarda', false);
-    select * into d_id, d_auth, d_email, d_cpf
-    from pg_temp.teste_criar_usuario('Davi Teste Guarda', false);
-    select * into e_id, e_auth, e_email, e_cpf
-    from pg_temp.teste_criar_usuario('Elisa Teste Guarda', false);
+    select * into a_id, a_auth, a_email, a_cpf from pg_temp.teste_criar_usuario('Ana Teste Guarda', true);
+    select * into b_id, b_auth, b_email, b_cpf from pg_temp.teste_criar_usuario('Bruno Teste Guarda', true);
+    select * into c_id, c_auth, c_email, c_cpf from pg_temp.teste_criar_usuario('Carla Teste Guarda', true);
+    select * into d_id, d_auth, d_email, d_cpf from pg_temp.teste_criar_usuario('Davi Teste Guarda', true);
+    select * into e_id, e_auth, e_email, e_cpf from pg_temp.teste_criar_usuario('Elisa Teste Guarda', true);
+    select * into f_id, f_auth, f_email, f_cpf from pg_temp.teste_criar_usuario('Fábio Teste Guarda', true);
+    select * into g_id, g_auth, g_email, g_cpf from pg_temp.teste_criar_usuario('Gabi Teste Guarda', true);
+
+    -- H: perfil sem conta de login.
+    insert into public.users (auth_id, "fullName", email, cpf, "birthDate", phone, gender,
+                              created_at, is_banned)
+    values (null, 'Hugo Teste Guarda',
+            'teste.base.legal.h' || replace(gen_random_uuid()::text, '-', '') || '@exemplo.invalid',
+            pg_temp.teste_cpf_livre(), date '1990-01-01',
+            '(00) 9' || lpad((floor(random() * 10000))::int::text, 4, '0')
+              || '-' || lpad((floor(random() * 10000))::int::text, 4, '0'),
+            'other', now(), false)
+    returning id into h_id;
 
     insert into privado.contas_recebedor (idusuario, gateway, external_account_id, status)
     values (a_id, 'mercadopago', 'teste-guarda-' || a_id, 'ativa');
@@ -1443,7 +1464,16 @@ begin
     values ('Item sem contrato teste guarda', 'teste', v_cat, 25, d_auth, 'Novo', true)
     returning iditem into v_item_d;
 
-    -- B pede o aluguel (o contrato nasce no pedido).
+    insert into public.item (nome, descricao, idcategoria, valor_aluguel_diario, idlocador, estado, disponivel)
+    values ('Item com pedido pendente teste guarda', 'teste', v_cat, 25, f_auth, 'Novo', true)
+    returning iditem into v_item_f;
+
+    -- Pedido pendente de G no anúncio de F, gravado pelo servidor (sem contrato).
+    insert into public.solicitacao_aluguel (iditem, idlocador, idlocatario, data_inicio_prevista,
+                                            data_fim_prevista, valor_total_previsto, status)
+    values (v_item_f, f_id, g_id, v_ini, v_fim, 75, 'pendente');
+
+    -- B pede o aluguel de A (o contrato nasce no pedido).
     perform set_config('request.jwt.claims',
       json_build_object('sub', b_auth, 'role', 'authenticated', 'email', b_email)::text, false);
     perform set_config('request.jwt.claim.sub', b_auth::text, false);
@@ -1455,13 +1485,74 @@ begin
     values (v_item, a_id, b_id, v_ini, v_fim, 75, 'pendente', v_prev ->> 'hash')
     returning idsolicitacao into v_sol;
 
-    -- Servidor confirma o pagamento (gera o anexo) e grava uma mensagem do chat.
+    -- Servidor: pagamento aprovado (gera o anexo), aluguel concluído (conta sem
+    -- aluguel em andamento) e mensagem do chat.
     reset role;
     perform set_config('request.jwt.claims', '', false);
     perform set_config('request.jwt.claim.sub', '', false);
     update public.solicitacao_aluguel set status = 'aprovado' where idsolicitacao = v_sol;
+    update public.solicitacao_aluguel set status = 'concluido' where idsolicitacao = v_sol;
     insert into public.mensagem (idsolicitacao, idremetente, conteudo)
     values (v_sol, b_id, 'Mensagem de teste da guarda');
+
+    -- Registros que a anonimização não pode apagar e dados que ela apaga. Cada
+    -- um num sub-bloco: se a tabela tiver outras colunas obrigatórias, só a
+    -- linha "Criar ..." falha e o resto roda.
+    begin
+      insert into public.transacao_aluguel (idsolicitacao, iditem, idlocador, idlocatario,
+                                            external_reference, valor_esperado_centavos, valor_locador_centavos,
+                                            moeda, status_pagamento, data_inicio_real, data_fim_real, valor_final)
+      values (v_sol, v_item, a_id, b_id, 'teste-guarda-' || v_sol, 7500, 7500,
+              'BRL', 'pendente', v_ini, v_fim, 75)
+      returning idtransacao into v_trans;
+      insert into public.pagamento (idtransacao, idsolicitacao, idlocatario, mp_payment_id, gateway,
+                                    valor_locador_centavos, taxa_alugapp_centavos, taxa_gateway_estimada_centavos,
+                                    status_mp, valor_centavos, valor_reembolsado_centavos, moeda, live_mode,
+                                    duplicidade_detectada, divergencia_detectada, pago_em, atualizado_em)
+      values (v_trans, v_sol, b_id, 'teste-guarda-' || v_sol, 'mercadopago',
+              7500, 0, 0, 'approved', 7500, 0, 'BRL', false, false, false, now(), now());
+      r := r || array['servidor', 'Criar transação e pagamento de teste do aluguel', 'criados', 'criados'];
+    exception when others then
+      r := r || array['servidor', 'Criar transação e pagamento de teste do aluguel', 'criados', 'erro: ' || sqlerrm];
+    end;
+
+    -- mensagem_chat é a tabela antiga, sem migration que a crie: grava só as
+    -- colunas que existirem entre as conhecidas.
+    begin
+      select string_agg(quote_ident(c.column_name), ', ' order by c.column_name),
+             string_agg(case c.column_name
+                          when 'idsolicitacao'  then '$1'
+                          when 'idremetente'    then '$2'
+                          when 'iddestinatario' then '$3'
+                          else '$4' end, ', ' order by c.column_name)
+        into v_cols, v_vals
+      from information_schema.columns c
+      where c.table_schema = 'public'
+        and c.table_name = 'mensagem_chat'
+        and c.column_name in ('idsolicitacao', 'idremetente', 'iddestinatario', 'conteudo', 'mensagem', 'texto');
+      execute format('insert into public.mensagem_chat (%s) values (%s)', v_cols, v_vals)
+        using v_sol, b_id, a_id, 'Mensagem de teste da guarda (chat antigo)';
+      r := r || array['servidor', 'Criar mensagem de teste no chat antigo (mensagem_chat)', 'criada', 'criada'];
+    exception when others then
+      r := r || array['servidor', 'Criar mensagem de teste no chat antigo (mensagem_chat)', 'criada', 'erro: ' || sqlerrm];
+    end;
+
+    begin
+      insert into public.notificacoes_app (idusuario, idsolicitacao, tipo, titulo, mensagem)
+      values (a_id, v_sol, 'teste', 'Teste da guarda', 'Notificação de teste da guarda');
+      insert into auth.sessions (id, user_id, created_at, updated_at)
+      values (gen_random_uuid(), a_auth, now(), now());
+      r := r || array['servidor', 'Criar notificação e sessão de login de teste de A', 'criadas', 'criadas'];
+    exception when others then
+      r := r || array['servidor', 'Criar notificação e sessão de login de teste de A', 'criadas', 'erro: ' || sqlerrm];
+    end;
+
+    select count(*) into v_n_chat
+    from public.mensagem_chat x
+    where (x.idremetente = b_id and x.iddestinatario = a_id)
+       or (x.idremetente = a_id and x.iddestinatario = b_id);
+    select count(*) into v_n_pag   from public.pagamento         where idsolicitacao = v_sol;
+    select count(*) into v_n_trans from public.transacao_aluguel where idsolicitacao = v_sol;
 
     select u.cpf_hash into v_hash_a from public.users u where u.id = a_id;
     select u.cpf_hash into v_hash_b from public.users u where u.id = b_id;
@@ -1544,7 +1635,8 @@ begin
     end;
 
     -- ------------------------------------- Admin exclui A (com contrato): anonimiza
-    v_esperado := 'anonimizado / Usuário removido / e-mail nulo / CPF nulo / cpf_hash mantido / com data';
+    v_esperado := 'anonimizado / Usuário removido / e-mail marcador / telefone marcador / gênero vazio'
+                  || ' / nascimento 1900-01-01 / CPF vazio / cpf_hash mantido / endereço limpo / banido / com data';
     begin
       begin
         v_ret := public.admin_delete_user(a_id);
@@ -1552,10 +1644,20 @@ begin
         reset role;
         select coalesce(v_ret, '(nulo)')
                || ' / ' || coalesce(u."fullName", '(nulo)')
-               || ' / ' || case when u.email is null then 'e-mail nulo' else 'e-mail mantido' end
-               || ' / ' || case when u.cpf is null then 'CPF nulo' else 'CPF mantido' end
+               || ' / ' || case when u.email = 'removido.' || replace(a_auth::text, '-', '') || '@anonimizado.invalid'
+                                then 'e-mail marcador' else 'e-mail: ' || coalesce(u.email, '(nulo)') end
+               || ' / ' || case when u.phone = 'removido-' || a_id then 'telefone marcador'
+                                else 'telefone: ' || coalesce(u.phone, '(nulo)') end
+               || ' / ' || case when u.gender = '' then 'gênero vazio' else 'gênero: ' || coalesce(u.gender, '(nulo)') end
+               || ' / ' || case when u."birthDate" = date '1900-01-01' then 'nascimento 1900-01-01'
+                                else 'nascimento mantido' end
+               || ' / ' || case when u.cpf = '' then 'CPF vazio' else 'CPF mantido' end
                || ' / ' || case when u.cpf_hash is not distinct from v_hash_a and v_hash_a is not null
                                 then 'cpf_hash mantido' else 'cpf_hash mudou' end
+               || ' / ' || case when num_nonnulls(u.avatar_url, u.cep, u.rua, u.numero, u.complemento,
+                                                  u.bairro, u.cidade, u.estado) = 0
+                                then 'endereço limpo' else 'endereço mantido' end
+               || ' / ' || case when u.is_banned then 'banido' else 'não banido' end
                || ' / ' || case when u.anonimizado_em is null then 'sem data' else 'com data' end
           into v_txt
         from public.users u where u.id = a_id;
@@ -1563,16 +1665,22 @@ begin
                         v_esperado, coalesce(v_txt, '(perfil apagado)')];
 
         select case when au.banned_until > now() + interval '50 years' then 'login bloqueado' else 'login liberado' end
-               || ' / ' || case when au.email like 'removido.%@anonimizado.invalid' then 'e-mail do login trocado'
-                                else 'e-mail do login mantido' end
+               || ' / ' || case when au.email = 'removido.' || replace(a_auth::text, '-', '') || '@anonimizado.invalid'
+                                then 'e-mail do login trocado' else 'e-mail do login mantido' end
                || ' / ' || case when au.phone is null and coalesce(au.raw_user_meta_data, '{}'::jsonb) = '{}'::jsonb
                                 then 'telefone e metadados limpos' else 'telefone ou metadados mantidos' end
+               || ' / ' || case when coalesce(au.encrypted_password, '') = '' and coalesce(au.confirmation_token, '') = ''
+                                     and coalesce(au.recovery_token, '') = ''
+                                then 'senha e tokens vazios' else 'senha ou tokens mantidos' end
                || ' / ' || case when exists (select 1 from auth.identities i where i.user_id = a_auth)
                                 then 'com identidades' else 'sem identidades' end
+               || ' / ' || case when exists (select 1 from auth.sessions s where s.user_id = a_auth)
+                                then 'com sessões' else 'sem sessões' end
           into v_txt
         from auth.users au where au.id = a_auth;
         r := r || array['admin (simulado em C)', 'Excluir A (com contrato): conta de login',
-                        'login bloqueado / e-mail do login trocado / telefone e metadados limpos / sem identidades',
+                        'login bloqueado / e-mail do login trocado / telefone e metadados limpos'
+                        || ' / senha e tokens vazios / sem identidades / sem sessões',
                         coalesce(v_txt, '(conta de login apagada)')];
 
         select case when exists (select 1 from public.solicitacao_aluguel s where s.idsolicitacao = v_sol)
@@ -1587,26 +1695,59 @@ begin
                                 then 'anexo completo com o CPF de A' else 'anexo completo sem o CPF de A' end
                || ' / ' || case when exists (select 1 from public.mensagem m where m.idsolicitacao = v_sol)
                                 then 'mensagem mantida' else 'mensagem apagada' end
+               || ' / ' || case
+                             when (select count(*) from public.mensagem_chat x
+                                    where (x.idremetente = b_id and x.iddestinatario = a_id)
+                                       or (x.idremetente = a_id and x.iddestinatario = b_id)) = v_n_chat
+                              and (select count(*) from public.pagamento x where x.idsolicitacao = v_sol) = v_n_pag
+                              and (select count(*) from public.transacao_aluguel x where x.idsolicitacao = v_sol) = v_n_trans
+                              and least(v_n_chat, v_n_pag, v_n_trans) > 0
+                               then 'mensagem_chat, pagamento e transação mantidos'
+                             when (select count(*) from public.mensagem_chat x
+                                    where (x.idremetente = b_id and x.iddestinatario = a_id)
+                                       or (x.idremetente = a_id and x.iddestinatario = b_id)) = v_n_chat
+                              and (select count(*) from public.pagamento x where x.idsolicitacao = v_sol) = v_n_pag
+                              and (select count(*) from public.transacao_aluguel x where x.idsolicitacao = v_sol) = v_n_trans
+                               then 'mesmas contagens, mas faltou linha de teste'
+                             else 'mensagem_chat, pagamento ou transação apagados' end
                || ' / ' || case when exists (select 1 from public.item i where i.iditem = v_item and i.excluido_em is not null)
                                 then 'anúncio fora do ar' else 'anúncio no ar ou apagado' end
+               || ' / ' || case when exists (select 1 from public.notificacoes_app n where n.idusuario = a_id)
+                                     or exists (select 1 from public.notificacao n where n.idusuario = a_id)
+                                then 'com notificações' else 'notificações apagadas' end
                || ' / ' || case when exists (select 1 from public.admin_audit_logs l
                                              where l.acao = 'anonymize_user' and l.alvo = 'Usuário #' || a_id)
                                 then 'auditoria só com o id' else 'sem auditoria' end
           into v_txt;
         r := r || array['admin (simulado em C)', 'Excluir A (com contrato): registros do aluguel guardados',
                         'pedido mantido / contrato mantido / anexo completo com o CPF de A / mensagem mantida'
-                        || ' / anúncio fora do ar / auditoria só com o id', v_txt];
+                        || ' / mensagem_chat, pagamento e transação mantidos / anúncio fora do ar'
+                        || ' / notificações apagadas / auditoria só com o id', v_txt];
 
-        -- A, ainda com o JWT antigo, tenta preencher o perfil de novo.
+        -- O Admin tenta desbanir a conta anonimizada pelo painel.
+        perform set_config('request.jwt.claims',
+          json_build_object('sub', c_auth, 'role', 'authenticated', 'email', c_email,
+                            'app_metadata', json_build_object('role', 'admin'))::text, false);
+        perform set_config('request.jwt.claim.sub', c_auth::text, false);
+        set role authenticated;
+        begin
+          perform public.admin_definir_banimento(a_id, false);
+          r := r || array['admin (simulado em C)', 'Desbanir a conta anonimizada', m_desbloqueio, 'desbaniu'];
+        exception when others then
+          r := r || array['admin (simulado em C)', 'Desbanir a conta anonimizada', m_desbloqueio, sqlerrm];
+        end;
+
+        -- A, ainda com o JWT antigo, tenta preencher o perfil de novo (a conta
+        -- banida para no gatilho de banimento, antes do da anonimização).
         perform set_config('request.jwt.claims',
           json_build_object('sub', a_auth, 'role', 'authenticated', 'email', a_email)::text, false);
         perform set_config('request.jwt.claim.sub', a_auth::text, false);
         set role authenticated;
         begin
-          update public.users set phone = '(61) 90000-0000' where id = a_id;
-          r := r || array['usuário A (anonimizado)', 'Alterar o perfil anonimizado', m_removida, 'alterou'];
+          update public.users set "fullName" = 'Ana de volta' where id = a_id;
+          r := r || array['usuário A (anonimizado)', 'Alterar o perfil anonimizado', m_bloqueada, 'alterou'];
         exception when others then
-          r := r || array['usuário A (anonimizado)', 'Alterar o perfil anonimizado', m_removida, sqlerrm];
+          r := r || array['usuário A (anonimizado)', 'Alterar o perfil anonimizado', m_bloqueada, sqlerrm];
         end;
 
         raise exception using errcode = 'P0001', message = 'fim';
@@ -1713,10 +1854,41 @@ begin
                       'excluido / perfil apagado / anúncio apagado', sqlerrm];
     end;
 
+    -- ------------------------- aluguel em andamento: a exclusão é recusada
+    begin
+      begin
+        perform set_config('request.jwt.claims',
+          json_build_object('sub', c_auth, 'role', 'authenticated', 'email', c_email,
+                            'app_metadata', json_build_object('role', 'admin'))::text, false);
+        perform set_config('request.jwt.claim.sub', c_auth::text, false);
+        set role authenticated;
+
+        v_ret := public.admin_delete_user(g_id);
+        raise exception using errcode = 'P0001', message = 'excluiu: ' || coalesce(v_ret, '(nulo)');
+      end;
+    exception when others then
+      r := r || array['admin (simulado em C)', 'Excluir G (locatário de pedido pendente)', m_ativo_admin, sqlerrm];
+    end;
+
+    begin
+      begin
+        perform set_config('request.jwt.claims',
+          json_build_object('sub', f_auth, 'role', 'authenticated', 'email', f_email)::text, false);
+        perform set_config('request.jwt.claim.sub', f_auth::text, false);
+        set role authenticated;
+
+        perform public.delete_user_account('');
+        raise exception using errcode = 'P0001', message = 'excluiu';
+      end;
+    exception when others then
+      r := r || array['usuário F', 'Excluir a própria conta (dono do anúncio com pedido pendente)', m_ativo, sqlerrm];
+    end;
+
     -- --------------------------- B exclui a própria conta (com contrato): anonimiza
-    v_esperado := 'Usuário removido / e-mail nulo / CPF nulo / cpf_hash mantido / com data'
+    v_esperado := 'Usuário removido / e-mail marcador / CPF vazio / cpf_hash mantido / banido / com data'
                   || ' / login bloqueado / e-mail do login trocado'
-                  || ' / pedido mantido / contrato mantido / anexo completo com o CPF de B / mensagem mantida';
+                  || ' / pedido mantido / contrato mantido / anexo completo com o CPF de B / mensagem mantida'
+                  || ' / auditoria do próprio usuário';
     begin
       begin
         perform set_config('request.jwt.claims',
@@ -1728,20 +1900,24 @@ begin
 
         reset role;
         select coalesce((select u."fullName" from public.users u where u.id = b_id), '(perfil apagado)')
-               || ' / ' || case when (select u.email from public.users u where u.id = b_id) is null
-                                then 'e-mail nulo' else 'e-mail mantido' end
-               || ' / ' || case when (select u.cpf from public.users u where u.id = b_id) is null
-                                then 'CPF nulo' else 'CPF mantido' end
+               || ' / ' || case when (select u.email from public.users u where u.id = b_id)
+                                     = 'removido.' || replace(b_auth::text, '-', '') || '@anonimizado.invalid'
+                                then 'e-mail marcador' else 'e-mail mantido ou apagado' end
+               || ' / ' || case when (select u.cpf from public.users u where u.id = b_id) = ''
+                                then 'CPF vazio' else 'CPF mantido ou apagado' end
                || ' / ' || case when (select u.cpf_hash from public.users u where u.id = b_id) is not distinct from v_hash_b
                                      and v_hash_b is not null
                                 then 'cpf_hash mantido' else 'cpf_hash mudou' end
+               || ' / ' || case when (select u.is_banned from public.users u where u.id = b_id)
+                                then 'banido' else 'não banido' end
                || ' / ' || case when (select u.anonimizado_em from public.users u where u.id = b_id) is null
                                 then 'sem data' else 'com data' end
                || ' / ' || case when exists (select 1 from auth.users au
                                              where au.id = b_auth and au.banned_until > now() + interval '50 years')
                                 then 'login bloqueado' else 'login liberado ou apagado' end
                || ' / ' || case when exists (select 1 from auth.users au
-                                             where au.id = b_auth and au.email like 'removido.%@anonimizado.invalid')
+                                             where au.id = b_auth
+                                               and au.email = 'removido.' || replace(b_auth::text, '-', '') || '@anonimizado.invalid')
                                 then 'e-mail do login trocado' else 'e-mail do login mantido ou apagado' end
                || ' / ' || case when exists (select 1 from public.solicitacao_aluguel s where s.idsolicitacao = v_sol)
                                 then 'pedido mantido' else 'pedido apagado' end
@@ -1755,6 +1931,10 @@ begin
                                 then 'anexo completo com o CPF de B' else 'anexo completo sem o CPF de B' end
                || ' / ' || case when exists (select 1 from public.mensagem m where m.idsolicitacao = v_sol)
                                 then 'mensagem mantida' else 'mensagem apagada' end
+               || ' / ' || case when exists (select 1 from public.admin_audit_logs l
+                                             where l.acao = 'anonymize_user' and l.alvo = 'Usuário #' || b_id
+                                               and l.admin_email = 'próprio usuário')
+                                then 'auditoria do próprio usuário' else 'sem auditoria' end
           into v_txt;
         raise exception using errcode = 'P0001', message = v_txt;
       end;
@@ -1784,6 +1964,27 @@ begin
     exception when others then
       r := r || array['usuário E', 'Excluir a própria conta (sem contrato), como antes',
                       'perfil apagado / conta de login apagada', sqlerrm];
+    end;
+
+    -- --------------------------- perfil sem conta de login (auth_id nulo)
+    begin
+      begin
+        reset role;
+        perform set_config('request.jwt.claims', '', false);
+        perform set_config('request.jwt.claim.sub', '', false);
+
+        perform privado.anonimizar_usuario(h_id);
+
+        select coalesce(u."fullName", '(nulo)')
+               || ' / ' || coalesce(u.email, '(nulo)')
+               || ' / ' || case when u.anonimizado_em is null then 'sem data' else 'com data' end
+          into v_txt
+        from public.users u where u.id = h_id;
+        raise exception using errcode = 'P0001', message = coalesce(v_txt, '(perfil apagado)');
+      end;
+    exception when others then
+      r := r || array['servidor', 'Anonimizar perfil sem conta de login (auth_id nulo)',
+                      'Usuário removido / removido.id' || h_id || '@anonimizado.invalid / com data', sqlerrm];
     end;
 
     r := r || array['script', 'Seção 4 executada até o fim', 'ok', 'ok'];

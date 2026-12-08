@@ -328,7 +328,7 @@ export async function forceDeleteItem(iditem: number): Promise<{ success: boolea
  * Exclusão definitiva de conta de usuário com remoção de vínculos em cascata no servidor.
  * Proteção estrita: Não permite excluir contas de administradores.
  * O servidor devolve 'excluido' ou, se a pessoa tiver aluguel com contrato,
- * 'anonimizado' (dados pessoais limpos, registros do aluguel guardados por 5 anos).
+ * 'anonimizado' (dados pessoais limpos, registros do aluguel guardados por 5 anos depois do fim do aluguel).
  */
 export async function deleteUserAccount(target: {
   id: number;
@@ -366,7 +366,7 @@ export async function deleteUserAccount(target: {
     if (resultado === 'anonimizado') {
       return {
         success: true,
-        message: `Conta de ${target.fullName || email} anonimizada: há contratos guardados por 5 anos.`,
+        message: `Conta de ${target.fullName || email} anonimizada: há contratos guardados por 5 anos depois do fim do aluguel.`,
       };
     }
 

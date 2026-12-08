@@ -6,13 +6,15 @@
 --     (pg_get_functiondef de 08/12/2026);
 --   * privado.fn_users_cpf_aceite volta à versão de 20261213_varredura_seguranca.sql;
 --   * remove trg_users_anonimizado_protege, privado.fn_users_anonimizado_protege,
---     privado.anonimizar_usuario, public.usuario_tem_contrato e a coluna
---     users.anonimizado_em.
+--     privado.anonimizar_usuario, privado.usuario_tem_aluguel_ativo,
+--     public.usuario_tem_contrato e a coluna users.anonimizado_em.
+-- A execução de delete_user_account() sem parâmetro (tirada de service_role
+-- pela migration) não volta: ninguém no app nem nas Edge Functions a chama.
 --
 -- Se já houver conta anonimizada, este rollback para com erro: sem a coluna, a
--- próxima gravação nessas contas apaga o cpf_hash, e as exclusões voltam a
--- tentar apagar pedidos com contrato (a chave on delete restrict do contrato
--- recusa, e a exclusão falha). Guarde a lista
+-- próxima gravação nessas contas tenta conferir o CPF vazio ("CPF inválido"),
+-- e as exclusões voltam a tentar apagar pedidos com contrato (a chave on
+-- delete restrict do contrato recusa, e a exclusão falha). Guarde a lista
 -- (select id, anonimizado_em, cpf_hash from public.users where anonimizado_em is not null)
 -- antes de decidir. Pode rodar mais de uma vez.
 -- =============================================================================
@@ -278,7 +280,10 @@ revoke all on function privado.fn_users_cpf_aceite() from public, anon, authenti
 drop trigger if exists trg_users_anonimizado_protege on public.users;
 drop function if exists privado.fn_users_anonimizado_protege();
 drop function if exists privado.anonimizar_usuario(bigint);
+drop function if exists privado.usuario_tem_aluguel_ativo(bigint);
 drop function if exists public.usuario_tem_contrato(bigint);
 alter table public.users drop column if exists anonimizado_em;
+
+notify pgrst, 'reload schema';
 
 commit;
