@@ -416,10 +416,22 @@ Contexto global que expõe `{ session, user, profile, loading, isAdmin, refreshP
 
 ### 4.4 Pagamentos (`pagamentos.ts`), Aluguel (`aluguel.ts`), Chat (`chatMensagens.ts`) e Censura (`censura.ts`)
 - **`aluguel.ts`:** validação de datas (`validarPeriodoAluguel`), cálculo com pacotes mensal (30d) + semanal (7d) + diárias (`calcularTotal`) e configuração visual dos 9 status (`STATUS_ALUGUEL_CONFIG`).
-- **`pagamentos.ts`:** conversão segura em centavos (`reaisParaCentavos`), extração de erros reais de Edge Functions (`extrairErroEdgeFunction`), formatação PCI-DSS (`formatarFormaPagamentoMP` → exibe apenas `•••• 5682`), rótulos PT-BR (`formatarStatusPagamentoMP`) e chamadas `iniciarPagamentoMercadoPago` / `solicitarEstornoMercadoPago`.
+- **`pagamentos.ts`:** regra de valores do pagamento (veja **Taxa do AlugApp** logo abaixo). Também: conversão segura em centavos (`reaisParaCentavos`), extração de erros reais de Edge Functions (`extrairErroEdgeFunction`), formatação PCI-DSS (`formatarFormaPagamentoMP` → exibe apenas `•••• 5682`), rótulos PT-BR (`formatarStatusPagamentoMP`) e chamadas `iniciarPagamentoMercadoPago` / `solicitarEstornoMercadoPago`.
 - **`conversas.ts`:** conversa antes do aluguel (#184). `abrirConversaItem` chama a RPC `abrir_conversa_item` e devolve o motivo em português quando o banco recusa; `destinoDaMensagem` decide para onde vai o texto digitado (aluguel em andamento mais recente; sem ele, a conversa aberta mais recente; sem nenhum dos dois, o campo fica bloqueado); `agruparPorPessoa` junta aluguéis e conversas por pessoa em cada aba, com perguntas novas no topo.
 - **`chatMensagens.ts`:** deduplicação por tabela de origem + `idmensagem` (`chaveMensagem`: mensagens do aluguel e da conversa podem ter o mesmo id), ordenação cronológica crescente (`criado_em` + `idmensagem`) e agrupamento por dia (`Hoje`, `Ontem`, data por extenso) com horário explícito de envio.
 - **`censura.ts`:** substitui qualquer palavra proibida por um único `*` (`censurarTexto`), mantendo coerência com `public.censurar_texto` no banco.
+
+#### Taxa do AlugApp
+
+- **Regra:** o locatário paga o valor do anúncio (B) mais a tarifa do Pix ou do cartão: `total = ceil((B + tarifa fixa) × 10000 / (10000 − tarifa do meio em bps))`. A taxa do AlugApp, `round(B × alíquota)` (10% hoje, editável por meio de pagamento no Admin), vai no `marketplace_fee` e sai do valor do locador, que recebe B − taxa. Num aluguel de R$ 10,00: no Pix o locatário paga R$ 10,10, no cartão R$ 10,53; o locador recebe R$ 9,00 e o AlugApp R$ 1,00.
+- **Dinheiro:** o pagamento é criado com o token OAuth do locador. O Mercado Pago desconta do vendedor a tarifa dele e depois o `marketplace_fee` ([documentação](https://www.mercadopago.com.br/developers/pt/docs/split-payments/split-1-1/integration-configuration/integrate-marketplace)); o dinheiro do aluguel não passa pela conta do AlugApp.
+- **Onde está a conta:** `calcularSplitPagamento` (`src/lib/pagamentos.ts`, só para mostrar) e `calcularSplitServerCentavos` (`supabase/functions/_shared/split.ts`, a que cobra, usada por `mp-criar-pagamento`). O teste `splitParidade.test.ts` confere que as duas dão o mesmo resultado. O total é arredondado para cima: o locador nunca recebe menos que B − taxa.
+- **Onde aparece:** Criar e Editar Anúncio, Perfil (conta de recebimento) e Chat mostram ao locador a taxa e quanto ele recebe, com a alíquota lida de `config_tarifas_pagamento` (`useTaxaAlugapp` / `taxaAlugappDasTarifas`; com meios de taxas diferentes, a maior; se a leitura falhar, 10%). O locatário vê só valor do aluguel + tarifa = total. No Histórico de pagamentos, quem recebe vê e soma o líquido (`valor_locador_centavos`).
+- **Conferência no servidor:** `mp_processar_pagamento_server` compara o valor pago com o gravado na transação; desde a migration `20261220_taxa_paga_pelo_locador.sql` aceita também o valor de um checkout anterior do mesmo pedido no meio pago e avisa em `mp_alertas` (`divergencia_taxa_alugapp`) quando a taxa do AlugApp registrada pelo Mercado Pago vem menor que a esperada.
+- **Decisões e informações do dono (08/12/2026):**
+  1. **Regra nova para todos.** Todo checkout criado depois da publicação usa a regra nova, inclusive de pedidos aceitos antes. Não há regra antiga por data nem por pedido. Checkouts antigos já criados continuam valendo pelo valor gravado neles.
+  2. **Sem aviso aos locadores.** Não há notificação sobre a mudança.
+  3. **Até 08/12/2026 todas as transações do AlugApp eram de teste.** Por isso a troca não afeta pagamentos reais, e a compatibilidade com pagamentos antigos fica só no que já existia.
 
 ---
 

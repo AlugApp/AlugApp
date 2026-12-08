@@ -1145,7 +1145,7 @@ export default function Admin({
                     Tarifas de Pagamento (Split Mercado Pago)
                   </h3>
                   <p className="text-xs text-gray-500 mt-0.5">
-                    Percentuais aplicados no checkout por cima do valor do locador. A rotina diária confere os meios ativos e a taxa efetiva cobrada pelo Mercado Pago.
+                    A tarifa do meio de pagamento é somada ao valor do anúncio no checkout. A taxa do AlugApp sai do valor do locador (marketplace_fee). A rotina diária confere os meios ativos e a taxa efetiva cobrada pelo Mercado Pago.
                   </p>
                 </div>
                 <button

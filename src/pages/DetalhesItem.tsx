@@ -1019,7 +1019,7 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat, onOpenItem }: D
                       {opcoes.length > 0 && (
                         <div className="pt-2 border-t border-gray-200 space-y-1.5">
                           <p className="text-[11px] font-semibold uppercase tracking-wider text-gray-500">
-                            Opções ao pagar (taxa AlugApp 10% + tarifa do pagamento)
+                            Opções ao pagar (valor do aluguel + tarifa do Pix ou do cartão)
                           </p>
                           {opcoes.map((op) => (
                             <div
@@ -1029,7 +1029,7 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat, onOpenItem }: D
                               <div className="min-w-0">
                                 <p className="font-semibold text-gray-800">{op.rotulo}</p>
                                 <p className="text-[11px] text-gray-500">
-                                  AlugApp {formatarPercentualBps(op.aliquotaPlataformaBps)} + {op.rotulo} {formatarPercentualBps(op.aliquotaGatewayBps)}
+                                  Tarifa do {op.rotulo}: {formatarPercentualBps(op.aliquotaGatewayBps)}
                                   {op.detalheParcelamento ? ` · ${op.detalheParcelamento}` : ""}
                                 </p>
                               </div>

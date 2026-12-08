@@ -6,7 +6,7 @@
 | :--- | :---: | :--- |
 | `mp-oauth-iniciar` | Sim | Gera `state` assinado HMAC-SHA256 e devolve a URL oficial OAuth do Mercado Pago para o locador vincular sua conta antes de fechar aluguéis. |
 | `mp-oauth-callback` | Não (`--no-verify-jwt`) | Valida `state`, troca `code` em `POST /oauth/token`, cifra tokens com Vault em `privado.contas_recebedor` e redireciona (`303 See Other`) para URL limpa. |
-| `mp-criar-pagamento` | Sim | Recebe `{ idsolicitacao, metodo_escolhido, origem }`, recalcula gross-up (10% AlugApp + taxa do meio), trava `payment_methods` + parcelas do anúncio e cria Checkout Pro (`/checkout/preferences`) com `marketplace_fee` usando o token do locador. |
+| `mp-criar-pagamento` | Sim | Recebe `{ idsolicitacao, metodo_escolhido, origem }`, recalcula o total no servidor (valor do anúncio + tarifa do meio; a taxa de 10% do AlugApp vai no `marketplace_fee` e sai do valor do locador), trava `payment_methods` + parcelas do anúncio e cria Checkout Pro (`/checkout/preferences`) com `marketplace_fee` usando o token do locador. |
 | `mp-retorno-checkout` | Não (`--no-verify-jwt`) | Bounce `303 See Other` descartando parâmetros do checkout para `APP_PUBLIC_URL` ou `/retorno-pagamento.html` (app Android). |
 | `mp-webhook-ingest` | Não (`--no-verify-jwt`) | **Zona 1 (< 500ms):** valida `x-signature` (HMAC SHA-256), replay (5 min), `live_mode` e enfileira eventos `payment`/`order` em `mp_webhook_queue`. |
 | `mp-webhook-worker` | Interno (`x-internal-secret`) | **Zona 2:** confirma na API do MP (token do locador via `payload.user_id` ou legado `MP_ACCESS_TOKEN`), extrai `fee_details` e executa `mp_processar_pagamento_server`. |

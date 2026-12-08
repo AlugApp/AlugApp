@@ -181,47 +181,10 @@ export async function fetchCardLastFourByReferenceId(
   }
 }
 
-export interface SplitCalculadoServer {
-  valorLocadorCentavos: number;
-  taxaAlugappCentavos: number;
-  taxaGatewayEstimadaCentavos: number;
-  valorTotalCentavos: number;
-}
+// Regra de valores do split: fica em split.ts (sem imports do Deno) para o Jest testar.
+export { calcularSplitServerCentavos } from "./split.ts";
+export type { SplitCalculadoServer } from "./split.ts";
 
-/** Calcula gross-up em centavos inteiros exatamente alinhado ao domínio do frontend. */
-export function calcularSplitServerCentavos(
-  valorLocadorCentavos: number,
-  aliquotaPlataformaBps: number,
-  aliquotaGatewayBps: number,
-  tarifaFixaCentavos = 0,
-): SplitCalculadoServer {
-  if (!Number.isInteger(valorLocadorCentavos) || valorLocadorCentavos <= 0) {
-    throw new Error("Valor base do aluguel inválido.");
-  }
-  const pBps = Number(aliquotaPlataformaBps);
-  const gBps = Number(aliquotaGatewayBps);
-  const fixa = Math.max(0, Math.round(Number(tarifaFixaCentavos ?? 0)));
-  if (!Number.isFinite(pBps) || pBps < 0 || pBps > 5000) {
-    throw new Error("Alíquota da plataforma inválida.");
-  }
-  if (!Number.isFinite(gBps) || gBps < 0 || gBps >= 10000) {
-    throw new Error("Alíquota do gateway inválida.");
-  }
-
-  const taxaAlugappCentavos = Math.round((valorLocadorCentavos * pBps) / 10000);
-  const valorTotalCentavos = Math.ceil(
-    ((valorLocadorCentavos + taxaAlugappCentavos + fixa) * 10000) / (10000 - gBps),
-  );
-  const taxaGatewayEstimadaCentavos =
-    valorTotalCentavos - valorLocadorCentavos - taxaAlugappCentavos;
-
-  return {
-    valorLocadorCentavos,
-    taxaAlugappCentavos,
-    taxaGatewayEstimadaCentavos,
-    valorTotalCentavos,
-  };
-}
 
 /** Configura `payment_methods` do Checkout Pro travando o meio escolhido e o limite de parcelas. */
 export function montarPaymentMethodsCheckoutPro(

@@ -105,12 +105,14 @@ Deno.serve(async (req) => {
       return jsonResponse({ error: "Prazo de pagamento expirado" }, 409);
     }
 
-    const valorLocadorCentavos = decimalToCents(sol.valor_total_previsto);
-    if (valorLocadorCentavos <= 0) {
+    // Valor do anúncio combinado no pedido (B). Nunca vem do cliente.
+    const valorAnuncioCentavos = decimalToCents(sol.valor_total_previsto);
+    if (valorAnuncioCentavos <= 0) {
       return jsonResponse({ error: "Valor do aluguel inválido" }, 400);
     }
 
-    // Split Marketplace exige token OAuth ativo do LOCADOR (dinheiro vai direto para ele; AlugApp retém só 10%)
+    // Split Marketplace exige token OAuth ativo do LOCADOR: o dinheiro cai direto na conta dele e o
+    // Mercado Pago desconta dele a tarifa do meio de pagamento e o marketplace_fee (taxa do AlugApp).
     const credLocador = await obterAccessTokenLocador(service, Number(sol.idlocador));
     if (!credLocador.ok || !credLocador.accessToken) {
       return jsonResponse(
@@ -124,7 +126,7 @@ Deno.serve(async (req) => {
     }
 
     const split = calcularSplitServerCentavos(
-      valorLocadorCentavos,
+      valorAnuncioCentavos,
       Number(tarifa.aliquota_plataforma_bps),
       Number(tarifa.aliquota_gateway_bps),
       Number(tarifa.tarifa_fixa_centavos ?? 0),
@@ -197,6 +199,7 @@ Deno.serve(async (req) => {
     } | null;
     const itemNome = itemObj?.nome ?? `Item #${sol.iditem}`;
     const sandbox = isSandboxEnv();
+    // Locatário paga anúncio + tarifa do meio; o marketplace_fee (10% do anúncio) sai do locador.
     const totalUnitPrice = Number((split.valorTotalCentavos / 100).toFixed(2));
     const marketplaceFee = Number((split.taxaAlugappCentavos / 100).toFixed(2));
     const appReturnUrl = Deno.env.get("APP_PUBLIC_URL") ?? "https://alugapp.vercel.app";
@@ -299,6 +302,7 @@ Deno.serve(async (req) => {
       preference_id: String(mpJson.id),
       checkout_url: checkoutUrl,
       metodo_escolhido: metodoEscolhido,
+      valor_anuncio_centavos: split.valorAnuncioCentavos,
       valor_locador_centavos: split.valorLocadorCentavos,
       taxa_alugapp_centavos: split.taxaAlugappCentavos,
       taxa_gateway_estimada_centavos: split.taxaGatewayEstimadaCentavos,

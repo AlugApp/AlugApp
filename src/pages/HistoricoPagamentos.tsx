@@ -6,7 +6,7 @@ import { ouvirSolicitacoes } from '../lib/realtime';
 import { formatarFormaPagamentoMP, formatarStatusPagamentoMP } from '../lib/pagamentos';
 import {
   AluguelHistorico, FiltroPagamento, OrdemHistorico, PagamentoHistorico, PapelHistorico, ROTULOS_FILTRO_PAGAMENTO,
-  carregarHistorico, contarPorFiltroPagamento, dataPagamento, filtrarPagamentos, filtrarPorPapel, formatarCentavos,
+  carregarHistorico, contarPorFiltroPagamento, dataPagamento, detalharValoresPagamento, filtrarPagamentos, filtrarPorPapel, formatarCentavos,
   formatarDataHora, grupoStatusPagamento, ordenarPagamentos, resumirPagamentos, traduzirMotivoPagamento,
 } from '../lib/historico';
 import Cabecalho from '../components/Cabecalho';
@@ -124,7 +124,8 @@ export default function HistoricoPagamentos({ onGoBack, onAbrirConversa, onVerAl
   }, [aluguelPorId]);
 
   const contagem = useMemo(() => contarPorFiltroPagamento(doPapel), [doPapel]);
-  const resumo = useMemo(() => resumirPagamentos(doPapel), [doPapel]);
+  // Quem recebe vê o que caiu na conta dele (líquido); quem paga vê o que pagou.
+  const resumo = useMemo(() => resumirPagamentos(doPapel, { liquidoLocador: papel === 'locador' }), [doPapel, papel]);
   const lista = useMemo(
     () => ordenarPagamentos(filtrarPagamentos(doPapel, filtro, busca, nomesBusca), ordem),
     [doPapel, filtro, busca, nomesBusca, ordem]
@@ -264,14 +265,12 @@ export default function HistoricoPagamentos({ onGoBack, onAbrirConversa, onVerAl
                   const st = formatarStatusPagamentoMP(p.status_mp);
                   const motivo = traduzirMotivoPagamento(p.status_detail);
                   const reembolsado = Number(p.valor_reembolsado_centavos) || 0;
-                  const valorLocadorCent = Number(p.valor_locador_centavos) || 0;
-                  const taxaAlugappCent = Number(p.taxa_alugapp_centavos) || 0;
-                  const taxaGatewayCent =
-                    p.taxa_gateway_real_centavos !== null && p.taxa_gateway_real_centavos !== undefined
-                      ? Number(p.taxa_gateway_real_centavos) || 0
-                      : Number(p.taxa_gateway_estimada_centavos) || 0;
                   const totalComJurosCent = Number(p.total_pago_com_juros_centavos) || 0;
-                  const temSplit = valorLocadorCent > 0 || taxaAlugappCent > 0;
+                  const linhasValor = detalharValoresPagamento(
+                    p,
+                    papel,
+                    s ? Math.round(Number(s.valor_total_previsto) * 100) : null
+                  );
                   return (
                     <li key={p.mp_payment_id || `${p.idsolicitacao}-${i}`} className="bg-white rounded-2xl border border-gray-200 shadow-sm p-3 sm:p-4">
                       <div className="flex items-start gap-3">
@@ -290,12 +289,17 @@ export default function HistoricoPagamentos({ onGoBack, onAbrirConversa, onVerAl
                             {motivo && grupo !== 'aprovado' && (
                               <p className={grupo === 'recusado' ? 'text-red-600' : 'text-gray-600'}>Motivo: {motivo}</p>
                             )}
-                            {temSplit && (
-                              <p className="text-[11px] text-gray-600">
-                                {fiz ? 'Repasse locador' : 'Seu líquido'}: <strong className="text-gray-800">{formatarCentavos(valorLocadorCent)}</strong>
-                                {' · '}Taxa AlugApp: {formatarCentavos(taxaAlugappCent)}
-                                {taxaGatewayCent > 0 && ` · Mercado Pago: ${formatarCentavos(taxaGatewayCent)}`}
-                                {totalComJurosCent > p.valor_centavos && ` · Total c/ juros: ${formatarCentavos(totalComJurosCent)}`}
+                            {linhasValor && (
+                              <p className="text-[11px] text-gray-600" data-testid="valores-pagamento">
+                                {linhasValor.map((l, idx) => (
+                                  <React.Fragment key={l.rotulo}>
+                                    {idx > 0 && ' · '}
+                                    {l.rotulo}:{' '}
+                                    {l.destaque
+                                      ? <strong className="text-gray-800">{formatarCentavos(l.centavos)}</strong>
+                                      : formatarCentavos(l.centavos)}
+                                  </React.Fragment>
+                                ))}
                               </p>
                             )}
                             <p className="text-[11px] text-gray-400 truncate">

@@ -20,8 +20,10 @@ import {
   buscarMinhaContaRecebedor,
   ContaRecebedorResumo,
   iniciarOAuthMercadoPago,
+  textoTaxaAlugappLocador,
 } from "../lib/pagamentos";
 import { isNativeApp } from "../lib/deepLink";
+import { useTaxaAlugapp } from "../hooks/useTaxaAlugapp";
 
 type Tab = "informacoes" | "seguranca" | "pagamentos";
 type MessageState = { type: "success" | "error"; text: string } | null;
@@ -41,6 +43,7 @@ export default function Perfil({ onGoBack, onLogout, onGoToEditar, onGoToMyAnnou
   const favoritos = useFavoritos();
   const { user, profile, signOut, isAdmin } = useAuth();
   const [tab, setTab] = useState<Tab>("informacoes");
+  const taxaAlugapp = useTaxaAlugapp();
 
   // ─── Alterar Senha ────────────────────────────────────────────────────────
   const [showSenha, setShowSenha] = useState(false);
@@ -488,7 +491,7 @@ export default function Perfil({ onGoBack, onLogout, onGoToEditar, onGoToMyAnnou
                           Conta de Recebimento (Mercado Pago)
                         </p>
                         <p className="text-xs text-gray-500 mt-0.5">
-                          Necessária para receber aluguéis diretamente na sua conta. Você recebe o valor integral do anúncio; a taxa do AlugApp é paga por quem aluga.
+                          Necessária para receber aluguéis diretamente na sua conta. Quem aluga paga o valor do anúncio mais a tarifa do Pix ou do cartão. {textoTaxaAlugappLocador(undefined, taxaAlugapp)}
                         </p>
                       </div>
                       <span

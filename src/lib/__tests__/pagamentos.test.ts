@@ -1,5 +1,6 @@
 import {
   calcularOpcoesPagamento,
+  calcularRecebimentoLocador,
   calcularSplitPagamento,
   extrairAssinaturaMP,
   extrairErroEdgeFunction,
@@ -14,6 +15,9 @@ import {
   reaisParaCentavos,
   sanitizarSearchRetornoMP,
   TARIFAS_FALLBACK_PADRAO,
+  TAXA_ALUGAPP_PADRAO,
+  taxaAlugappDasTarifas,
+  textoTaxaAlugappLocador,
 } from '../pagamentos';
 
 describe('Helpers de segurança e precisão do Mercado Pago (M12)', () => {
@@ -146,40 +150,7 @@ describe('Helpers de segurança e precisão do Mercado Pago (M12)', () => {
     });
   });
 
-  test('calcularSplitPagamento calcula gross-up exato com 10% AlugApp + taxa MP em centavos', () => {
-    const pix = calcularSplitPagamento(10000, {
-      aliquotaPlataformaBps: 1000,
-      aliquotaGatewayBps: 99,
-      tarifaFixaCentavos: 0,
-    });
-    expect(pix).toEqual({
-      valorLocadorCentavos: 10000,
-      taxaAlugappCentavos: 1000,
-      taxaGatewayEstimadaCentavos: 110,
-      valorTotalCentavos: 11110,
-    });
-
-    const cartao = calcularSplitPagamento(10000, {
-      aliquotaPlataformaBps: 1000,
-      aliquotaGatewayBps: 498,
-      tarifaFixaCentavos: 0,
-    });
-    expect(cartao).toEqual({
-      valorLocadorCentavos: 10000,
-      taxaAlugappCentavos: 1000,
-      taxaGatewayEstimadaCentavos: 577,
-      valorTotalCentavos: 11577,
-    });
-
-    // Valor mínimo extremo (1 centavo) com tarifa fixa e arredondamento para cima
-    const extremo = calcularSplitPagamento(1, {
-      aliquotaPlataformaBps: 1000,
-      aliquotaGatewayBps: 498,
-      tarifaFixaCentavos: 50,
-    });
-    expect(extremo.valorLocadorCentavos).toBe(1);
-    expect(extremo.valorTotalCentavos).toBeGreaterThanOrEqual(51);
-
+  test('calcularSplitPagamento recusa valor e alíquotas inválidas', () => {
     expect(() =>
       calcularSplitPagamento(10000, {
         aliquotaPlataformaBps: 1000,
@@ -187,6 +158,9 @@ describe('Helpers de segurança e precisão do Mercado Pago (M12)', () => {
         tarifaFixaCentavos: 0,
       })
     ).toThrow();
+    expect(() => calcularSplitPagamento(0, { aliquotaPlataformaBps: 1000, aliquotaGatewayBps: 99 })).toThrow();
+    expect(() => calcularSplitPagamento(10.5, { aliquotaPlataformaBps: 1000, aliquotaGatewayBps: 99 })).toThrow();
+    expect(() => calcularSplitPagamento(1000, { aliquotaPlataformaBps: 6000, aliquotaGatewayBps: 99 })).toThrow();
   });
 
   test('calcularOpcoesPagamento ordena, filtra inativas e informa limite de parcelamento', () => {
@@ -211,9 +185,11 @@ describe('Helpers de segurança e precisão do Mercado Pago (M12)', () => {
     );
 
     expect(opcoes.map((o) => o.metodo)).toEqual(['pix', 'cartao_credito']);
-    expect(opcoes[0].valorTotalCentavos).toBe(11110);
+    expect(opcoes[0].valorTotalCentavos).toBe(10100);
+    expect(opcoes[0].valorLocadorCentavos).toBe(9000);
     expect(opcoes[0].detalheParcelamento).toBeNull();
-    expect(opcoes[1].valorTotalCentavos).toBe(11577);
+    expect(opcoes[1].valorTotalCentavos).toBe(10525);
+    expect(opcoes[1].valorLocadorCentavos).toBe(9000);
     expect(opcoes[1].detalheParcelamento).toContain('6x');
 
     const aVista = calcularOpcoesPagamento(10000, TARIFAS_FALLBACK_PADRAO, {
@@ -228,5 +204,100 @@ describe('Helpers de segurança e precisão do Mercado Pago (M12)', () => {
     expect(formatarPercentualBps(498)).toBe('4,98%');
     expect(formatarPercentualBps(1000)).toBe('10%');
     expect(formatarCentavosBRL(11577)).toBe('R$ 115,77');
+  });
+});
+
+// Taxa do AlugApp paga pelo locador: o locatário paga só o anúncio + a tarifa do meio de pagamento.
+describe('Taxa do AlugApp descontada do locador', () => {
+  const PIX = { aliquotaPlataformaBps: 1000, aliquotaGatewayBps: 99, tarifaFixaCentavos: 0 };
+  const CARTAO = { aliquotaPlataformaBps: 1000, aliquotaGatewayBps: 498, tarifaFixaCentavos: 0 };
+
+  /** O que sobra para o locador se o Mercado Pago arredondar a tarifa dele para cima (pior caso). */
+  const liquidoLocador = (total: number, gatewayBps: number, marketplaceFee: number) =>
+    total - Math.ceil((total * gatewayBps) / 10000) - marketplaceFee;
+
+  test('[AUT-170] aluguel de R$ 10,00: Pix cobra R$ 10,10 e cartão R$ 10,53, com marketplace_fee de R$ 1,00', () => {
+    expect(calcularSplitPagamento(1000, PIX)).toEqual({
+      valorAnuncioCentavos: 1000,
+      valorLocadorCentavos: 900,
+      taxaAlugappCentavos: 100,
+      taxaGatewayEstimadaCentavos: 10,
+      valorTotalCentavos: 1010,
+    });
+    expect(calcularSplitPagamento(1000, CARTAO)).toEqual({
+      valorAnuncioCentavos: 1000,
+      valorLocadorCentavos: 900,
+      taxaAlugappCentavos: 100,
+      taxaGatewayEstimadaCentavos: 53,
+      valorTotalCentavos: 1053,
+    });
+    // Na conta do locador cai R$ 9,00 (Pix) e R$ 9,00 ou R$ 9,01 (cartão), nunca menos.
+    expect(liquidoLocador(1010, 99, 100)).toBe(900);
+    expect(liquidoLocador(1053, 498, 100)).toBeGreaterThanOrEqual(900);
+  });
+
+  test('[AUT-171] arredonda o total para cima: o locador nunca recebe menos que o anúncio menos 10%, de 1 centavo a valores altos', () => {
+    // Valores pequenos
+    expect(calcularSplitPagamento(1, PIX)).toMatchObject({ valorTotalCentavos: 2, taxaAlugappCentavos: 0, valorLocadorCentavos: 1 });
+    expect(calcularSplitPagamento(100, PIX)).toMatchObject({ valorTotalCentavos: 101, taxaAlugappCentavos: 10, valorLocadorCentavos: 90 });
+    expect(calcularSplitPagamento(100, CARTAO)).toMatchObject({ valorTotalCentavos: 106, taxaAlugappCentavos: 10, valorLocadorCentavos: 90 });
+    // Taxa do AlugApp arredondada ao centavo mais próximo (R$ 0,05 -> 1 centavo; R$ 0,04 -> 0)
+    expect(calcularSplitPagamento(5, PIX).taxaAlugappCentavos).toBe(1);
+    expect(calcularSplitPagamento(4, PIX).taxaAlugappCentavos).toBe(0);
+    // Valor alto: 30 diárias do máximo permitido (R$ 999.999,99)
+    const alto = calcularSplitPagamento(99_999_999 * 30, CARTAO);
+    expect(alto.taxaAlugappCentavos).toBe(299_999_997);
+    expect(alto.valorLocadorCentavos).toBe(99_999_999 * 30 - 299_999_997);
+
+    const amostras = [1, 2, 3, 7, 50, 99, 100, 101, 999, 1000, 1001, 1234, 4999, 9999, 10000, 123456, 2_999_999_970];
+    for (const tarifa of [PIX, CARTAO, { ...CARTAO, tarifaFixaCentavos: 40 }]) {
+      for (const b of amostras) {
+        const s = calcularSplitPagamento(b, tarifa);
+        const fixa = tarifa.tarifaFixaCentavos;
+        // Soma fecha: total = locador + taxa AlugApp + tarifa estimada
+        expect(s.valorLocadorCentavos + s.taxaAlugappCentavos + s.taxaGatewayEstimadaCentavos).toBe(s.valorTotalCentavos);
+        // Depois da tarifa do Mercado Pago (e da fixa) e do marketplace_fee, sobra pelo menos B - taxa
+        expect(liquidoLocador(s.valorTotalCentavos, tarifa.aliquotaGatewayBps, s.taxaAlugappCentavos) - fixa)
+          .toBeGreaterThanOrEqual(b - s.taxaAlugappCentavos);
+        // E o total é o menor possível: 1 centavo a menos já não cobre a tarifa
+        expect(((s.valorTotalCentavos - 1) * (10000 - tarifa.aliquotaGatewayBps)) / 10000).toBeLessThan(b + fixa);
+        // marketplace_fee cabe no que sobra para o locador depois da tarifa do Mercado Pago
+        expect(s.taxaAlugappCentavos).toBeLessThanOrEqual(b);
+      }
+    }
+  });
+
+  test('[AUT-172] texto da taxa do AlugApp para o locador mostra quanto ele recebe', () => {
+    expect(calcularRecebimentoLocador(1000)).toEqual({ taxaAlugappCentavos: 100, valorLocadorCentavos: 900 });
+    expect(calcularRecebimentoLocador(2550, 1000)).toEqual({ taxaAlugappCentavos: 255, valorLocadorCentavos: 2295 });
+    expect(textoTaxaAlugappLocador()).toBe(
+      'Taxa do AlugApp: 10% de cada aluguel, descontada do valor que você recebe. Num aluguel de R$ 10,00 você recebe R$ 9,00.'
+    );
+    expect(textoTaxaAlugappLocador(2500, { bps: 1000, variaPorMeio: false }, 'Numa diária de')).toBe(
+      'Taxa do AlugApp: 10% de cada aluguel, descontada do valor que você recebe. Numa diária de R$ 25,00 você recebe R$ 22,50.'
+    );
+    // Valor vazio ou inválido volta para o exemplo de R$ 10,00
+    expect(textoTaxaAlugappLocador(0)).toContain('Num aluguel de R$ 10,00 você recebe R$ 9,00.');
+    // Taxa diferente por meio de pagamento: mostra a maior e o mínimo que o locador recebe
+    expect(textoTaxaAlugappLocador(1000, { bps: 1200, variaPorMeio: true })).toBe(
+      'Taxa do AlugApp: até 12% de cada aluguel, conforme o meio de pagamento, descontada do valor que você recebe. Num aluguel de R$ 10,00 você recebe pelo menos R$ 8,80.'
+    );
+  });
+
+  test('[AUT-180] a taxa mostrada ao locador vem das tarifas ativas: a maior delas, ou 10% se não houver', () => {
+    const pix = TARIFAS_FALLBACK_PADRAO[0];
+    const cartao = TARIFAS_FALLBACK_PADRAO[1];
+    expect(taxaAlugappDasTarifas(TARIFAS_FALLBACK_PADRAO)).toEqual({ bps: 1000, variaPorMeio: false });
+    expect(taxaAlugappDasTarifas([{ ...pix, aliquota_plataforma_bps: 800 }, { ...cartao, aliquota_plataforma_bps: 800 }]))
+      .toEqual({ bps: 800, variaPorMeio: false });
+    expect(taxaAlugappDasTarifas([{ ...pix, aliquota_plataforma_bps: 800 }, { ...cartao, aliquota_plataforma_bps: 1200 }]))
+      .toEqual({ bps: 1200, variaPorMeio: true });
+    // Meio inativo não conta
+    expect(taxaAlugappDasTarifas([{ ...pix, aliquota_plataforma_bps: 800 }, { ...cartao, aliquota_plataforma_bps: 1200, ativo: false }]))
+      .toEqual({ bps: 800, variaPorMeio: false });
+    // Sem tarifa válida (leitura falhou ou tabela vazia): 10%
+    expect(taxaAlugappDasTarifas([])).toEqual(TAXA_ALUGAPP_PADRAO);
+    expect(taxaAlugappDasTarifas(null)).toEqual({ bps: 1000, variaPorMeio: false });
+    expect(taxaAlugappDasTarifas([{ ...pix, aliquota_plataforma_bps: Number.NaN }])).toEqual(TAXA_ALUGAPP_PADRAO);
   });
 });
