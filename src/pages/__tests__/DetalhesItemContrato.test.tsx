@@ -158,4 +158,30 @@ describe('Pedido de aluguel com contrato (RF048, RF049)', () => {
     );
     await waitFor(() => expect(screen.queryByRole('dialog', MODAL)).toBeNull());
   });
+
+  test('[AUT-243] Solicitar Aluguel cabe na tela: fica acima da barra inferior, o conteúdo rola, os botões ficam fora da rolagem e um erro volta ao topo', async () => {
+    mockItem(1500);
+    render(<DetalhesItem id={9} onGoBack={jest.fn()} />);
+    expect(await screen.findByText(/Valor de reposição: R\$\s1\.500,00/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Alugar/ }));
+
+    const dialogo = screen.getByRole('dialog', { name: 'Solicitar aluguel' });
+    // A barra inferior é z-50; o contrato, z-[90].
+    expect(screen.getByTestId('solicitar-fundo').className).toContain('z-[80]');
+    expect(dialogo.className).toContain('max-h-[calc(100vh-2rem)]');
+
+    const conteudo = within(dialogo).getByTestId('solicitar-conteudo');
+    expect(conteudo.className).toContain('overflow-y-auto');
+    expect(within(conteudo).getByLabelText('Data de início')).toBeInTheDocument();
+    const pedir = within(dialogo).getByRole('button', { name: 'Ver contrato e pedir' });
+    expect(conteudo.contains(pedir)).toBe(false);
+    expect(conteudo.contains(within(dialogo).getByRole('button', { name: 'Cancelar' }))).toBe(false);
+
+    // Rolado até o fim, pede sem datas: o erro aparece no topo e a rolagem volta para ele.
+    let topo = 300;
+    Object.defineProperty(conteudo, 'scrollTop', { configurable: true, get: () => topo, set: (v) => { topo = v; } });
+    fireEvent.click(pedir);
+    await waitFor(() => expect(topo).toBe(0));
+    expect(mockChamadasPrevia).toHaveLength(0);
+  });
 });
