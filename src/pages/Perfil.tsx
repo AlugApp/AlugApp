@@ -486,7 +486,7 @@ export default function Perfil({ onGoBack, onLogout, onGoToEditar, onGoToMyAnnou
                           Conta de Recebimento (Mercado Pago)
                         </p>
                         <p className="text-xs text-gray-500 mt-0.5">
-                          Necessária para receber aluguéis diretamente na sua conta (apenas 10% ficam com o AlugApp).
+                          Necessária para receber aluguéis diretamente na sua conta. Você recebe o valor integral do anúncio; a taxa do AlugApp é paga por quem aluga.
                         </p>
                       </div>
                       <span
