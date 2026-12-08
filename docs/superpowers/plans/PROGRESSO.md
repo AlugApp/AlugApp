@@ -85,6 +85,8 @@ Fora dos planos, já na branch: `supabase/migrations/20261214_agendamentos_mp.sq
 - Task 5, conta com aluguel em andamento (pendente até aguardando_devolucao, como parte ou dona do anúncio) não é excluída nem anonimizada: o anexo só nasce no pagamento. Conta anonimizada não é desbanida por nenhuma chamada com JWT (só pelo SQL Editor).
 - Task 5, o desvio do gatilho de CPF usa o JWT (servidor, admin ou o dono da conta), porque `fn_users_cpf_aceite` é security definer e lá dentro `current_user` é o dono.
 
+- Taxa paga pelo locador (decisão do dono em 08/12/2026, feita na branch `feat/taxa-paga-pelo-locador`, a partir da main): quem aluga paga o valor do aluguel mais a tarifa do Pix ou do cartão; a taxa do AlugApp (10%) sai do valor do locador como `marketplace_fee` (aluguel de R$ 10,00 no Pix: o locatário paga R$ 10,10 e o locador recebe R$ 9,00). Nesta branch, o texto do contrato v1 (resumo e cláusula 3), os Termos (seção 5) e as Regras do anúncio e do cadastro de anúncio já dizem isso. Os textos de `FormAnuncio`, `Chat`, `Perfil` e `DetalhesItem` ("Opções ao pagar") vêm da branch da taxa: no merge da main nesta branch, ficar com os textos novos. **Aplicar a `20261217` só depois deste ajuste** (o v1 não muda depois de aplicado).
+
 ### Pendências da Task 5 (para o dono decidir)
 
 - **Arquivos de foto no Storage:** o bucket `avatars` é público e não tem policy de DELETE; a anonimização limpa `avatar_url`, mas o arquivo continua acessível a quem tiver a URL (o mesmo vale para as fotos de anúncio na exclusão sem contrato). A Política foi ajustada para não prometer que o arquivo é apagado. Resolver com uma policy de DELETE do dono no bucket e a remoção pelo app, ou junto com o job de fotos da Entrega 2.

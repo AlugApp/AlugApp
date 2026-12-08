@@ -415,7 +415,7 @@ values ('v1', 1, replace($modelo$CONTRATO DE ALUGUEL DE ITEM
 RESUMO
 Item: {{item_nome}} (anúncio nº {{item_id}} no AlugApp)
 Período: de {{data_inicio}} a {{data_fim}}
-Valor do aluguel: {{valor_aluguel}} (sem a taxa do AlugApp e a tarifa de pagamento)
+Valor do aluguel: {{valor_aluguel}} (sem a tarifa do meio de pagamento)
 Valor de reposição: {{valor_reposicao}}
 Diária de atraso: {{diaria_atraso}} por dia
 
@@ -429,9 +429,9 @@ O LOCADOR aluga ao LOCATÁRIO o item "{{item_nome}}", do anúncio nº {{item_id}
 O aluguel vai de {{data_inicio}} a {{data_fim}}. O LOCATÁRIO devolve o item até {{data_fim}}.
 
 3. VALOR DO ALUGUEL
-O LOCATÁRIO paga {{valor_aluguel}} pelo período, pelo app.
-Esse valor vai para a conta do LOCADOR no meio de pagamento.
-A taxa do AlugApp e a tarifa do meio de pagamento são cobradas do LOCATÁRIO à parte, na hora de pagar.
+O LOCATÁRIO paga {{valor_aluguel}} pelo período, pelo app, mais a tarifa do meio de pagamento (Pix ou cartão), que aparece antes de pagar.
+O pagamento vai para a conta do LOCADOR no meio de pagamento.
+A taxa do AlugApp é de 10% do valor do aluguel e é descontada do valor que o LOCADOR recebe; o meio de pagamento repassa essa taxa diretamente ao AlugApp. Num aluguel de R$ 10,00, por exemplo, o LOCADOR recebe R$ 9,00.
 
 4. O PAPEL DO AlugApp
 O AlugApp é só um intermediário: aproximou as partes e guarda os registros deste aluguel.

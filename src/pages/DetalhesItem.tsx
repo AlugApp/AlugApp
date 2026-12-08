@@ -60,7 +60,7 @@ const REGRAS = [
   { titulo: "Perda ou dano", texto: "Se o item se perder, não for devolvido ou quebrar sem conserto, quem alugou paga ao dono o valor de reposição do anúncio; se tiver conserto, paga o conserto até esse valor. O AlugApp não cobra caução." },
   { titulo: "Atraso", texto: "Devolução depois da data combinada: quem alugou paga ao dono a diária de atraso do anúncio, por dia." },
   { titulo: "Disponibilidade", texto: "O responsável pelo item deve estar disponível para a entrega e retirada nos horários combinados." },
-  { titulo: "Pagamento", texto: "O pagamento é feito pelo app, via Mercado Pago, e vai para a conta do locador. A taxa do AlugApp e a tarifa do pagamento são cobradas de quem aluga." },
+  { titulo: "Pagamento", texto: "O pagamento é feito pelo app, via Mercado Pago, e vai para a conta do locador. Quem aluga paga o valor do aluguel mais a tarifa do Pix ou do cartão. A taxa do AlugApp (10%) é descontada do valor que o locador recebe." },
 ];
 
 function CalendarioLeitura({
