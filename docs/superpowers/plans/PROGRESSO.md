@@ -30,7 +30,18 @@ Suíte do app com as Tasks 3, 4 e 6 juntas (`3ee6a94`): 55 suítes, 186 testes p
 
 Suíte do app com a Entrega 1 inteira (`7dc7ef2`): 55 suítes, 187 testes passando; `tsc` limpo; todos os SQL da Entrega 1 passam no verificador de sintaxe (só parser, nada foi rodado em banco).
 
-**Entrega 1 concluída. PARAR aqui:** o dono aplica as migrations e roda `teste_base_legal.sql` (ver "Antes de aplicar"); só depois começa a Entrega 2.
+**Entrega 1 em produção desde 08/12/2026.** O dono aplicou `20261214` a `20261218` e `20261220_taxa_paga_pelo_locador`, e o `teste_base_legal.sql` voltou com todas as linhas OK nas 4 seções. No mesmo dia: `mp-criar-pagamento` publicada com `_shared/split.ts` (código conferido no painel antes e depois), merge do AlugApp/AlugApp#60 (`4a7b704`, site na Vercel) e espelho em CAMPUSCEUB/alugApp#228. Falta o Lucas liberar o app Android novo (o antigo recebe "Atualize o AlugApp para pedir este aluguel").
+
+### Entregas 2, 3 e 4 — ajustes aos planos (decididos em 08/12/2026)
+
+Os planos foram escritos antes da Entrega 1 e da taxa entrarem; valem com estes ajustes:
+
+- **Numeração das migrations** (20261219 e 20261220 já existem): Entrega 2 = `20261221_evidencias`, `20261222_evidencias_maquina_estados`; Entrega 3 = os nomes do plano somados de 2 dias (`20261221`→`20261223` … `20261227`→`20261229`); Entrega 4 = `20261230_reputacao_factual`, `20261231_denuncia_avaliacao`, `20270101_termos_v4`.
+- **Numeração dos testes Jest** (AUT-170 a 182 já são da taxa): somar 13 aos números dos planos. Entrega 2 = AUT-183 a 202; Entrega 3 = AUT-203 a 232; Entrega 4 = AUT-233 a 242.
+- **Sem marca de rascunho jurídico** nos Termos, na Política e nos modelos de contrato (o dono decidiu publicar sem revisão de advogado, como na Entrega 1).
+- **Taxa paga pelo locador** (`20261220`): quem aluga paga o valor do aluguel mais a tarifa do meio de pagamento; a taxa do AlugApp sai do valor do locador. Textos de contrato e regras de reembolso/indenização das Entregas 2 e 3 partem desta regra, não da antiga.
+- Commits sem `Co-Authored-By` (regra do dono, vale acima do trailer escrito nos planos). Quem aplica as migrations é o dono (os planos citam o Lucas).
+- As três entregas são feitas em sequência no código, sem pausa entre elas; nada é aplicado em banco até o dono decidir a janela.
 
 As Tasks 4, 5 e 6 foram feitas em paralelo, cada uma numa branch própria (`feat/protecao-t4`, `-t5`, `-t6`) a partir de `ef9de65`, revisadas e depois mescladas aqui.
 
