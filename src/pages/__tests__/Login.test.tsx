@@ -74,5 +74,7 @@ describe('Tela de Login (RF005, RF006)', () => {
     const arg = signInOAuth.mock.calls[0][0];
     expect(arg.provider).toBe('google');
     expect(arg.options.redirectTo).toBeTruthy();
+    // Sem forçar a tela de permissão do Google a cada login (o app não usa acesso offline).
+    expect(arg.options.queryParams).toBeUndefined();
   });
 });
