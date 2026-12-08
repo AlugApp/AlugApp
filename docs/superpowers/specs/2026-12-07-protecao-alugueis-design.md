@@ -219,6 +219,14 @@ O texto de cada versão só promete o que já existe naquela versão.
   **nome e pelo id AlugApp**, sem CPF nenhum (nem mascarado). O **anexo de
   identificação com CPF completo** das duas partes é gerado pelo servidor
   quando o pagamento é aprovado e fica visível só às duas partes e no dossiê.
+  - *Alterado em 08/12/2026 (decisão do dono):* o anexo visível às partes
+    (`anexo_identificacao`) traz o nome completo e o CPF **mascarado**
+    (`***.456.789-**`). A cópia completa (CPF inteiro) fica cifrada em
+    `anexo_completo_cifrado`, com hash em `anexo_completo_hash_sha256`, só
+    para o AlugApp, e só sai quando a lei exigir. O dossiê usa o anexo
+    mascarado. `cadastro_existe` deixou de responder sobre CPF e o app não
+    troca mais o CPF já gravado, para o anexo mascarado não virar oráculo do
+    CPF inteiro (`20261217_cadastro_sem_oraculo_cpf.sql`).
 - **Texto determinístico**: o texto preenchido depende só de dados do pedido
   (item, datas, valores calculados pelo servidor, nomes/ids, versão). Nada de
   `now()` ou data de geração dentro do texto; datas e horários de aceite
@@ -518,7 +526,9 @@ Admin sem poder de estorno)
 
 **Sem acordo → dossiê**
 - Edge Function `dossie-gerar(idreclamacao)` gera PDF (ex.: `pdf-lib`) para
-  qualquer das partes: anexo de identificação, contrato completo + hash +
+  qualquer das partes: anexo de identificação (*alterado em 08/12/2026:* o
+  anexo mascarado, `anexo_identificacao`, com CPF `***.456.789-**`; a cópia
+  completa cifrada só sai quando a lei exigir), contrato completo + hash +
   aceites, linha do tempo do aluguel (incluindo confirmações automáticas e
   contestações), lista de provas com SHA-256, horários do servidor e status
   do carimbo, o texto "o que as provas provam" (5.2), mensagens do Chat da
@@ -641,7 +651,10 @@ avaliação.
 1. "Avisar o locador sobre a caução" = aviso de que não há caução nem
    garantia (caixa obrigatória no anúncio + cláusula no contrato).
 2. Contrato aceito sem CPF (nome + id AlugApp); CPF completo só no anexo
-   gerado após o pagamento e no dossiê.
+   gerado após o pagamento e no dossiê. *Alterado em 08/12/2026 (decisão do
+   dono):* o anexo visível às partes e o dossiê têm o CPF mascarado
+   (`***.456.789-**`); a cópia completa fica cifrada, só para o AlugApp, e
+   só sai quando a lei exigir.
 3. Exclusão pelo Admin anonimiza a conta sempre que houver contrato;
    `cpf_hash` fica enquanto houver dívida; registros guardados por 5 anos.
 4. Pedido continua INSERT do cliente, com `hash_contrato_visto` e gatilho
