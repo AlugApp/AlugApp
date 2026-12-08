@@ -1,0 +1,58 @@
+// Módulo puro das Edge Functions do acordo (sem imports do Deno): é a regra que move dinheiro.
+import {
+  decidirAcordoVencido,
+  ehReferenciaIndenizacao,
+  erroEstornoEhTecnico,
+  estornoConfirmadoNoMp,
+  idReclamacaoDaReferencia,
+} from '../../../supabase/functions/_shared/acordo_regras';
+
+describe('Regras do dinheiro do acordo nas Edge Functions', () => {
+  test('[AUT-209] reconhece referência de indenização', () => {
+    expect(ehReferenciaIndenizacao('ind-42')).toBe(true);
+    expect(idReclamacaoDaReferencia('ind-42')).toBe(42);
+
+    for (const ref of ['ind-', 'IND-4', '3f2b1c4e-8d7a-4b6e-9f10-2a3b4c5d6e7f', '', 'ind-4a', ' ind-4', 'xind-4']) {
+      expect(ehReferenciaIndenizacao(ref)).toBe(false);
+      expect(idReclamacaoDaReferencia(ref)).toBeNull();
+    }
+    // Referência de aluguel (codigo_referencia é um UUID) nunca vai para a indenização.
+    expect(ehReferenciaIndenizacao('2a3b4c5d-0000-4000-8000-000000000001')).toBe(false);
+    // Id que não é inteiro positivo seguro não vira número de reclamação.
+    expect(idReclamacaoDaReferencia('ind-0')).toBeNull();
+    expect(idReclamacaoDaReferencia('ind-99999999999999999999')).toBeNull();
+  });
+
+  test('[AUT-210] erro técnico de estorno e confirmação no MP', () => {
+    expect(erroEstornoEhTecnico(401, '')).toBe(true);
+    expect(erroEstornoEhTecnico(403, 'forbidden')).toBe(true);
+    expect(erroEstornoEhTecnico(400, 'Refund period expired')).toBe(true);
+    expect(erroEstornoEhTecnico(400, 'REFUND DEADLINE exceeded')).toBe(true);
+    expect(erroEstornoEhTecnico(400, 'refund not allowed for this payment')).toBe(true);
+    expect(erroEstornoEhTecnico(400, 'insufficient_amount')).toBe(false);
+    expect(erroEstornoEhTecnico(400, 'expired')).toBe(false);
+    expect(erroEstornoEhTecnico(500, 'internal_error')).toBe(false);
+
+    expect(estornoConfirmadoNoMp(5000, 1000, 4000)).toBe(true);
+    expect(estornoConfirmadoNoMp(4999, 1000, 4000)).toBe(false);
+    expect(estornoConfirmadoNoMp(4000, 0, 4000)).toBe(true);
+    // Valor inválido nunca confirma estorno.
+    expect(estornoConfirmadoNoMp(5000, 1000, 0)).toBe(false);
+    expect(estornoConfirmadoNoMp(Number.NaN, 0, 4000)).toBe(false);
+  });
+
+  test('[AUT-211] acordo vencido só é descumprido sem pagamento no MP', () => {
+    expect(decidirAcordoVencido({ pagamentoAprovadoEncontrado: true, pagamentoPendenteEncontrado: false })).toBe(
+      'cumprido'
+    );
+    expect(decidirAcordoVencido({ pagamentoAprovadoEncontrado: true, pagamentoPendenteEncontrado: true })).toBe(
+      'cumprido'
+    );
+    expect(decidirAcordoVencido({ pagamentoAprovadoEncontrado: false, pagamentoPendenteEncontrado: true })).toBe(
+      'aguardar'
+    );
+    expect(decidirAcordoVencido({ pagamentoAprovadoEncontrado: false, pagamentoPendenteEncontrado: false })).toBe(
+      'descumprido'
+    );
+  });
+});

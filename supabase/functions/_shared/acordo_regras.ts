@@ -1,0 +1,68 @@
+// Regras puras do dinheiro do acordo da reclamação, sem nenhum import: o Deno usa
+// este arquivo pelas Edge Functions (_shared/mp.ts, acordos-executar) e o Jest do
+// app o importa (src/lib/__tests__/acordoRegras.test.ts).
+
+const PREFIXO_INDENIZACAO = /^ind-\d+$/;
+
+/**
+ * `external_reference` de uma indenização: `'ind-' || idreclamacao`.
+ * Tudo o que casa aqui vai para `mp_processar_indenizacao_server`, nunca para o
+ * processamento do pagamento do aluguel (cujo `external_reference` é um UUID).
+ */
+export function ehReferenciaIndenizacao(ref: string): boolean {
+  return typeof ref === "string" && PREFIXO_INDENIZACAO.test(ref);
+}
+
+/** Id da reclamação de uma referência `ind-<id>`; `null` se não for inteiro positivo seguro. */
+export function idReclamacaoDaReferencia(ref: string): number | null {
+  if (!ehReferenciaIndenizacao(ref)) return null;
+  const id = Number(ref.slice(4));
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+
+/**
+ * Erro do `/v1/payments/{id}/refunds` que o app não resolve tentando de novo:
+ * token do locador sem acesso (401/403) ou prazo de estorno do Mercado Pago
+ * vencido / estorno não permitido. Nesses casos o "pagar por fora" é liberado na
+ * hora, sem esperar a terceira tentativa.
+ */
+export function erroEstornoEhTecnico(httpStatus: number, mensagem: string): boolean {
+  if (httpStatus === 401 || httpStatus === 403) return true;
+  const m = String(mensagem ?? "").toLowerCase();
+  if (!m.includes("refund")) return false;
+  return m.includes("expired") || m.includes("deadline") || m.includes("not allowed");
+}
+
+export type DecisaoAcordoVencido = "cumprido" | "aguardar" | "descumprido";
+
+/**
+ * Acordo com prazo vencido, depois de consultar o Mercado Pago. Silêncio nunca vira
+ * acordo cumprido, mas também nunca vira descumprimento sem a consulta: pagamento
+ * aprovado encontrado → cumprido; só pendente → aguardar o próximo ciclo; nada →
+ * descumprido.
+ */
+export function decidirAcordoVencido(p: {
+  pagamentoAprovadoEncontrado: boolean;
+  pagamentoPendenteEncontrado: boolean;
+}): DecisaoAcordoVencido {
+  if (p.pagamentoAprovadoEncontrado) return "cumprido";
+  if (p.pagamentoPendenteEncontrado) return "aguardar";
+  return "descumprido";
+}
+
+/**
+ * O estorno do acordo saiu no Mercado Pago quando o total reembolsado do pagamento
+ * cresceu pelo menos o valor acordado desde antes do pedido de estorno.
+ */
+export function estornoConfirmadoNoMp(
+  reembolsadoAgoraCentavos: number,
+  reembolsadoAntesCentavos: number,
+  valorCentavos: number,
+): boolean {
+  const agora = Number(reembolsadoAgoraCentavos);
+  const antes = Number(reembolsadoAntesCentavos);
+  const valor = Number(valorCentavos);
+  if (!Number.isFinite(agora) || !Number.isFinite(antes) || !Number.isFinite(valor)) return false;
+  if (valor <= 0) return false;
+  return agora - antes >= valor;
+}
