@@ -257,9 +257,9 @@ begin
     where m.vigente;
     r := r || array['servidor', 'Modelo de contrato vigente / modelo v1', 'v2 (2) / v1 guardado, fora de uso', v_txt];
 
-    select case when left(m2.texto, length(split_part(m1.texto, E'\n12. VERSÃO', 1)))
-                     = split_part(m1.texto, E'\n12. VERSÃO', 1)
-                then 'cláusulas 1 a 11 iguais às do v1' else 'texto antes da cláusula 12 diferente do v1' end
+    select case when left(m2.texto, length(replace(split_part(m1.texto, E'\n12. VERSÃO', 1), 'e no recebimento, pelo LOCATÁRIO. Na devolução, o LOCATÁRIO também pode registrar o estado do item.', 'e no recebimento e na devolução, pelo LOCATÁRIO.')))
+                     = replace(split_part(m1.texto, E'\n12. VERSÃO', 1), 'e no recebimento, pelo LOCATÁRIO. Na devolução, o LOCATÁRIO também pode registrar o estado do item.', 'e no recebimento e na devolução, pelo LOCATÁRIO.')
+                then 'cláusulas 1 a 11 iguais às do v1 (com a devolução registrada pelo locatário)' else 'texto antes da cláusula 12 diferente do v1' end
            || ' / ' || case when strpos(m2.texto, m_provas) > 0
                             then 'com o texto do que as provas provam' else 'sem o texto do que as provas provam' end
            || ' / ' || case when right(m2.texto, length(m_fim_v2)) = m_fim_v2
@@ -270,7 +270,7 @@ begin
     cross join public.modelo_contrato m2
     where m1.versao = 'v1' and m2.versao = 'v2';
     r := r || array['servidor', 'Texto do modelo v2',
-                    'cláusulas 1 a 11 iguais às do v1 / com o texto do que as provas provam'
+                    'cláusulas 1 a 11 iguais às do v1 (com a devolução registrada pelo locatário) / com o texto do que as provas provam'
                     || ' / termina na cláusula 13 (versão) / sem CR',
                     coalesce(v_txt, '(sem v1 ou sem v2)')];
 
