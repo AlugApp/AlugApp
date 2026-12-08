@@ -19,7 +19,7 @@ Planos: `docs/superpowers/plans/2026-12-08-entrega-{1,2,3,4}-*.md`, executados e
 |---|---|---|
 | 1. Termos de Uso | concluída e revisada | `f009138`, `02a86dd` |
 | 2. Anúncio protegido | concluída e revisada; faixa da reposição ajustada depois | `4b819f1`, `36b16c6` |
-| 3. Contrato no banco | concluída, **aguarda o dono** aplicar `20261217` e rodar a seção 3 de `teste_base_legal.sql` | `ffbfc35` |
+| 3. Contrato no banco | concluída e revisada (achados da revisão e CPF mascarado corrigidos), **aguarda o dono** aplicar `20261217` e rodar `teste_base_legal.sql` | `ffbfc35`, `8d1f692` |
 | 4. Contrato no app | a fazer | — |
 | 5. Guarda e exclusão | a fazer | — |
 | 6. Política e documentação | a fazer | — |
@@ -27,6 +27,12 @@ Planos: `docs/superpowers/plans/2026-12-08-entrega-{1,2,3,4}-*.md`, executados e
 Suíte do app depois da Task 3 (com a main mesclada em `589d692`): 51 suítes, 170 testes passando; `tsc` limpo.
 
 Fora dos planos, já na branch: `supabase/migrations/20261214_agendamentos_mp.sql` liga os agendamentos `mp-expirar-pagamentos` e `mp-reconcile-30m` (independente; pode ser aplicada antes).
+
+### Antes de aplicar (dono)
+
+- Antes de aplicar `20261216`: se a coluna `item.valor_reposicao` já existir (alguma versão antiga da migration aplicada), conferir `select count(*) from public.item where valor_reposicao < 1` (esperado 0). Se a coluna ainda não existir, a consulta dá erro de coluna inexistente e não há o que conferir.
+- `teste_base_legal.sql` roda as três seções com usuários criados pelo próprio script (nenhum perfil real é usado ou alterado). Cada seção termina com a linha "Seção N executada até o fim" = ok; se ela vier com erro ou "ausente", a seção parou no meio.
+- A linha "Apagar o contrato de um aluguel" (service_role) usa `set role service_role`. Se vier "permission denied to set role", o papel postgres do projeto não pode assumir service_role e o teste não rodou (não é falha da migration).
 
 ### Decisões tomadas durante a execução
 
@@ -41,10 +47,16 @@ Fora dos planos, já na branch: `supabase/migrations/20261214_agendamentos_mp.sq
 - Task 3, texto e hash: o texto sai só do servidor (`previa_contrato` e o gatilho usam a mesma `privado.montar_texto_contrato`); hash SHA-256 do texto em UTF-8. Sem `now()` e sem CPF no texto; partes por nome e id AlugApp. Marcadores trocados numa passada só (um nome com `{{x}}` não é trocado de novo); nomes com espaços e caracteres de controle normalizados. Dinheiro no formato R$ 1.500,00, igual em qualquer idioma do servidor. O modelo é gravado sem `\r`, então o hash não depende do fim de linha do arquivo.
 - Task 3, corrida entre prévia e pedido: o gatilho trava o anúncio (`for no key update`, a mesma trava do UPDATE de `trg_atualiza_disponivel`) e confere `calcular_valor_aluguel` = `valor_total_previsto` antes de comparar o hash. Qualquer diferença dá "O contrato foi atualizado. Revise e aceite de novo." e desfaz o pedido.
 - Task 3, `previa_contrato` também recusa anúncio com reposição fora de R$ 1,00 a R$ 1.000.000,00 e anúncio sem o aviso de que não há caução (mensagem própria).
-- Task 3, colunas de IP (`aceite_locatario_ip`, `aceite_locador_ip`) não são liberadas ao app (grant por coluna). **Para a Task 4:** ler `contrato_aluguel` com as colunas pelo nome; `select('*')` falha.
-- Task 3, contrato imutável (`trg_contrato_aluguel_imutavel`, vale até para o dono do banco): só aceita preencher uma vez o aceite do locador e o anexo. `aceitar_contrato` pode ser chamada de novo sem erro (não muda data nem IP) e só aceita com o pedido pendente.
-- Task 3, anexo de identificação (nome completo e CPF das duas partes, visível às duas): gerado quando o status entra em aprovado, aguardando_entrega, em_andamento, aguardando_devolucao ou concluido. Se falhar, só registra um aviso (nunca impede a confirmação do pagamento) e tenta de novo na próxima mudança de status.
-- Task 3, texto do modelo v1 escrito com os pedidos do dono de 08/12/2026: resumo no início, cláusula clara de reposição (perda, não devolução, quebra sem conserto e conserto até o limite), cláusulas de proteção do AlugApp e registros guardados por 5 anos. Marca `-- RASCUNHO: revisar com advogado antes de publicar` acima do insert. No v1, o registro do estado do item diz sempre "fotos" (o vídeo só entra no texto a partir de um modelo com número 2 ou maior).
+- Task 3, colunas que o app não lê (grant por coluna): os IPs dos aceites (`aceite_locatario_ip`, `aceite_locador_ip`), `anexo_completo_cifrado` e `anexo_completo_hash_sha256`. **Para a Task 4:** ler `contrato_aluguel` com as colunas pelo nome; `select('*')` falha.
+- Task 3, contrato imutável (`trg_contrato_aluguel_imutavel`, vale até para o dono do banco): o aceite do locador (data e IP) e o anexo (os cinco campos) entram uma vez, cada grupo inteiro no mesmo UPDATE (também garantido por `check`); o resto nunca muda. Só o papel `postgres` apaga contrato (`trg_contrato_aluguel_sem_apagar`, BEFORE DELETE e BEFORE TRUNCATE): a limpeza manual do rollback e o job de guarda da Task 5 rodam como postgres; service_role (Edge Functions) é barrado. `aceitar_contrato` pode ser chamada de novo sem erro (não muda data nem IP) e só aceita com o pedido pendente.
+- Task 3, modelo publicado (`trg_modelo_contrato_imutavel`): só `vigente` muda. Texto novo é versão nova.
+- Task 3, anexo de identificação (pedido do dono de 08/12/2026), gravado quando o status entra em aprovado, aguardando_entrega, em_andamento, aguardando_devolucao ou concluido:
+  - `anexo_identificacao`, visível às duas partes: nome completo e CPF mascarado `***.456.789-**` (ocultos os 3 primeiros dígitos e os 2 verificadores);
+  - `anexo_completo_cifrado`, só para o AlugApp: nome completo e CPF inteiro, cifrado como `users.cpf` (`enc:v1:`, chave `cpf_chave` do Vault; abre com `privado.decifrar_cpf`). Fica no contrato, então sobrevive à anonimização da conta (Task 5 limpa `users.cpf`); fornecido só quando a lei exigir;
+  - três hashes SHA-256: `hash_sha256` (texto do contrato), `anexo_hash_sha256` (anexo mascarado), `anexo_completo_hash_sha256` (anexo completo antes de cifrar). O último não vai para o app: com o nome e os 6 dígitos do meio, ele revelaria o CPF em umas mil tentativas.
+  - Se falhar, só registra um aviso (nunca impede a confirmação do pagamento) e tenta de novo na próxima mudança de status.
+- Task 3, texto do modelo v1 escrito com os pedidos do dono de 08/12/2026: resumo no início, cláusula clara de reposição (perda, não devolução, quebra sem conserto e conserto até o limite), cláusulas de proteção do AlugApp (não guarda o dinheiro do aluguel nem valores em disputa) e registros guardados por 5 anos depois do fim do aluguel; fotos e vídeos pelo prazo dos Termos (90 dias; 1 ano em reclamação sem acordo ou com acordo descumprido, como no desenho). Marca `-- RASCUNHO: revisar com advogado antes de publicar` acima do insert. No v1, o registro do estado do item diz sempre "fotos" (o vídeo só entra no texto a partir de um modelo com número 2 ou maior).
+- Task 3, Termos de Uso ajustados no mesmo commit (anexo mascarado; 5 anos para os registros; 90 dias / 1 ano para fotos e vídeos). A versão continua `2026-12-v1`, porque os Termos ainda não foram publicados.
 - Task 3, pedidos feitos antes de `20261217` não têm contrato e seguem as regras de hoje (o locador aceita sem contrato).
 
 ### Pendências da Task 3 (para o dono conferir)
@@ -52,10 +64,12 @@ Fora dos planos, já na branch: `supabase/migrations/20261214_agendamentos_mp.sq
 - **Publicação:** depois de aplicar `20261217`, o app atual não consegue pedir aluguel ("Atualize o AlugApp para pedir este aluguel.") e o locador não consegue aceitar pedido com contrato até ter o botão de aceite. Aplicar junto com a publicação da Task 4 no site e no Android.
 - Advogado: revisar o texto antes de aplicar. Depois de aplicado, o v1 não pode mudar; uma revisão vira modelo novo (`v2`, número 2), marcado como vigente no lugar do v1.
 - Modalidade (entrega ou retirada) não aparece no texto do contrato: confirmar com o dono se deve entrar.
-- O anexo mostra o CPF completo de cada parte à outra, depois do pagamento (como no desenho): confirmar com o advogado.
 - Funções do Admin que apagam pedidos de verdade vão falhar quando o pedido tiver contrato (chave com `on delete restrict`). Tratar na Task 5.
+- Task 5: a guarda de 5 anos inclui as mensagens do chat (cláusula 10 e Termos), mas o desenho só lista linhas de contrato, evidência, reclamação e dossiê no job de guarda. Garantir que as mensagens de aluguel com contrato não sejam apagadas antes de 5 anos (nem na exclusão de conta).
+- Entrega 2: o job que apaga fotos e vídeos (90 dias / 1 ano) ainda não existe. Até ele existir, as fotos ficam guardadas por mais tempo do que os Termos dizem; publicar os Termos junto com o job ou avisar o advogado.
+- Se a chave `cpf_chave` do Vault for trocada, além de `users.cpf` é preciso cifrar de novo `contrato_aluguel.anexo_completo_cifrado`.
 - Achado fora do escopo: `locador_tem_conta_recebedor_ativa` (security definer) usa `current_user`, que lá dentro é sempre o dono; qualquer usuário logado consegue saber se outro usuário tem conta Mercado Pago ativa. Não foi mudado.
-- Achado fora do escopo: o `check` de status de `solicitacao_aluguel` não tem `'moderacao'`. O teste do canal de moderação só confere que o erro não é o do hash do contrato.
+- Achado fora do escopo: o `check` de status de `solicitacao_aluguel` não tem `'moderacao'`. O teste do canal de moderação aceita só sucesso sem contrato ou o erro 23514 desse `check` (roda depois de todos os gatilhos BEFORE).
 - Testes que não dá para fazer no script de produção: anúncio com reposição fora da faixa (o `check` não deixa criar) e troca do modelo vigente (mexeria na linha v1, que já existe). O segundo foi trocado por mudar o preço do anúncio do próprio script entre a prévia e o pedido (mesmo mecanismo de hash).
 - Rollback `20261217`: para com erro se já houver contrato gravado (são registros legais).
 
