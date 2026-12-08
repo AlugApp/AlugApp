@@ -1,4 +1,5 @@
 import { createClient, SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.57.4";
+import { ehReferenciaIndenizacao } from "./acordo_regras.ts";
 
 export const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -463,6 +464,22 @@ export async function processPaymentViaRpc(
   mpPayment: Record<string, unknown>,
 ) {
   const amountCents = decimalToCents(mpPayment.transaction_amount ?? 0);
+  const externalReference = String(mpPayment.external_reference ?? "");
+
+  // Indenização de acordo (external_reference 'ind-<idreclamacao>'): RPC própria. O valor
+  // enviado é o total pago (acordo + tarifa do meio), o mesmo gravado em
+  // reclamacao_pagamento.valor_centavos por mp-criar-pagamento-indenizacao.
+  if (ehReferenciaIndenizacao(externalReference)) {
+    return await supabase.rpc("mp_processar_indenizacao_server", {
+      p_external_reference: externalReference,
+      p_mp_payment_id: String(mpPayment.id ?? ""),
+      p_mp_status: String(mpPayment.status ?? ""),
+      p_amount_centavos: amountCents,
+      p_currency_id: String(mpPayment.currency_id ?? "BRL"),
+      p_live_mode: Boolean(mpPayment.live_mode),
+    });
+  }
+
   const refundedCents = decimalToCents(mpPayment.transaction_amount_refunded ?? 0);
   const pagoEm =
     typeof mpPayment.date_approved === "string" ? mpPayment.date_approved : null;
@@ -478,7 +495,7 @@ export async function processPaymentViaRpc(
   } = extractFeeDetailsCentavos(mpPayment);
 
   return await supabase.rpc("mp_processar_pagamento_server", {
-    p_external_reference: String(mpPayment.external_reference ?? ""),
+    p_external_reference: externalReference,
     p_mp_payment_id: String(mpPayment.id ?? ""),
     p_mp_status: String(mpPayment.status ?? ""),
     p_status_detail: mpPayment.status_detail ? String(mpPayment.status_detail) : null,

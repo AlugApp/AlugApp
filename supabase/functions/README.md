@@ -9,9 +9,11 @@
 | `mp-criar-pagamento` | Sim | Recebe `{ idsolicitacao, metodo_escolhido, origem }`, recalcula o total no servidor (valor do anúncio + tarifa do meio; a taxa de 10% do AlugApp vai no `marketplace_fee` e sai do valor do locador), trava `payment_methods` + parcelas do anúncio e cria Checkout Pro (`/checkout/preferences`) com `marketplace_fee` usando o token do locador. |
 | `mp-retorno-checkout` | Não (`--no-verify-jwt`) | Bounce `303 See Other` descartando parâmetros do checkout para `APP_PUBLIC_URL` ou `/retorno-pagamento.html` (app Android). |
 | `mp-webhook-ingest` | Não (`--no-verify-jwt`) | **Zona 1 (< 500ms):** valida `x-signature` (HMAC SHA-256), replay (5 min), `live_mode` e enfileira eventos `payment`/`order` em `mp_webhook_queue`. |
-| `mp-webhook-worker` | Interno (`x-internal-secret`) | **Zona 2:** confirma na API do MP (token do locador via `payload.user_id` ou legado `MP_ACCESS_TOKEN`), extrai `fee_details` e executa `mp_processar_pagamento_server`. |
-| `mp-reconcile` | Interno (`x-internal-secret`) | Reconcilia cobranças pendentes (Split `/v1/payments/search` + fallback legado `/v1/orders`) e executa `mp_expirar_pagamentos_pendentes()`. |
-| `mp-estornar-pagamento` | Sim | Estorna pagamento pré-entrega usando token do locador; se falhar (saldo insuficiente/OAuth revogado), trava o cancelamento e abre alerta crítico `estorno_falhou_recebedor` para o Admin. |
+| `mp-webhook-worker` | Interno (`x-internal-secret`) | **Zona 2:** confirma na API do MP (token do locador via `payload.user_id` ou legado `MP_ACCESS_TOKEN`), extrai `fee_details` e executa `mp_processar_pagamento_server`; pagamento com `external_reference` `ind-<idreclamacao>` (indenização de acordo) vai para `mp_processar_indenizacao_server` (`processPaymentViaRpc`, `_shared/mp.ts`). |
+| `mp-reconcile` | Interno (`x-internal-secret`) | Reconcilia cobranças pendentes (Split `/v1/payments/search` + fallback legado `/v1/orders`), as indenizações de acordo ainda não pagas que já têm checkout (busca `ind-<id>` com o token do locador) e executa `mp_expirar_pagamentos_pendentes()`. |
+| `mp-estornar-pagamento` | Sim | Desistência antes da entrega: estorno total com o token do locador, pedido só pelas partes do aluguel (em `aguardando_entrega`, só pelo locador). **O Admin não estorna.** Se falhar (saldo insuficiente/OAuth revogado), trava o cancelamento, abre o alerta `estorno_falhou_recebedor` (o Admin só vê) e chama `registrar_falha_estorno_server(..., 'desistencia', ...)`: o locador é avisado e tem 72 h para tentar de novo ou pagar por fora. |
+| `mp-criar-pagamento-indenizacao` | Sim | Recebe `{ idreclamacao, metodo_escolhido?, origem? }` (meio: `pix`, padrão, ou `cartao_credito` à vista). Só o locatário de reclamação aberta pelo locador, em `aguardando_pagamento` ou `acordo_descumprido` sem quitação (restrito consegue pagar; banido não). Valor = acordado no banco + tarifa do meio (`calcularSplitServerCentavos(valor, 0, ...)`), `marketplace_fee: 0`, token do locador, `external_reference` `ind-<id>`, vence no `prazo_pagamento_em` (a quitação não vence). Grava `reclamacao_pagamento` (`indenizacao`, `valor_centavos` = total cobrado) e devolve `{ checkout_url }`. Conta MP do locador ausente/revogada → `liberar_por_fora_server` e `409 { codigo: 'por_fora' }`. |
+| `acordos-executar` | Interno (`x-internal-secret`) | `{ acao: 'estornos' }`: estorno parcial do acordo (`amount`), quitação por estorno e estorno total automático (desistência, pagamento após cancelamento, pagamento duplicado), com o token do locador, `X-Idempotency-Key` `<tipo>-<id>-<tentativas>` e resultado em `registrar_resultado_estorno_server`. `{ acao: 'vencidos' }`: prazo vencido → consulta o MP (busca `ind-<id>` ou `GET /v1/payments/{id}`) e só marca `marcar_descumprido_server` se o pagamento/estorno não existe lá. É a única peça que marca descumprimento. |
 | `mp-sync-tarifas` | Admin ou Interno | Rotina diária (1x/dia via cron ou botão no Admin) que consulta `/v1/payment_methods` + `/installments`, audita `fee_details` recentes e alerta divergências em `mp_alertas`. |
 
 ## Secrets obrigatórios
@@ -41,6 +43,76 @@ npx supabase functions deploy mp-webhook-worker --no-verify-jwt
 npx supabase functions deploy mp-reconcile --no-verify-jwt
 npx supabase functions deploy mp-estornar-pagamento
 npx supabase functions deploy mp-sync-tarifas --no-verify-jwt
+npx supabase functions deploy mp-criar-pagamento-indenizacao
+npx supabase functions deploy acordos-executar --no-verify-jwt
+```
+
+### Entrega 3 — reclamação (dinheiro do acordo)
+
+Há pagamentos reais: antes de publicar, a lista de sandbox do Mercado Pago (Task 10 do
+plano da Entrega 3) e, no painel, conferir que o código em produção de cada função é o
+da main. Pelo painel (sem CLI), cada função sobe com a pasta `_shared` inteira
+(`mp.ts`, `split.ts`, `acordo_regras.ts`, `auth.ts` e os demais módulos): `mp.ts` agora
+importa `acordo_regras.ts`, então qualquer função que importa `mp.ts` precisa dele.
+
+Ordem, depois de aplicadas as migrations da Entrega 3 (as RPCs `mp_processar_indenizacao_server`,
+`registrar_falha_estorno_server`, `acordos_para_executar_server`, `registrar_resultado_estorno_server`,
+`liberar_por_fora_server`, `acordos_vencidos_server` e `marcar_descumprido_server` precisam existir):
+
+1. `mp-webhook-worker` e `mp-reconcile` (redeploy: mudou `processPaymentViaRpc` em `_shared/mp.ts`;
+   precisam rotear `ind-<id>` antes de existir a primeira indenização).
+2. `mp-estornar-pagamento` (redeploy: Admin sem estorno; falha da desistência vira estorno automático).
+3. `acordos-executar` (nova, `--no-verify-jwt`).
+4. `mp-criar-pagamento-indenizacao` (nova, com JWT): por último, porque cria pagamentos.
+5. Agendamentos abaixo, no SQL Editor.
+
+Agendamentos (`pg_cron` + `pg_net`, mesmo padrão de
+`supabase/migrations/20261214_agendamentos_mp.sql`: URL do projeto no comando e o segredo
+lido do Vault, `mp_worker_internal_secret`, nunca escrito no comando). Os estornos rodam a
+cada 10 min em minutos defasados (5, 15, 25…) para não coincidirem com os vencidos (a cada
+30 min, nos minutos 0 e 30). Rodar só depois do deploy de `acordos-executar`:
+
+```sql
+-- select cron.unschedule(jobid)
+-- from cron.job
+-- where jobname in ('acordos-executar-estornos', 'acordos-executar-vencidos');
+--
+-- select cron.schedule(
+--   'acordos-executar-estornos',
+--   '5-59/10 * * * *',
+--   $$
+--   select net.http_post(
+--     url := 'https://qpoecvsparsmarnraskz.supabase.co/functions/v1/acordos-executar',
+--     headers := jsonb_build_object(
+--       'Content-Type', 'application/json',
+--       'x-internal-secret', (select decrypted_secret from vault.decrypted_secrets where name = 'mp_worker_internal_secret')
+--     ),
+--     body := '{"acao": "estornos"}'::jsonb,
+--     timeout_milliseconds := 150000
+--   );
+--   $$
+-- );
+--
+-- select cron.schedule(
+--   'acordos-executar-vencidos',
+--   '*/30 * * * *',
+--   $$
+--   select net.http_post(
+--     url := 'https://qpoecvsparsmarnraskz.supabase.co/functions/v1/acordos-executar',
+--     headers := jsonb_build_object(
+--       'Content-Type', 'application/json',
+--       'x-internal-secret', (select decrypted_secret from vault.decrypted_secrets where name = 'mp_worker_internal_secret')
+--     ),
+--     body := '{"acao": "vencidos"}'::jsonb,
+--     timeout_milliseconds := 150000
+--   );
+--   $$
+-- );
+--
+-- Conferência:
+--   select jobname, schedule, active from cron.job order by jobname;
+--   select status_code, created, left(coalesce(content::text, error_msg, ''), 160)
+--   from net._http_response order by created desc limit 5;
 ```
 
 ## Checklist no Painel do Mercado Pago

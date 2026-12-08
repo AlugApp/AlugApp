@@ -9,6 +9,10 @@ import {
   processPaymentViaRpc,
 } from "../_shared/mp.ts";
 
+// Desistência cujo estorno falhou na conta do locador: o cancelamento fica travado, o
+// Admin vê o alerta (só leitura; ele não estorna) e o estorno vira um estorno
+// automático "falhou": o locador é avisado e tem 72 h para tentar de novo pelo app ou
+// pagar por fora (mesmo mecanismo do acordo; depois, restrição).
 async function travarERegistrarFalhaEstorno(
   service: SupabaseClient,
   idsolicitacao: number,
@@ -24,35 +28,27 @@ async function travarERegistrarFalhaEstorno(
     detalhes: { motivo, ...detalhes },
   });
 
-  try {
-    const { data: adminEmails } = await service.from("admins").select("email");
-    const emails = (adminEmails ?? [])
-      .map((a) => String(a?.email ?? "").toLowerCase())
-      .filter(Boolean);
-    if (emails.length > 0) {
-      const { data: adminUsers } = await service
-        .from("users")
-        .select("id")
-        .in("email", emails);
-      for (const adm of adminUsers ?? []) {
-        await service.from("notificacoes_app").insert({
-          idusuario: adm.id,
-          idsolicitacao,
-          tipo: "alerta_estorno_admin",
-          titulo: "Estorno automático bloqueado — Ação necessária",
-          mensagem: `O estorno da solicitação #${idsolicitacao} falhou na conta do locador (${motivo}). Acesse o Painel Admin → Aluguéis para mediar.`,
-          lida: false,
-        });
-      }
-    }
-  } catch {
-    // Alerta principal em mp_alertas já está garantido
+  const { data: idEstorno, error: regErr } = await service.rpc("registrar_falha_estorno_server", {
+    p_idsolicitacao: idsolicitacao,
+    p_mp_payment_id: approvedId,
+    p_origem: "desistencia",
+    p_erro: motivo,
+  });
+
+  if (regErr || idEstorno === null || idEstorno === undefined) {
+    if (regErr) console.error("mp-estornar-pagamento: registrar_falha_estorno_server falhou", regErr.code);
+    return jsonResponse(
+      {
+        error: "Não foi possível concluir o estorno na conta do locador. O pedido não foi cancelado. Tente de novo mais tarde.",
+        codigo: "estorno_bloqueado_moderacao",
+      },
+      409,
+    );
   }
 
   return jsonResponse(
     {
-      error:
-        "Não foi possível concluir o estorno automático na conta do locador. O cancelamento foi travado e o caso foi encaminhado para a Moderação/Admin.",
+      error: "O estorno falhou na conta do locador. O locador foi avisado e tem 72 h para resolver.",
       codigo: "estorno_bloqueado_moderacao",
     },
     409,
@@ -112,12 +108,8 @@ Deno.serve(async (req) => {
       return jsonResponse({ error: "Solicitação inválida" }, 404);
     }
 
-    // Admin vem do banco (is_admin usa o e-mail confirmado da sessão), nunca do
-    // e-mail gravado no perfil, que o próprio usuário escreve.
-    const { data: ehAdminRpc } = await userClient.rpc("is_admin");
-    const ehAdmin = ehAdminRpc === true;
-
-    if (!ehAdmin && sol.idlocador !== perfil.id && sol.idlocatario !== perfil.id) {
+    // Só as partes do aluguel estornam: o Admin não move dinheiro.
+    if (sol.idlocador !== perfil.id && sol.idlocatario !== perfil.id) {
       return jsonResponse({ error: "Sem permissão para estornar este aluguel" }, 403);
     }
 
@@ -128,13 +120,10 @@ Deno.serve(async (req) => {
       );
     }
 
-    // Depois que o locador preparou o item, só ele ou um admin estornam: o
-    // locatário poderia receber o item sem confirmar e pedir o dinheiro de volta.
-    if (sol.status === "aguardando_entrega" && !ehAdmin && sol.idlocador !== perfil.id) {
-      return jsonResponse(
-        { error: "Nesta etapa o estorno é feito pelo locador ou pela equipe do AlugApp" },
-        403,
-      );
+    // Depois que o locador registrou a entrega, só ele estorna: o locatário poderia
+    // receber o item sem confirmar e pedir o dinheiro de volta.
+    if (sol.status === "aguardando_entrega" && sol.idlocador !== perfil.id) {
+      return jsonResponse({ error: "Nesta etapa o estorno é feito pelo locador." }, 403);
     }
 
     const { data: trans } = await service

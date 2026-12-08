@@ -1,3 +1,4 @@
+import { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.57.4";
 import {
   createServiceClient,
   fetchWithTimeout,
@@ -91,12 +92,100 @@ Deno.serve(async (req) => {
     }
   }
 
+  const indenizacoes = await reconciliarIndenizacoes(supabase);
+
   const { data: expirados } = await supabase.rpc("mp_expirar_pagamentos_pendentes");
 
   return jsonResponse({
     ok: true,
     verificados: pendentes?.length ?? 0,
     pagamentos_reconciliados: reconciliados,
+    indenizacoes_verificadas: indenizacoes.verificadas,
+    indenizacoes_reconciliadas: indenizacoes.reconciliadas,
     expirados: expirados ?? 0,
   });
 });
+
+/**
+ * Indenizações de acordo ainda não pagas (reclamação aberta pelo locador, aguardando
+ * pagamento, pausada ou descumprida sem quitação) que já têm checkout criado: busca
+ * `ind-<id>` no Mercado Pago com o token do locador e processa os achados pelo mesmo
+ * caminho idempotente do webhook. Qualquer erro aqui (inclusive tabelas da reclamação
+ * ainda não criadas) não atrapalha a reconciliação dos aluguéis.
+ */
+async function reconciliarIndenizacoes(
+  supabase: SupabaseClient,
+): Promise<{ verificadas: number; reconciliadas: number }> {
+  let verificadas = 0;
+  let reconciliadas = 0;
+  try {
+    const { data: recs, error: recErr } = await supabase
+      .from("reclamacao")
+      .select("idreclamacao, idsolicitacao")
+      .eq("aberta_por", "locador")
+      .in("status", ["aguardando_pagamento", "pausada_mp", "acordo_descumprido"])
+      .is("quitado_em", null)
+      .limit(50);
+    if (recErr || !recs || recs.length === 0) {
+      if (recErr) console.error("mp-reconcile: leitura das reclamações falhou", recErr.code);
+      return { verificadas, reconciliadas };
+    }
+
+    const ids = recs.map((r) => Number(r.idreclamacao));
+    const { data: checkouts, error: pgErr } = await supabase
+      .from("reclamacao_pagamento")
+      .select("idreclamacao")
+      .eq("tipo", "indenizacao")
+      .in("idreclamacao", ids);
+    if (pgErr) {
+      console.error("mp-reconcile: leitura das indenizações falhou", pgErr.code);
+      return { verificadas, reconciliadas };
+    }
+    const comCheckout = new Set((checkouts ?? []).map((p) => Number(p.idreclamacao)));
+    const alvo = recs.filter((r) => comCheckout.has(Number(r.idreclamacao)));
+    if (alvo.length === 0) return { verificadas, reconciliadas };
+
+    const { data: sols, error: solErr } = await supabase
+      .from("solicitacao_aluguel")
+      .select("idsolicitacao, idlocador")
+      .in("idsolicitacao", [...new Set(alvo.map((r) => Number(r.idsolicitacao)))]);
+    if (solErr) {
+      console.error("mp-reconcile: leitura dos aluguéis das indenizações falhou", solErr.code);
+      return { verificadas, reconciliadas };
+    }
+    const locadorDe = new Map((sols ?? []).map((s) => [Number(s.idsolicitacao), Number(s.idlocador)]));
+
+    for (const rec of alvo) {
+      const idLocador = locadorDe.get(Number(rec.idsolicitacao));
+      if (!idLocador) continue;
+      verificadas++;
+      try {
+        const cred = await obterAccessTokenLocador(supabase, idLocador);
+        if (!cred.ok || !cred.accessToken) continue;
+        const ref = `ind-${Number(rec.idreclamacao)}`;
+        const res = await fetchWithTimeout(
+          `https://api.mercadopago.com/v1/payments/search?external_reference=${encodeURIComponent(ref)}&sort=date_created&criteria=desc`,
+          {
+            method: "GET",
+            headers: { Authorization: `Bearer ${cred.accessToken}` },
+          },
+          6000,
+        );
+        if (!res.ok) continue;
+        const body = (await res.json()) as { results?: Array<Record<string, unknown>> };
+        const results = Array.isArray(body.results) ? body.results : [];
+        for (const payment of results) {
+          if (String(payment.external_reference ?? "") !== ref) continue;
+          if (typeof payment.live_mode === "boolean" && !isLiveModeCompativel(payment.live_mode)) continue;
+          await processPaymentViaRpc(supabase, payment);
+          reconciliadas++;
+        }
+      } catch {
+        // Próximo ciclo reprocessa
+      }
+    }
+  } catch (err) {
+    console.error("mp-reconcile: erro nas indenizações", err instanceof Error ? err.name : "");
+  }
+  return { verificadas, reconciliadas };
+}
