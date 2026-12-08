@@ -32,10 +32,44 @@ create temp table if not exists resultado_base_legal (
 );
 truncate resultado_base_legal;
 
+-- Devolve um CPF válido (só dígitos) que nenhum perfil usa. Rodar como postgres
+-- (lê privado.cpf_valido e privado.hash_cpf).
+create or replace function pg_temp.teste_cpf_livre()
+returns text
+language plpgsql
+as $$
+declare
+  v_cpf  text;
+  v_soma integer;
+begin
+  loop
+    v_cpf := lpad((floor(random() * 1000000000))::bigint::text, 9, '0');
+    v_soma := 0;
+    for k in 1 .. 9 loop
+      v_soma := v_soma + substr(v_cpf, k, 1)::int * (11 - k);
+    end loop;
+    v_cpf := v_cpf || (case when v_soma % 11 < 2 then 0 else 11 - v_soma % 11 end)::text;
+    v_soma := 0;
+    for k in 1 .. 10 loop
+      v_soma := v_soma + substr(v_cpf, k, 1)::int * (12 - k);
+    end loop;
+    v_cpf := v_cpf || (case when v_soma % 11 < 2 then 0 else 11 - v_soma % 11 end)::text;
+    exit when privado.cpf_valido(v_cpf)
+      and not exists (select 1 from public.users u where u.cpf_hash = privado.hash_cpf(v_cpf));
+  end loop;
+  return v_cpf;
+end;
+$$;
+
 -- Cria um usuário de teste (auth.users + users) e devolve id, auth_id, e-mail e
--- CPF (só dígitos; nulo sem p_com_cpf). O CPF é válido e nenhum perfil o usa.
--- Só é chamada dentro dos sub-blocos desfeitos das seções. Função temporária:
--- some quando a sessão termina.
+-- CPF (só dígitos, válido e que nenhum outro perfil usa).
+-- Em produção, users tem NOT NULL em "fullName", email, cpf, "birthDate",
+-- phone, gender, created_at e is_banned, então todo usuário de teste tem CPF:
+-- p_com_cpf ficou só para as chamadas existentes e não muda nada (passe true).
+-- Nenhum gatilho de INSERT em auth.users cria o perfil; o perfil é inserido
+-- aqui, como postgres (os gatilhos de users que só valem para o app passam).
+-- Só é chamada, como postgres, dentro dos sub-blocos desfeitos das seções.
+-- Funções temporárias: somem quando a sessão termina.
 create or replace function pg_temp.teste_criar_usuario(
   p_nome    text,
   p_com_cpf boolean,
@@ -46,27 +80,8 @@ create or replace function pg_temp.teste_criar_usuario(
 )
 language plpgsql
 as $$
-declare
-  v_soma integer;
 begin
-  if p_com_cpf then
-    loop
-      o_cpf := lpad((floor(random() * 1000000000))::bigint::text, 9, '0');
-      v_soma := 0;
-      for k in 1 .. 9 loop
-        v_soma := v_soma + substr(o_cpf, k, 1)::int * (11 - k);
-      end loop;
-      o_cpf := o_cpf || (case when v_soma % 11 < 2 then 0 else 11 - v_soma % 11 end)::text;
-      v_soma := 0;
-      for k in 1 .. 10 loop
-        v_soma := v_soma + substr(o_cpf, k, 1)::int * (12 - k);
-      end loop;
-      o_cpf := o_cpf || (case when v_soma % 11 < 2 then 0 else 11 - v_soma % 11 end)::text;
-      exit when privado.cpf_valido(o_cpf)
-        and not exists (select 1 from public.users u where u.cpf_hash = privado.hash_cpf(o_cpf));
-    end loop;
-  end if;
-
+  o_cpf := pg_temp.teste_cpf_livre();
   o_auth := gen_random_uuid();
   o_email := 'teste.base.legal.' || replace(o_auth::text, '-', '') || '@exemplo.invalid';
 
@@ -75,19 +90,13 @@ begin
   values (o_auth, '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated',
           o_email, '{}'::jsonb, '{}'::jsonb, now(), now());
 
-  -- Se algum gatilho do Auth já criou o perfil, completa esse perfil.
-  select u.id into o_id from public.users u where u.auth_id = o_auth;
-  if o_id is null then
-    insert into public.users (auth_id, "fullName", email, cpf, "birthDate", phone, gender,
-                              cep, rua, numero, bairro, cidade, estado)
-    values (o_auth, p_nome, o_email, o_cpf, date '1990-01-01',
-            '(00) 9' || lpad((floor(random() * 10000))::int::text, 4, '0')
-              || '-' || lpad((floor(random() * 10000))::int::text, 4, '0'),
-            'other', '00000-000', 'Rua de Teste', '1', 'Centro', 'Brasília', 'DF')
-    returning id into o_id;
-  else
-    update public.users set "fullName" = p_nome, cpf = o_cpf where id = o_id;
-  end if;
+  insert into public.users (auth_id, "fullName", email, cpf, "birthDate", phone, gender,
+                            cep, rua, numero, bairro, cidade, estado, created_at, is_banned)
+  values (o_auth, p_nome, o_email, o_cpf, date '1990-01-01',
+          '(00) 9' || lpad((floor(random() * 10000))::int::text, 4, '0')
+            || '-' || lpad((floor(random() * 10000))::int::text, 4, '0'),
+          'other', '00000-000', 'Rua de Teste', '1', 'Centro', 'Brasília', 'DF', now(), false)
+  returning id into o_id;
 end;
 $$;
 
@@ -108,7 +117,7 @@ begin
     perform set_config('request.jwt.claim.sub', '', false);
 
     select * into a_id, a_auth, a_email, a_cpf
-    from pg_temp.teste_criar_usuario('Ana Teste Termos', false);
+    from pg_temp.teste_criar_usuario('Ana Teste Termos', true);
 
     -- Aceite antigo gravado pelo servidor: o app não pode trocar.
     update public.users
@@ -249,7 +258,7 @@ begin
     perform set_config('request.jwt.claim.sub', '', false);
 
     select * into a_id, a_auth, a_email, a_cpf
-    from pg_temp.teste_criar_usuario('Ana Teste Anúncio', false);
+    from pg_temp.teste_criar_usuario('Ana Teste Anúncio', true);
 
     -- -------------------------------------------------------------- visitante
     perform set_config('request.jwt.claims', '{"role":"anon"}', false);
@@ -432,16 +441,21 @@ end $$;
 -- ============================================================================
 -- 3. Contrato do aluguel
 -- ============================================================================
--- Usuários A (locatário, com CPF), B (locador, com CPF) e C (terceiro, sem
--- CPF), conta Mercado Pago fictícia de B, dois anúncios de B (um completo e um
--- sem valor de reposição), um modelo de contrato de teste e os pedidos: tudo
--- criado aqui e desfeito no fim. As mensagens esperadas são cópias das da
--- migration 20261217.
+-- Usuários A (locatário), B (locador) e C (terceiro), conta Mercado Pago
+-- fictícia de B, dois anúncios de B (um completo e um sem valor de
+-- reposição), um modelo de contrato de teste e os pedidos: tudo criado aqui e
+-- desfeito no fim. Para o CPF sem oráculo, também D (conta logada sem perfil,
+-- só em auth.users). As mensagens esperadas são cópias das das migrations
+-- 20261217_contrato_aluguel e 20261217_cadastro_sem_oraculo_cpf.
+-- A mensagem "Não é permitido apagar o contrato de um aluguel." não aparece
+-- aqui: só postgres tem DELETE, e no SQL Editor a sessão é dele.
 do $$
 declare
   a_id bigint; a_auth uuid; a_email text; a_cpf text;
   b_id bigint; b_auth uuid; b_email text; b_cpf text;
   c_id bigint; c_auth uuid; c_email text; c_cpf text;
+  d_auth uuid; d_email text;
+  v_cpf_livre text; v_restricao text;
   v_cat integer; v_sugere boolean;
   v_item integer; v_item_sem integer;
   v_ini date; v_fim date;
@@ -461,7 +475,7 @@ declare
   m_fora_pendente constant text := 'O contrato só pode ser aceito enquanto o pedido está pendente.';
   m_imutavel      constant text := 'Não é permitido alterar o contrato aceito.';
   m_anexo_inteiro constant text := 'O anexo de identificação é gravado inteiro, de uma vez.';
-  m_nao_apaga     constant text := 'Não é permitido apagar o contrato de um aluguel.';
+  m_cpf_fixo      constant text := 'O CPF não pode ser alterado pelo app. Fale com o suporte do AlugApp.';
   m_modelo        constant text := 'O modelo de contrato publicado não muda. Crie uma versão nova.';
   m_so_locador    constant text := 'Apenas o locador do pedido pode aceitar este contrato.';
 begin
@@ -487,7 +501,7 @@ begin
     select * into b_id, b_auth, b_email, b_cpf
     from pg_temp.teste_criar_usuario('Bruno Teste Contrato', true);
     select * into c_id, c_auth, c_email, c_cpf
-    from pg_temp.teste_criar_usuario('Carla Teste Contrato', false);
+    from pg_temp.teste_criar_usuario('Carla Teste Contrato', true);
 
     -- Aceitar pedido exige conta Mercado Pago ativa do locador.
     insert into privado.contas_recebedor (idusuario, gateway, external_account_id, status)
@@ -733,7 +747,8 @@ begin
           r := r || array['servidor', 'Gravar só parte do anexo de identificação', m_anexo_inteiro, sqlerrm];
         end;
 
-        -- Só o papel postgres apaga contrato; service_role (Edge Functions), não.
+        -- service_role (Edge Functions) só lê contrato e modelo: sem DELETE, o
+        -- apagar para no privilégio da tabela (42501), antes do gatilho.
         begin
           begin
             set role service_role;
@@ -742,7 +757,34 @@ begin
             raise exception using errcode = 'P0001', message = 'apagou ' || v_n || ' linha(s)';
           end;
         exception when others then
-          r := r || array['servidor (service_role)', 'Apagar o contrato de um aluguel', m_nao_apaga, sqlerrm];
+          r := r || array['servidor (service_role)', 'Apagar o contrato de um aluguel (código do erro)', '42501',
+                          case when sqlstate = '42501' then '42501' else sqlstate || ': ' || sqlerrm end];
+        end;
+
+        select coalesce(string_agg(t || ' ' || p, ', ' order by t, p), 'nenhuma')
+               || ' / leitura: '
+               || case when has_table_privilege('service_role', 'public.contrato_aluguel', 'SELECT')
+                            and has_table_privilege('service_role', 'public.modelo_contrato', 'SELECT')
+                       then 'sim' else 'não' end
+          into v_txt
+        from unnest(array['public.contrato_aluguel', 'public.modelo_contrato']) as t,
+             unnest(array['INSERT', 'UPDATE', 'DELETE', 'TRUNCATE']) as p
+        where has_table_privilege('service_role', t, p);
+        r := r || array['servidor (service_role)', 'Gravar em contrato_aluguel e modelo_contrato (permissões)',
+                        'nenhuma / leitura: sim', v_txt];
+
+        -- O dono do banco, conectado como ele (SQL Editor), apaga: é o caminho
+        -- da limpeza manual e do job de guarda. Desfeito no fim deste bloco.
+        begin
+          begin
+            delete from public.contrato_aluguel where idsolicitacao = v_sol;
+            get diagnostics v_n = row_count;
+            raise exception using errcode = 'P0001', message = 'apagou ' || v_n || ' linha(s)';
+          end;
+        exception when others then
+          r := r || array['postgres (SQL Editor)', 'Apagar o contrato de teste', 'apagou 1 linha(s)',
+                          case when sqlstate = 'P0001' then sqlerrm
+                               else sqlerrm || ' (current_user ' || current_user || ', session_user ' || session_user || ')' end];
         end;
 
         raise exception using errcode = 'P0001', message = 'fim';
@@ -853,18 +895,22 @@ begin
           r := r || array['usuário C (terceiro)', 'versao_contrato_aluguel de outras pessoas', '(nulo)', 'erro: ' || sqlerrm];
         end;
 
-        -- Servidor com JWT de service_role (Edge Functions), sem ser parte do
-        -- pedido: privado.chamada_do_servidor() libera a resposta.
+        -- Servidor com papel e JWT de service_role (Edge Functions), sem ser
+        -- parte do pedido: privado.chamada_do_servidor() libera a resposta.
         reset role;
         perform set_config('request.jwt.claims', '{"role":"service_role"}', true);
         perform set_config('request.jwt.claim.sub', '', true);
         begin
-          r := r || array['servidor (JWT service_role)', 'versao_contrato_aluguel sem ser parte do pedido', '1',
-                          coalesce(public.versao_contrato_aluguel(v_sol)::text, '(nulo)')];
+          set role service_role;
+          v_txt := coalesce(public.versao_contrato_aluguel(v_sol)::text, '(nulo)');
+          reset role;
+          r := r || array['servidor (service_role)', 'versao_contrato_aluguel sem ser parte do pedido', '1', v_txt];
         exception when others then
-          r := r || array['servidor (JWT service_role)', 'versao_contrato_aluguel sem ser parte do pedido', '1',
+          -- o papel volta sozinho quando o sub-bloco é desfeito
+          r := r || array['servidor (service_role)', 'versao_contrato_aluguel sem ser parte do pedido', '1',
                           'erro: ' || sqlerrm];
         end;
+        reset role;
 
         -- B (locador)
         perform set_config('request.jwt.claims',
@@ -1072,6 +1118,33 @@ begin
           r := r || array['servidor', 'Alterar o anexo já gravado', m_imutavel, sqlerrm];
         end;
 
+        -- A consulta de conferência do PROGRESSO (aluguel pago sem anexo), só
+        -- neste pedido, e a geração à mão, que não refaz anexo já gravado.
+        -- gerar_anexos_pendentes() não roda aqui: ela passaria por contratos
+        -- reais.
+        begin
+          select count(*) into v_n
+          from public.contrato_aluguel c
+          join public.solicitacao_aluguel s on s.idsolicitacao = c.idsolicitacao
+          where c.idsolicitacao = v_sol
+            and c.anexo_identificacao is null
+            and not s.eh_moderacao
+            and s.status in ('aprovado', 'aguardando_entrega', 'em_andamento', 'aguardando_devolucao', 'concluido');
+          r := r || array['servidor', 'Anexo pendente / gerar de novo o anexo já gravado', '0 / não gerou',
+                          v_n || ' / ' || case when privado.gerar_anexo_contrato(v_sol) then 'gerou' else 'não gerou' end];
+        exception when others then
+          r := r || array['servidor', 'Anexo pendente / gerar de novo o anexo já gravado', '0 / não gerou',
+                          'erro: ' || sqlerrm];
+        end;
+
+        select coalesce(string_agg(p || ' ' || f, ', ' order by p, f), 'ninguém')
+          into v_txt
+        from unnest(array['anon', 'authenticated', 'service_role']) as p,
+             unnest(array['privado.gerar_anexos_pendentes()', 'privado.gerar_anexo_contrato(integer)']) as f
+        where has_function_privilege(p, f, 'EXECUTE');
+        r := r || array['servidor', 'Quem executa gerar_anexos_pendentes e gerar_anexo_contrato (além do postgres)',
+                        'ninguém', v_txt];
+
         -- A (parte) vê o anexo mascarado, mas não a cópia completa nem o hash dela.
         perform set_config('request.jwt.claims',
           json_build_object('sub', a_auth, 'role', 'authenticated', 'email', a_email)::text, false);
@@ -1117,6 +1190,140 @@ begin
       when others then
         r := r || array['servidor', 'Pagamento aprovado gera o anexo (CPF mascarado) e a cópia completa cifrada',
                         v_esperado, 'erro: ' || sqlerrm];
+    end;
+
+    -- ------------------------- CPF sem oráculo (20261217_cadastro_sem_oraculo_cpf)
+    -- O anexo mostra à outra parte o CPF mascarado. Ninguém pode perguntar ao
+    -- banco, sem limite, se um CPF existe: nem por cadastro_existe, nem
+    -- trocando o próprio CPF e vendo se o índice único recusa (23505).
+    begin
+      begin
+        reset role;
+        perform set_config('request.jwt.claims', '', false);
+        perform set_config('request.jwt.claim.sub', '', false);
+
+        -- D: conta logada sem perfil (quem está na tela Completar perfil).
+        d_auth := gen_random_uuid();
+        d_email := 'teste.base.legal.' || replace(d_auth::text, '-', '') || '@exemplo.invalid';
+        insert into auth.users (id, instance_id, aud, role, email, raw_app_meta_data, raw_user_meta_data,
+                                created_at, updated_at)
+        values (d_auth, '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated',
+                d_email, '{}'::jsonb, '{}'::jsonb, now(), now());
+
+        -- CPF válido que nenhum perfil usa (gerado aqui, como postgres).
+        v_cpf_livre := pg_temp.teste_cpf_livre();
+
+        perform set_config('request.jwt.claims',
+          json_build_object('sub', d_auth, 'role', 'authenticated', 'email', d_email)::text, false);
+        perform set_config('request.jwt.claim.sub', d_auth::text, false);
+        set role authenticated;
+
+        begin
+          r := r || array['conta logada sem perfil', 'cadastro_existe com o CPF de B (só dígitos / formatado)',
+                          'não existe / não existe',
+                          case when public.cadastro_existe(null, null, b_cpf) then 'existe' else 'não existe' end
+                          || ' / ' ||
+                          case when public.cadastro_existe(null, null,
+                                      regexp_replace(b_cpf, '^(\d{3})(\d{3})(\d{3})(\d{2})$', '\1.\2.\3-\4'))
+                               then 'existe' else 'não existe' end];
+        exception when others then
+          r := r || array['conta logada sem perfil', 'cadastro_existe com o CPF de B (só dígitos / formatado)',
+                          'não existe / não existe', 'erro: ' || sqlerrm];
+        end;
+
+        perform set_config('request.jwt.claims',
+          json_build_object('sub', a_auth, 'role', 'authenticated', 'email', a_email)::text, false);
+        perform set_config('request.jwt.claim.sub', a_auth::text, false);
+        set role authenticated;
+
+        begin
+          r := r || array['usuário A', 'cadastro_existe com o CPF de B', 'não existe',
+                          case when public.cadastro_existe(null, null, b_cpf) then 'existe' else 'não existe' end];
+        exception when others then
+          r := r || array['usuário A', 'cadastro_existe com o CPF de B', 'não existe', 'erro: ' || sqlerrm];
+        end;
+
+        -- Recusado antes do índice único: a resposta é a mesma, exista ou não.
+        begin
+          begin
+            update public.users set cpf = b_cpf where auth_id = a_auth;
+            get diagnostics v_n = row_count;
+            raise exception using errcode = 'P0001', message = 'alterou ' || v_n || ' linha(s)';
+          end;
+        exception when others then
+          r := r || array['usuário A', 'Trocar o próprio CPF pelo CPF de outra pessoa', m_cpf_fixo, sqlerrm];
+        end;
+
+        begin
+          begin
+            update public.users set cpf = v_cpf_livre where auth_id = a_auth;
+            get diagnostics v_n = row_count;
+            raise exception using errcode = 'P0001', message = 'alterou ' || v_n || ' linha(s)';
+          end;
+        exception when others then
+          r := r || array['usuário A', 'Trocar o próprio CPF por um CPF livre', m_cpf_fixo, sqlerrm];
+        end;
+
+        -- Editar o perfil sem mexer no CPF continua valendo (Editar perfil).
+        begin
+          begin
+            update public.users set "fullName" = 'Ana Teste Contrato', phone = '(00) 91111-1111' where auth_id = a_auth;
+            get diagnostics v_n = row_count;
+            raise exception using errcode = 'P0001', message = 'alterou ' || v_n || ' linha(s)';
+          end;
+        exception when others then
+          r := r || array['usuário A', 'Editar o próprio perfil sem mexer no CPF', 'alterou 1 linha(s)', sqlerrm];
+        end;
+
+        -- D cria o próprio perfil como o CompletarPerfil (INSERT pela API).
+        -- Com o CPF de outra pessoa, o índice único recusa (23505) e o app
+        -- mostra "CPF já cadastrado": o que sobra do oráculo é um palpite
+        -- errado por conta nova. Confere também o nome do índice que o app
+        -- procura na mensagem.
+        perform set_config('request.jwt.claims',
+          json_build_object('sub', d_auth, 'role', 'authenticated', 'email', d_email)::text, false);
+        perform set_config('request.jwt.claim.sub', d_auth::text, false);
+        set role authenticated;
+
+        begin
+          begin
+            insert into public.users (auth_id, "fullName", email, cpf, "birthDate", phone, gender,
+                                      cep, rua, numero, bairro, cidade, estado)
+            values (d_auth, 'Davi Teste Contrato', d_email, b_cpf, date '1990-01-01', '(00) 90000-0000', 'other',
+                    '00000-000', 'Rua de Teste', '1', 'Centro', 'Brasília', 'DF');
+            raise exception using errcode = 'P0001', message = 'gravou';
+          end;
+        exception when others then
+          get stacked diagnostics v_restricao = constraint_name;
+          r := r || array['conta logada sem perfil', 'Criar o perfil com o CPF de outra pessoa (código e índice do erro)',
+                          '23505 users_cpf_hash_key',
+                          sqlstate || ' ' || coalesce(nullif(v_restricao, ''), sqlerrm)];
+        end;
+
+        begin
+          begin
+            insert into public.users (auth_id, "fullName", email, cpf, "birthDate", phone, gender,
+                                      cep, rua, numero, bairro, cidade, estado)
+            values (d_auth, 'Davi Teste Contrato', d_email, v_cpf_livre, date '1990-01-01', '(00) 90000-0000', 'other',
+                    '00000-000', 'Rua de Teste', '1', 'Centro', 'Brasília', 'DF');
+            get diagnostics v_n = row_count;
+            raise exception using errcode = 'P0001', message = 'gravou ' || v_n || ' linha(s)';
+          end;
+        exception when others then
+          r := r || array['conta logada sem perfil', 'Criar o próprio perfil com um CPF livre (Completar perfil)',
+                          'gravou 1 linha(s)', sqlerrm];
+        end;
+
+        reset role;
+        raise exception using errcode = 'P0001', message = 'fim';
+      end;
+    exception
+      when sqlstate 'P0001' then
+        if sqlerrm <> 'fim' then
+          r := r || array['script', 'CPF sem oráculo: preparação', 'fim', 'erro: ' || sqlerrm];
+        end if;
+      when others then
+        r := r || array['script', 'CPF sem oráculo: preparação', 'fim', 'erro: ' || sqlstate || ': ' || sqlerrm];
     end;
 
     -- ------------------------------------------------ modelo publicado não muda

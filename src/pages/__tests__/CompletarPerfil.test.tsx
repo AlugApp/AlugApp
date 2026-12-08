@@ -67,3 +67,25 @@ describe('Completar perfil do login Google (RF047)', () => {
     expect(segunda).toHaveProperty('aceite_privacidade_em');
   });
 });
+
+// RF049 — o anexo do contrato mostra o CPF mascarado; o app não pode perguntar
+// ao banco se um CPF existe (seria um oráculo do CPF inteiro).
+describe('Completar perfil: CPF repetido (RF049)', () => {
+  test('[AUT-165] não consulta cadastro_existe pelo CPF e mostra "CPF já cadastrado" quando o índice users_cpf_hash_key recusa (23505)', async () => {
+    mockUpsert.mockResolvedValueOnce({
+      error: {
+        code: '23505',
+        message: 'duplicate key value violates unique constraint "users_cpf_hash_key"',
+        details: 'Key (cpf_hash)=(abc) already exists.',
+      },
+    });
+    const { container } = render(<CompletarPerfil />);
+    preencher(container);
+    fireEvent.click(screen.getByRole('button', { name: 'CONCLUIR CADASTRO' }));
+
+    expect(await screen.findByText('CPF já cadastrado. Utilize outro CPF ou faça login.')).toBeInTheDocument();
+    expect(mockUpsert).toHaveBeenCalledTimes(1);
+    expect(supabase.rpc).not.toHaveBeenCalledWith('cadastro_existe', expect.objectContaining({ p_cpf: expect.anything() }));
+    expect(mockRefreshProfile).not.toHaveBeenCalled();
+  });
+});

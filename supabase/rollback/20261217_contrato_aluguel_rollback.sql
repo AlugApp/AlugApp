@@ -5,15 +5,16 @@
 --     solicitacao_aluguel), trg_contrato_aluguel_imutavel,
 --     trg_contrato_aluguel_sem_apagar e trg_contrato_aluguel_sem_truncate (em
 --     contrato_aluguel) e trg_modelo_contrato_imutavel (em modelo_contrato), e
---     as funções da migration;
+--     as funções da migration (inclusive privado.gerar_anexos_pendentes,
+--     privado.gerar_anexo_contrato e privado.status_pago);
 --   * remove as tabelas contrato_aluguel e modelo_contrato e a coluna
 --     solicitacao_aluguel.hash_contrato_visto.
 --
 -- Os contratos são registros legais dos aluguéis. Se já houver contrato
 -- gravado, este rollback para com erro: guarde uma cópia da tabela
 -- public.contrato_aluguel (com as colunas do anexo completo cifrado) e apague
--- as linhas à mão antes, no SQL Editor (só o papel postgres consegue apagar
--- contrato), sabendo que elas se perdem.
+-- as linhas à mão antes, no SQL Editor (só o postgres conectado direto, como
+-- no SQL Editor, consegue apagar contrato), sabendo que elas se perdem.
 -- O app novo manda hash_contrato_visto ao pedir aluguel: publicar a versão
 -- anterior do app antes de rodar este rollback. Pode rodar mais de uma vez.
 -- =============================================================================
@@ -36,6 +37,9 @@ drop trigger if exists trg_00_solicitacao_cria_contrato on public.solicitacao_al
 drop trigger if exists trg_solicitacao_regras_contrato on public.solicitacao_aluguel;
 
 drop function if exists privado.fn_contrato_gera_anexo();
+drop function if exists privado.gerar_anexos_pendentes();
+drop function if exists privado.gerar_anexo_contrato(integer);
+drop function if exists privado.status_pago(text);
 drop function if exists privado.fn_solicitacao_cria_contrato();
 drop function if exists privado.fn_solicitacao_contrato_regras();
 drop function if exists public.aceitar_contrato(integer, text);

@@ -1,6 +1,6 @@
 # AlugApp — Documentação Técnica
 
-> Última atualização: 05/12/2026  
+> Última atualização: 08/12/2026  
 > Plataforma: React 19 + TypeScript + TailwindCSS + Supabase (PostgreSQL + Auth + Storage + Realtime + Edge Functions) + Mercado Pago (API de Orders)
 
 ---
@@ -639,3 +639,141 @@ Admin (e-mail/senha ou Google OAuth) clica "Tornar Admin" ou "Revogar Admin"
 2. **Banco de Dados (Supabase):** aplicar as migrations em ordem cronológica em `supabase/migrations/`.
 3. **Edge Functions e Secrets (Supabase CLI):** configurar secrets listados na Seção 9 e publicar as 6 funções (`mp-criar-pagamento`, `mp-estornar-pagamento`, `mp-webhook-ingest`, `mp-webhook-worker`, `mp-reconcile`, `admin-promover-usuario`).
 4. **Qualidade:** validar antes de publicar com `CI=true npm test -- --watchAll=false` e `npm run build`, garantindo ausência de segredos ou hashes sensíveis no bundle final (`build/`).
+5. **Proteção dos aluguéis (Entrega 1):** seguir o roteiro da seção 13.5. As migrations `20261216` e `20261217` exigem publicar o site e o Android novos junto.
+
+---
+
+## 13. Proteção dos aluguéis — Entrega 1
+
+### 13.1 Objetivo
+
+Deixar escrito e aceito, por cada usuário e em cada aluguel, que o contrato é entre locador e locatário e que o AlugApp é só intermediário:
+
+- todo usuário aceita os **Termos de Uso** versionados (versão `2026-12-v1`);
+- todo anúncio declara **valor de reposição** (R$ 1,00 a R$ 1.000.000,00), **diária de atraso** (R$ 0,01 a R$ 999.999,99), se o registro do estado do item pede **vídeo** e o aviso **"sem caução"**;
+- todo pedido novo nasce com um **contrato** (modelo `v1`) aceito pelo locatário, ao pedir, e pelo locador, antes de aceitar o pedido; depois do pagamento, o contrato ganha o **anexo de identificação**;
+- conta com contrato é **anonimizada** em vez de apagada, e os registros do aluguel ficam guardados por 5 anos.
+
+Desenho: `docs/superpowers/specs/2026-12-07-protecao-alugueis-design.md`. Plano: `docs/superpowers/plans/2026-12-08-entrega-1-base-legal.md`. Textos para o usuário: `public/termos-de-uso.html`, `public/politica-privacidade.html` e o modelo `v1` dentro de `supabase/migrations/20261217_contrato_aluguel.sql`.
+
+### 13.2 Ressalva jurídica
+
+"Nunca ser responsabilizado" não é garantível. O AlugApp cobra 10% e processa o pagamento, o que o aproxima do modelo "Mercado Livre" na jurisprudência. O CDC anula cláusulas que excluem responsabilidade (art. 25 e art. 51, I). O desenho **reduz o risco e documenta a diligência**. Os textos finais (Termos de Uso, modelos de contrato, Política de Privacidade) devem ser revisados por advogado ou professor de Direito. Até essa revisão, os três levam a marca `RASCUNHO: revisar com advogado antes de publicar`.
+
+### 13.3 Banco de dados: tabelas, colunas e funções novas
+
+| Migration | O que cria ou muda |
+|---|---|
+| `20261215_termos_uso.sql` | `users.aceite_termos_em` e `users.aceite_termos_versao` (o app não consegue alterar: gatilho `trg_users_termos_protege`); `termos_versao_vigente()` devolve `'2026-12-v1'`; `aceitar_termos(p_versao)` grava a data e a versão; `criar_perfil_cadastro(..., p_versao_termos)` grava o aceite no cadastro |
+| `20261216_anuncio_protecao.sql` | `item.valor_reposicao`, `item.diaria_atraso`, `item.exige_video`, `item.aviso_sem_caucao_aceito_em`; `categoria.sugere_video`; gatilho `trg_item_protecao` (anúncio novo sem reposição ou sem aviso é recusado; a hora do aviso é a do servidor; a diária de atraso vazia vira a diária do anúncio); `admin_definir_sugere_video(p_idcategoria, p_sugere)`, só Admin, com auditoria |
+| `20261217_contrato_aluguel.sql` | Tabelas `modelo_contrato` e `contrato_aluguel`; coluna `solicitacao_aluguel.hash_contrato_visto`; RPCs e gatilhos abaixo |
+| `20261218_guarda_exclusao.sql` | `users.anonimizado_em`; `usuario_tem_contrato(p_iduser)`; `admin_delete_user` passa a devolver `'anonimizado'` ou `'excluido'`, e `admin_delete_item`, `'excluido_logico'` ou `'excluido'`; a anonimização mantém o `cpf_hash` (impede recadastro com o mesmo CPF) |
+
+**`modelo_contrato`**: modelos com marcadores `{{...}}`, um único vigente (`v1`, número 1). Depois de publicado, o texto não muda (`trg_modelo_contrato_imutavel`): texto novo é versão nova.
+
+**`contrato_aluguel`** (um por pedido, chave `idsolicitacao` com `on delete restrict`):
+
+- cópia final do texto aceito, versão do modelo e **valores congelados em centavos** (aluguel, reposição, diária de atraso) e `exige_video`. Prazos e tetos leem daqui, nunca do anúncio;
+- aceites: `aceite_locatario_em` / `aceite_locatario_ip` (gravados no pedido) e `aceite_locador_em` / `aceite_locador_ip` (gravados por `aceitar_contrato`). O IP vem de `cf-connecting-ip`; se não houver, do **último** valor de `x-forwarded-for`. É dado auxiliar, nunca prova única;
+- **três hashes SHA-256** (hex, texto em UTF-8): `hash_sha256` (texto do contrato aceito), `anexo_hash_sha256` (anexo visível) e `anexo_completo_hash_sha256` (anexo completo antes de cifrar);
+- **anexo de identificação**, gravado quando o pagamento é aprovado (status `aprovado` ou posterior), em duas versões gravadas juntas:
+  - `anexo_identificacao`, visível às duas partes: nome completo e CPF mascarado `***.456.789-**` (ocultos os 3 primeiros dígitos e os 2 verificadores);
+  - `anexo_completo_cifrado`, só para o AlugApp: nome completo e CPF inteiro, cifrado como `users.cpf` (`enc:v1:`, chave `cpf_chave` do Vault; abre com `privado.decifrar_cpf`). Fica no contrato, então continua guardado depois que a conta é anonimizada. É fornecido só quando a lei exigir;
+- o app lê o contrato por **grant de coluna**: não lê os IPs, `anexo_completo_cifrado` nem `anexo_completo_hash_sha256` (com o nome e os 6 dígitos do meio do CPF, esse hash revelaria o CPF inteiro em poucas tentativas). No app, ler as colunas pelo nome: `select('*')` falha;
+- imutável (`trg_contrato_aluguel_imutavel`): o aceite do locador e o anexo entram uma vez; o resto nunca muda. Só o papel `postgres` apaga (`trg_contrato_aluguel_sem_apagar`, também para TRUNCATE).
+
+**RPCs** (executáveis por `authenticated` e `service_role`):
+
+| Função | O que faz |
+|---|---|
+| `previa_contrato(p_iditem, p_inicio, p_fim)` | Devolve `{ texto, hash, versao }` para o app mostrar antes do pedido. Recusa anúncio sem valor de reposição ou sem o aviso de caução |
+| `aceitar_contrato(p_idsolicitacao, p_hash)` | Aceite do locador, só com o pedido pendente e o hash igual ao gravado. Pode ser chamada de novo sem mudar data nem IP |
+| `contrato_aceito_locador(p_idsolicitacao)` | `true` quando o locador já aceitou |
+| `versao_contrato_aluguel(p_idsolicitacao)` | Número da versão do contrato do pedido (nulo em pedido sem contrato) |
+
+**Funções internas** (schema `privado`, sem acesso do app): `hash_texto`, `formatar_brl`, `formatar_cpf`, `mascarar_cpf`, `cifrar_texto`, `ip_requisicao`, `chamada_do_servidor`, `montar_texto_contrato`.
+
+**Gatilhos em `solicitacao_aluguel`**:
+
+- `trg_solicitacao_regras_contrato` (BEFORE INSERT e UPDATE): pedido do app sem `hash_contrato_visto` → `'Atualize o AlugApp para pedir este aluguel.'`; o hash não muda depois do pedido; aceitar um pedido com contrato sem o aceite do locador → `'Leia e aceite o contrato antes de aceitar o pedido.'`;
+- `trg_00_solicitacao_cria_contrato` (primeiro AFTER INSERT): regenera o texto com o valor já recalculado pelo servidor e cria o contrato com o aceite do locatário. Hash diferente → `'O contrato foi atualizado. Revise e aceite de novo.'` e o pedido não é gravado;
+- `trg_solicitacao_contrato_anexo` (AFTER UPDATE OF status): gera o anexo quando o pagamento é aprovado. Se falhar, só registra um aviso (nunca impede a confirmação do pagamento) e tenta de novo na próxima mudança de status.
+
+Pedidos feitos antes da `20261217` não têm contrato e seguem as regras de antes.
+
+**No app:** `src/lib/termos.ts` e `src/components/AceiteTermos.tsx` (tela de aceite dos Termos, antes de entrar no app); campos novos em `src/components/FormAnuncio.tsx` (`CadastrarItem` e `EditarItem`) e o cartão "Categorias que sugerem vídeo" no Admin; `src/lib/contrato.ts` e `src/components/ModalContrato.tsx` (prévia e aceite no `DetalhesItem`, aceite do locador e botão "Ver contrato" no `Chat`); mensagens de anonimização no Admin (`src/lib/admin.ts`).
+
+### 13.4 Script de teste
+
+`supabase/testes/teste_base_legal.sql` roda no SQL Editor (colar tudo e rodar). Ele cria os próprios usuários de teste (e-mail `@exemplo.invalid`), anúncios e pedidos dentro de sub-blocos que são desfeitos no fim (`errcode = 'P0001'`): nenhuma linha real é usada ou alterada e nada fica gravado. Pré-requisito: pelo menos 1 categoria.
+
+| Seção | O que testa |
+|---|---|
+| 1. Termos de Uso | O app não altera o aceite direto na tabela; versão desatualizada é recusada; aceite da versão vigente grava data e versão; visitante não aceita |
+| 2. Anúncio protegido | Anúncio sem reposição ou sem aviso é recusado; hora do aviso é a do servidor; diária de atraso herdada; não volta a nulo; só Admin muda a categoria |
+| 3. Contrato | Prévia com hash estável e sem CPF; nome com acento e aspas; hash diferente; app antigo sem hash; anúncio sem reposição; aceite do locador; pedido antigo sem contrato; contrato imutável e invisível a terceiros; canal de moderação; anexo com CPF mascarado, cópia completa cifrada e hashes |
+| 4. Guarda e exclusão | Conta com contrato é anonimizada (nome "Usuário removido", e-mail vazio, `cpf_hash` mantido, contrato preservado); pedido com contrato não é apagado; conta sem contrato é excluída como antes |
+
+**Resultado esperado:** todas as linhas com situação **OK**, e a linha "Seção N executada até o fim" de cada uma das 4 seções com `ok`. Se essa linha vier com erro, a seção parou no meio; se vier "ausente", a seção nem chegou ao fim. Nos dois casos é falha.
+
+A linha "Apagar o contrato de um aluguel" (service_role) usa `set role service_role`. Se vier "permission denied to set role", o papel `postgres` do projeto não pode assumir `service_role`: o teste não rodou, mas não é falha da migration.
+
+### 13.5 Roteiro de publicação
+
+Só existe o banco de produção, com pagamentos reais. Quem aplica as migrations e roda o script é o dono do produto, no SQL Editor.
+
+**Antes de aplicar**
+
+1. **Revisão do advogado** nos Termos de Uso, no modelo `v1` (dentro da `20261217`) e na Política de Privacidade. O modelo `v1` precisa ser revisado **antes** de aplicar a `20261217`: depois de aplicado, o texto não muda, e uma revisão vira um modelo novo (`v2`).
+2. Só depois da revisão, tirar a marca de rascunho: o comentário `<!-- RASCUNHO: revisar com advogado antes de publicar -->` no topo de `public/termos-de-uso.html` e de `public/politica-privacidade.html`, e o comentário `-- RASCUNHO: revisar com advogado antes de publicar` acima do insert do modelo na `20261217`. Atualizar a data de "Última atualização" da Política para o dia da publicação.
+3. Conferir os anúncios antes da `20261216`:
+
+   ```sql
+   select count(*) from public.item where valor_reposicao < 1;
+   ```
+
+   Esperado: `0`. Se der erro de coluna inexistente, a coluna ainda não existe e não há o que conferir. Se vier mais que 0, não aplicar e avisar quem implementou.
+
+**Aplicar, nesta ordem** (cada arquivo inteiro, um por vez; cada um roda dentro de `begin; ... commit;`, então um erro desfaz só aquele arquivo: parar e avisar):
+
+1. `supabase/migrations/20261214_agendamentos_mp.sql`
+2. `supabase/migrations/20261215_termos_uso.sql`
+3. `supabase/migrations/20261216_anuncio_protecao.sql`
+4. `supabase/migrations/20261217_contrato_aluguel.sql`
+5. `supabase/migrations/20261218_guarda_exclusao.sql`
+
+`20261215_entrega_retirada.sql` e `20261219_conta_mp_consulta_restrita.sql` **já estão aplicadas em produção: não reaplicar.**
+
+Cada migration tem o rollback em `supabase/rollback/<mesmo nome>_rollback.sql`. O rollback da `20261217` para com erro se já houver contrato gravado (são registros legais).
+
+**Testar:** rodar `supabase/testes/teste_base_legal.sql` e conferir o resultado da seção 13.4 (todas OK, nenhuma seção ausente). Falha é corrigida antes de seguir.
+
+**Publicar o site e o Android novo junto, logo depois das migrations:**
+
+- site: merge na `main` (o Vercel publica a partir dela);
+- Android: build novo na Play Store.
+
+O motivo: depois da `20261216`, o app antigo não consegue criar anúncio, porque não manda o valor de reposição (`'Informe o valor de reposição do item.'`). Depois da `20261217`, o app antigo não consegue pedir aluguel (`'Atualize o AlugApp para pedir este aluguel.'`), e o locador não consegue aceitar pedido com contrato (`'Leia e aceite o contrato antes de aceitar o pedido.'`), porque o app antigo não tem o aceite do contrato. Anúncios antigos sem valor de reposição não recebem pedidos até o locador completar o anúncio: vale avisar os locadores.
+
+**Depois de publicar (checklist)**
+
+- [ ] Advogado revisou Termos, modelo `v1` e Política, e as marcas de rascunho saíram só depois disso.
+- [ ] Num aceite real, pelo celular e pelo navegador, conferir no SQL Editor o IP gravado:
+
+  ```sql
+  select idsolicitacao, aceite_locatario_em, aceite_locatario_ip, aceite_locador_em, aceite_locador_ip
+  from public.contrato_aluguel
+  order by aceite_locatario_em desc
+  limit 5;
+  ```
+
+  Esperado: o IP do aparelho, não o do proxy do Supabase. Se gravar o do proxy, registrar como limitação (o IP é dado auxiliar).
+- [ ] Os aluguéis em andamento sem contrato (em 08/12/2026, um `aprovado` e um `aguardando_pagamento`) continuam seguindo as regras de antes.
+- [ ] Um pedido novo pelo app gera o contrato, o locador aceita o contrato antes de aceitar o pedido e, depois do pagamento, "Ver contrato" mostra o anexo com o CPF mascarado (casos CT-057 e CT-058 do QASE).
+
+### 13.6 Riscos conhecidos
+
+- **Fotos e vídeos guardados por mais tempo que o prometido:** o job que apaga fotos e vídeos (90 dias, ou 1 ano em reclamação sem acordo) só vem na Entrega 2. Até ele existir, as fotos ficam guardadas por mais tempo do que os Termos e a Política dizem. Publicar os textos junto com o job ou avisar o advogado.
+- **Troca da chave `cpf_chave` do Vault:** além de `users.cpf`, é preciso cifrar de novo `contrato_aluguel.anexo_completo_cifrado`. Sem isso, a cópia completa do anexo deixa de abrir.
+- **Prazo de 5 anos:** só o papel `postgres` apaga contrato. O primeiro contrato completa 5 anos em 2031; até lá, o job anual que apaga os registros vencidos precisa estar agendado.
+- **Modalidade fora do contrato:** a modalidade (entrega ou retirada) não aparece no texto do `v1`. Se o dono decidir que deve entrar, vira um modelo novo.
