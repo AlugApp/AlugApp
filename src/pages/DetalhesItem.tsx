@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { supabase } from "../lib/supabaseClient";
+import { Modalidade, ROTULO_MODALIDADE } from "../lib/localAluguel";
 import { useAuth } from "../contexts/AuthContext";
 import {
   calcularTotalComDesconto,
@@ -185,6 +186,7 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat, onOpenItem }: D
   const [tab, setTab] = useState<"info" | "indisponibilidade" | "regras">("info");
   const [showAluguel, setShowAluguel] = useState(false);
   const [aluguel, setAluguel] = useState({ inicio: "", fim: "", observacoes: "" });
+  const [modalidade, setModalidade] = useState<Modalidade>("retirada");
   const [sending, setSending] = useState(false);
   const [sendMsg, setSendMsg] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const [tarifas, setTarifas] = useState<TarifaPagamentoConfig[]>([...TARIFAS_FALLBACK_PADRAO]);
@@ -346,6 +348,8 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat, onOpenItem }: D
       data_fim_prevista: aluguel.fim,
       valor_total_previsto: calc.total,
       status: "pendente",
+      // "retirada" é o padrão do banco.
+      ...(modalidade === "entrega" && adicionais.includes("Entrega incluída") ? { modalidade_entrega: modalidade } : {}),
     };
 
     let { data: insertedSol, error } = await supabase
@@ -920,6 +924,23 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat, onOpenItem }: D
                     </div>
                   );
                 })()}
+
+                <fieldset>
+                  <legend className="text-sm text-gray-600 mb-1">Como você vai receber o item?</legend>
+                  <div className="flex gap-2">
+                    {(adicionais.includes("Entrega incluída") ? (["retirada", "entrega"] as const) : (["retirada"] as const)).map((m) => (
+                      <label key={m} className={`flex-1 border rounded-lg p-2 text-sm cursor-pointer flex items-center gap-2 ${modalidade === m ? "border-blue-600 bg-blue-50" : "border-gray-200"}`}>
+                        <input type="radio" name="modalidade" checked={modalidade === m} onChange={() => setModalidade(m)} />
+                        {ROTULO_MODALIDADE[m]}
+                      </label>
+                    ))}
+                  </div>
+                  <p className="text-[11px] text-gray-500 mt-1">
+                    {modalidade === "entrega"
+                      ? "O locador leva até o endereço do seu cadastro. Ele só o vê depois do pagamento."
+                      : "Você busca com o locador. O endereço aparece no chat depois do pagamento."}
+                  </p>
+                </fieldset>
 
                 <div>
                   <label className="text-sm text-gray-600 mb-1 block">Observações (enviada ao locador no chat)</label>

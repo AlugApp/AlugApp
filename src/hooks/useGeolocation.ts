@@ -35,7 +35,7 @@ export function useGeolocation() {
 
   // Retorna uma Promise com as coordenadas (ou null em caso de falha).
   // Permite que o chamador *aguarde* o GPS resolver — essencial no submit de um anúncio.
-  const getPosition = useCallback((): Promise<Coords | null> => {
+  const getPosition = useCallback((precisa = false): Promise<Coords | null> => {
     return new Promise((resolve) => {
       if (!navigator.geolocation) {
         setState(s => ({ ...s, error: 'Geolocalização não suportada neste dispositivo.', loading: false }));
@@ -56,7 +56,7 @@ export function useGeolocation() {
           setState(s => ({ ...s, error: msg, loading: false }));
           resolve(null);
         },
-        { enableHighAccuracy: false, timeout: 20000, maximumAge: 60000 }
+        { enableHighAccuracy: precisa, timeout: 20000, maximumAge: precisa ? 0 : 60000 }
       );
     });
   }, []);
