@@ -2877,6 +2877,70 @@
             "RF028"
           ],
           "file": "src/pages/__tests__/ChatConversaNova.test.tsx"
+        },
+        {
+          "key": "AUT-170",
+          "title": "aluguel de R$ 10,00: Pix cobra R$ 10,10 e cartão R$ 10,53, com marketplace_fee de R$ 1,00",
+          "rf": [
+            "RF039"
+          ],
+          "file": "src/lib/__tests__/pagamentos.test.ts"
+        },
+        {
+          "key": "AUT-171",
+          "title": "arredonda o total para cima: o locador nunca recebe menos que o anúncio menos 10%, de 1 centavo a valores altos",
+          "rf": [
+            "RF039"
+          ],
+          "file": "src/lib/__tests__/pagamentos.test.ts"
+        },
+        {
+          "key": "AUT-172",
+          "title": "texto da taxa do AlugApp para o locador mostra quanto ele recebe",
+          "rf": [
+            "RF039"
+          ],
+          "file": "src/lib/__tests__/pagamentos.test.ts"
+        },
+        {
+          "key": "AUT-173",
+          "title": "mostra a taxa de 10% descontada do locador, com o valor que ele recebe calculado do preço digitado",
+          "rf": [
+            "RF039"
+          ],
+          "file": "src/components/__tests__/FormAnuncio.test.tsx"
+        },
+        {
+          "key": "AUT-174",
+          "title": "o cartão da diária mostra quanto o locador recebe depois da taxa",
+          "rf": [
+            "RF039"
+          ],
+          "file": "src/components/__tests__/FormAnuncio.test.tsx"
+        },
+        {
+          "key": "AUT-175",
+          "title": "a aba Pagamentos do Perfil diz que a taxa de 10% do AlugApp sai do valor do locador",
+          "rf": [
+            "RF039"
+          ],
+          "file": "src/pages/__tests__/PerfilPagamentos.test.tsx"
+        },
+        {
+          "key": "AUT-176",
+          "title": "o locatário vê valor do aluguel + tarifa do Pix ou do cartão = total, sem linha de taxa do AlugApp",
+          "rf": [
+            "RF039"
+          ],
+          "file": "src/pages/__tests__/ChatPagamento.test.tsx"
+        },
+        {
+          "key": "AUT-177",
+          "title": "o locador vê no cartão do pedido quanto vai receber depois da taxa de 10% do AlugApp",
+          "rf": [
+            "RF039"
+          ],
+          "file": "src/pages/__tests__/ChatPagamento.test.tsx"
         }
       ]
     }

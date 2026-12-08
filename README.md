@@ -12,7 +12,7 @@ O **AlugApp** conecta pessoas para que possam alugar itens entre si — como fer
 - Listagem de itens disponíveis com filtros por categoria, preço, período e proximidade por raio
 - Tela de detalhes do item com calendário de indisponibilidades/reservas e cálculo automático com descontos semanal/mensal
 - Publicação e edição de itens com fotos, regras recorrentes (`REC:<dia>`) e proteção contra exclusão durante aluguel ativo
-- **Pagamentos e estornos via Mercado Pago:** Checkout Pro com divisão do valor entre locador e plataforma (o locador conecta a própria conta), confirmação por webhooks e estorno antes da entrega
+- **Pagamentos e estornos via Mercado Pago:** Checkout Pro com divisão do valor entre locador e plataforma (o locador conecta a própria conta), confirmação por webhooks e estorno antes da entrega. Quem aluga paga o valor do anúncio mais a tarifa do Pix ou do cartão; a taxa do AlugApp (10%) sai do valor do locador. Num aluguel de R$ 10,00 no Pix, o locatário paga R$ 10,10 e o locador recebe R$ 9,00
 - **Entrega ou retirada:** o locatário escolhe a modalidade e, após o pagamento, o chat mostra o local com rota pelo Waze, Google Maps ou Apple Maps
 - Favoritos com aviso de preço menor, conversa com o anunciante antes de alugar, perfil público e anúncios válidos por 1 ano com renovação
 - **Notificações persistentes na plataforma:** sino em tempo real (`NotificacoesBell`) e toasts globais para solicitações, pagamentos, estornos e entregas

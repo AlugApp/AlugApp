@@ -5,6 +5,9 @@ import {
   DESCONTO_MAXIMO, VALOR_MAXIMO_TEXTO, lerDesconto, sanitizarDesconto, sanitizarValor, validarValorDiaria,
   verificarIndisponibilidade,
 } from '../lib/limites';
+import {
+  ALIQUOTA_PLATAFORMA_PADRAO_BPS, calcularRecebimentoLocador, formatarCentavosBRL, textoTaxaAlugappLocador,
+} from '../lib/pagamentos';
 
 /**
  * Peças comuns de Criar e Editar Anúncio (#197): contador de caracteres,
@@ -25,12 +28,18 @@ export function ContadorCaracteres({ atual, limite, id }: { atual: number; limit
 
 const fmt = (n: number) => n.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
+/** Centavos de um valor digitado (número em reais); 0 se vazio ou inválido. */
+function centavosDoValor(numero: number): number {
+  return Number.isFinite(numero) && numero > 0 ? Math.round(numero * 100) : 0;
+}
+
 export function CampoValorDiaria({ valor, onChange, numero }: { valor: string; onChange: (v: string) => void; numero: number }) {
   const erro = valor.trim() !== '' ? validarValorDiaria(numero) : null;
+  const centavos = !erro ? centavosDoValor(numero) : 0;
   return (
     <div>
       <label htmlFor="valor-diaria" className="text-xs font-semibold text-gray-500 uppercase tracking-wider">
-        Valor que você vai receber por diária (R$) <span className="text-red-500">*</span>
+        Valor da diária (R$) <span className="text-red-500">*</span>
       </label>
       <div className="relative mt-1">
         <span className="absolute left-4 top-1/2 -translate-y-1/2 text-sm text-gray-400" aria-hidden="true">R$</span>
@@ -44,13 +53,18 @@ export function CampoValorDiaria({ valor, onChange, numero }: { valor: string; o
           onChange={(e) => onChange(sanitizarValor(e.target.value))}
           placeholder="0,00"
           aria-invalid={!!erro}
-          aria-describedby="valor-diaria-ajuda"
+          aria-describedby="valor-diaria-ajuda valor-diaria-taxa"
           className={`${classeCampo} pl-11 ${erro ? 'border-red-300 focus:ring-red-400' : ''}`}
           required
         />
       </div>
       <p id="valor-diaria-ajuda" className={`text-xs mt-1 ${erro ? 'text-red-500' : 'text-gray-400'}`}>
-        {erro ?? `De R$ 0,01 a ${VALOR_MAXIMO_TEXTO}. Você recebe este valor líquido; a taxa do AlugApp (10%) e a taxa de pagamento são somadas para o locatário na hora de alugar.`}
+        {erro ?? `De R$ 0,01 a ${VALOR_MAXIMO_TEXTO}. Quem aluga paga este valor mais a tarifa do Pix ou do cartão.`}
+      </p>
+      <p id="valor-diaria-taxa" className="text-xs mt-1 text-gray-600" aria-live="polite">
+        {centavos > 0
+          ? textoTaxaAlugappLocador(centavos, ALIQUOTA_PLATAFORMA_PADRAO_BPS, 'Numa diária de')
+          : textoTaxaAlugappLocador()}
       </p>
     </div>
   );
@@ -99,7 +113,9 @@ export function CartoesPreco({
       <div className="border border-gray-200 rounded-xl p-3 text-center flex flex-col justify-center gap-1">
         <p className="text-xs text-gray-500 font-semibold">Diária</p>
         <p className="text-lg font-bold text-green-600">R$ {fmt(diario)}</p>
-        <p className="text-[11px] text-gray-400">Você recebe</p>
+        <p className="text-[11px] text-gray-400">
+          Você recebe {formatarCentavosBRL(calcularRecebimentoLocador(centavosDoValor(diario)).valorLocadorCentavos)}
+        </p>
       </div>
       {cartoes.map((c) => {
         const temDesconto = lerDesconto(c.valor) > 0;

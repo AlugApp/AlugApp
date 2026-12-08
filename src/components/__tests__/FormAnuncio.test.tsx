@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
-import { CampoParcelamentoAnuncio, CartoesPreco, IndisponibilidadeAnuncio } from '../FormAnuncio';
+import { CampoParcelamentoAnuncio, CampoValorDiaria, CartoesPreco, IndisponibilidadeAnuncio } from '../FormAnuncio';
 
 function Precos() {
   const [semanal, setSemanal] = useState('10');
@@ -79,5 +79,30 @@ describe('Formulário do anúncio (#197)', () => {
     const select = screen.getByLabelText(/Máximo de parcelas/i) as HTMLSelectElement;
     expect(select.value).toBe('6');
     expect(screen.getByText(/parcelamento sem juros/i)).toBeInTheDocument();
+  });
+});
+
+function Valor() {
+  const [valor, setValor] = useState('');
+  return <CampoValorDiaria valor={valor} onChange={setValor} numero={Number(valor.replace(',', '.'))} />;
+}
+
+// Taxa do AlugApp paga pelo locador: o formulário do anúncio deixa a regra explícita.
+describe('Formulário do anúncio: taxa do AlugApp', () => {
+  test('[AUT-173] mostra a taxa de 10% descontada do locador, com o valor que ele recebe calculado do preço digitado', () => {
+    render(<Valor />);
+    expect(screen.getByLabelText(/Valor da diária/)).toBeInTheDocument();
+    expect(screen.queryByText(/Valor que você vai receber/)).toBeNull();
+    expect(screen.getByText('Taxa do AlugApp: 10% de cada aluguel, descontada do valor que você recebe. Num aluguel de R$ 10,00 você recebe R$ 9,00.')).toBeInTheDocument();
+    expect(screen.getByText(/Quem aluga paga este valor mais a tarifa do Pix ou do cartão/)).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText(/Valor da diária/), { target: { value: '25,00' } });
+    expect(screen.getByText('Taxa do AlugApp: 10% de cada aluguel, descontada do valor que você recebe. Numa diária de R$ 25,00 você recebe R$ 22,50.')).toBeInTheDocument();
+    expect(screen.queryByText(/valor integral|valor líquido|somadas para o locatário/)).toBeNull();
+  });
+
+  test('[AUT-174] o cartão da diária mostra quanto o locador recebe depois da taxa', () => {
+    render(<Precos />);
+    expect(screen.getByText('Você recebe R$ 9,00')).toBeInTheDocument();
   });
 });

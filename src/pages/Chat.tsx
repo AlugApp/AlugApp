@@ -25,9 +25,11 @@ import {
   maisAntigaPrimeiro,
 } from '../lib/conversas';
 import {
+  ALIQUOTA_PLATAFORMA_PADRAO_BPS,
   buscarMinhaContaRecebedor,
   buscarTarifasPagamento,
   calcularOpcoesPagamento,
+  calcularRecebimentoLocador,
   ContaRecebedorResumo,
   formatarCentavosBRL,
   formatarPercentualBps,
@@ -38,6 +40,7 @@ import {
   solicitarEstornoMercadoPago,
   TARIFAS_FALLBACK_PADRAO,
   TarifaPagamentoConfig,
+  textoTaxaAlugappLocador,
 } from '../lib/pagamentos';
 import { isNativeApp } from '../lib/deepLink';
 import {
@@ -1281,6 +1284,20 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
                           <p className="text-sm font-bold text-blue-700 mt-0.5">
                             {fmtBRL(sol.valor_total_previsto)}
                           </p>
+                          {isLocador && (sol.status === 'pendente' || sol.status === 'aguardando_pagamento') && (() => {
+                            const aliquotaAlugapp =
+                              tarifas.find((t) => t.ativo)?.aliquota_plataforma_bps ?? ALIQUOTA_PLATAFORMA_PADRAO_BPS;
+                            const { taxaAlugappCentavos, valorLocadorCentavos } = calcularRecebimentoLocador(
+                              reaisParaCentavos(sol.valor_total_previsto || 0),
+                              aliquotaAlugapp
+                            );
+                            return (
+                              <p className="text-[11px] text-gray-600 mt-0.5">
+                                Você recebe <strong className="text-gray-800">{formatarCentavosBRL(valorLocadorCentavos)}</strong>
+                                {' '}(taxa do AlugApp de {formatarPercentualBps(aliquotaAlugapp)}: {formatarCentavosBRL(taxaAlugappCentavos)})
+                              </p>
+                            );
+                          })()}
                         </>
                       )}
                     </div>
@@ -1343,7 +1360,7 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
                           {minhaContaMp && !minhaContaMp.conectada && (
                             <div className="bg-red-50 border border-red-200 rounded-xl p-3 space-y-2">
                               <p className="text-xs text-red-800 font-medium">
-                                Conecte sua conta do Mercado Pago para receber este aluguel diretamente. Você recebe o valor integral do aluguel; a taxa do AlugApp é paga por quem aluga.
+                                Conecte sua conta do Mercado Pago para receber este aluguel diretamente. A taxa do AlugApp ({formatarPercentualBps(tarifas.find((t) => t.ativo)?.aliquota_plataforma_bps ?? ALIQUOTA_PLATAFORMA_PADRAO_BPS)}) é descontada do valor que você recebe.
                               </p>
                               <button
                                 type="button"
@@ -1421,7 +1438,7 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
                                       <div className="min-w-0">
                                         <p className="text-xs font-bold text-gray-900">{op.rotulo}</p>
                                         <p className="text-[11px] text-gray-500">
-                                          AlugApp {formatarPercentualBps(op.aliquotaPlataformaBps)} + {op.rotulo} {formatarPercentualBps(op.aliquotaGatewayBps)}
+                                          Tarifa do {op.rotulo}: {formatarPercentualBps(op.aliquotaGatewayBps)}
                                           {op.detalheParcelamento ? ` · ${op.detalheParcelamento}` : ''}
                                         </p>
                                       </div>
@@ -1435,19 +1452,15 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
                                 {opcaoAtiva && (
                                   <div className="bg-gray-50 border border-gray-200 rounded-xl p-2.5 text-[11px] text-gray-600 space-y-1">
                                     <div className="flex justify-between">
-                                      <span>Aluguel do item (locador)</span>
-                                      <span>{formatarCentavosBRL(opcaoAtiva.valorLocadorCentavos)}</span>
+                                      <span>Valor do aluguel</span>
+                                      <span>{formatarCentavosBRL(opcaoAtiva.valorAnuncioCentavos)}</span>
                                     </div>
                                     <div className="flex justify-between">
-                                      <span>Taxa de intermediação AlugApp ({formatarPercentualBps(opcaoAtiva.aliquotaPlataformaBps)})</span>
-                                      <span>{formatarCentavosBRL(opcaoAtiva.taxaAlugappCentavos)}</span>
-                                    </div>
-                                    <div className="flex justify-between">
-                                      <span>Tarifa {opcaoAtiva.rotulo} ({formatarPercentualBps(opcaoAtiva.aliquotaGatewayBps)})</span>
+                                      <span>Tarifa do {opcaoAtiva.rotulo} ({formatarPercentualBps(opcaoAtiva.aliquotaGatewayBps)})</span>
                                       <span>{formatarCentavosBRL(opcaoAtiva.taxaGatewayEstimadaCentavos)}</span>
                                     </div>
                                     <div className="flex justify-between pt-1 border-t border-gray-200 font-bold text-gray-900 text-xs">
-                                      <span>Total final</span>
+                                      <span>Total</span>
                                       <span>{formatarCentavosBRL(opcaoAtiva.valorTotalCentavos)}</span>
                                     </div>
                                   </div>
@@ -1990,7 +2003,7 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
                 </div>
               </div>
               <p className="text-xs text-gray-600 leading-relaxed">
-                No AlugApp, o pagamento do aluguel cai <strong>direto na sua conta do Mercado Pago</strong> já com os 10% da plataforma e a tarifa do pagamento calculados por cima para o locatário. Conecte sua conta uma única vez para aceitar esta solicitação.
+                No AlugApp, o pagamento do aluguel cai <strong>direto na sua conta do Mercado Pago</strong>. Quem aluga paga o valor do anúncio mais a tarifa do Pix ou do cartão. {textoTaxaAlugappLocador(undefined, tarifas.find((t) => t.ativo)?.aliquota_plataforma_bps ?? ALIQUOTA_PLATAFORMA_PADRAO_BPS)} Conecte sua conta uma única vez para aceitar esta solicitação.
               </p>
               {actionError && (
                 <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl px-3 py-2">
