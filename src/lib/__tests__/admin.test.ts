@@ -13,7 +13,9 @@ import {
   atualizarTarifaPagamento,
   banUser,
   definirSugereVideo,
+  deleteUserAccount,
   demoteAdmin,
+  forceDeleteItem,
   isAdmin,
   isUserBanned,
   listarAdminsServidor,
@@ -260,5 +262,38 @@ describe('Categorias que sugerem vídeo (RF048)', () => {
     const falha = await definirSugereVideo(3, false);
     expect(falha.ok).toBe(false);
     expect(falha.erro).toBeTruthy();
+  });
+});
+
+// RF049 — Contrato: a exclusão pelo Admin guarda os registros do aluguel
+describe('Exclusão pelo Admin com contrato guardado (RF049)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  test('[AUT-164] excluir usuário com contrato informa que a conta foi anonimizada', async () => {
+    (supabase.rpc as jest.Mock).mockResolvedValueOnce({ data: 'anonimizado', error: null });
+    const anonimizada = await deleteUserAccount({ id: 5, email: 'x@y.com', fullName: 'Ana' });
+    expect(anonimizada).toEqual({
+      success: true,
+      message: 'Conta de Ana anonimizada: há contratos guardados por 5 anos.',
+    });
+    expect(supabase.rpc).toHaveBeenCalledWith('admin_delete_user', { p_iduser: 5 });
+
+    (supabase.rpc as jest.Mock).mockResolvedValueOnce({ data: 'excluido', error: null });
+    const excluida = await deleteUserAccount({ id: 5, email: 'x@y.com', fullName: 'Ana' });
+    expect(excluida).toEqual({ success: true, message: 'Conta de Ana excluída definitivamente.' });
+
+    (supabase.rpc as jest.Mock).mockResolvedValueOnce({ data: 'excluido_logico', error: null });
+    const retirado = await forceDeleteItem(9);
+    expect(retirado).toEqual({
+      success: true,
+      message: 'Anúncio retirado do ar; o histórico com contrato foi mantido.',
+    });
+    expect(supabase.rpc).toHaveBeenCalledWith('admin_delete_item', { p_iditem: 9 });
+
+    (supabase.rpc as jest.Mock).mockResolvedValueOnce({ data: 'excluido', error: null });
+    const removido = await forceDeleteItem(9);
+    expect(removido).toEqual({ success: true, message: 'Anúncio removido com sucesso pela moderação.' });
   });
 });

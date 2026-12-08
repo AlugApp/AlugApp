@@ -730,6 +730,7 @@ export default function Perfil({ onGoBack, onLogout, onGoToEditar, onGoToMyAnnou
             </div>
             <div className="px-6 py-5 space-y-4">
               <p className="text-sm text-gray-600">Esta ação é <strong>irreversível</strong>. Todos os seus dados serão removidos permanentemente.</p>
+              <p className="text-xs text-gray-500">Se você tiver aluguéis com contrato, a conta será anonimizada: seus dados pessoais saem do perfil, e o contrato, os pagamentos e as mensagens desses aluguéis ficam guardados por 5 anos, como dizem os Termos de Uso.</p>
               {isOAuthUser
                 ? <p className="text-xs text-gray-400 mt-1">Você entrou via Google — nenhuma senha é necessária. Clique em <strong>Deletar</strong> para confirmar.</p>
                 : <p className="text-sm text-gray-600 mt-1">Digite sua senha para confirmar.</p>

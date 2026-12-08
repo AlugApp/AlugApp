@@ -289,10 +289,12 @@ export async function unbanUser(target: {
 
 /**
  * Exclusão forçada de anúncio com remoção cascateada de integridade referencial no servidor.
+ * O servidor devolve 'excluido' ou, se o anúncio tiver aluguel com contrato,
+ * 'excluido_logico' (o anúncio só sai do ar e o histórico fica guardado).
  */
 export async function forceDeleteItem(iditem: number): Promise<{ success: boolean; message: string }> {
   try {
-    const { data: rpcSuccess, error: rpcErr } = await supabase.rpc('admin_delete_item', {
+    const { data: resultado, error: rpcErr } = await supabase.rpc('admin_delete_item', {
       p_iditem: iditem,
     });
 
@@ -303,11 +305,15 @@ export async function forceDeleteItem(iditem: number): Promise<{ success: boolea
       };
     }
 
-    if (!rpcSuccess) {
+    if (!resultado) {
       return {
         success: false,
         message: 'A exclusão do anúncio não foi confirmada pelo servidor.',
       };
+    }
+
+    if (resultado === 'excluido_logico') {
+      return { success: true, message: 'Anúncio retirado do ar; o histórico com contrato foi mantido.' };
     }
 
     return { success: true, message: 'Anúncio removido com sucesso pela moderação.' };
@@ -321,6 +327,8 @@ export async function forceDeleteItem(iditem: number): Promise<{ success: boolea
 /**
  * Exclusão definitiva de conta de usuário com remoção de vínculos em cascata no servidor.
  * Proteção estrita: Não permite excluir contas de administradores.
+ * O servidor devolve 'excluido' ou, se a pessoa tiver aluguel com contrato,
+ * 'anonimizado' (dados pessoais limpos, registros do aluguel guardados por 5 anos).
  */
 export async function deleteUserAccount(target: {
   id: number;
@@ -328,7 +336,8 @@ export async function deleteUserAccount(target: {
   fullName?: string;
 }): Promise<{ success: boolean; message: string }> {
   try {
-    const email = target.email.trim().toLowerCase();
+    // Conta já anonimizada fica sem e-mail.
+    const email = (target.email || '').trim().toLowerCase();
     if (isAdmin({ email }, { email })) {
       return {
         success: false,
@@ -336,7 +345,7 @@ export async function deleteUserAccount(target: {
       };
     }
 
-    const { data: rpcSuccess, error: rpcErr } = await supabase.rpc('admin_delete_user', {
+    const { data: resultado, error: rpcErr } = await supabase.rpc('admin_delete_user', {
       p_iduser: target.id,
     });
 
@@ -347,10 +356,17 @@ export async function deleteUserAccount(target: {
       };
     }
 
-    if (!rpcSuccess) {
+    if (!resultado) {
       return {
         success: false,
         message: 'A exclusão da conta não foi confirmada pelo servidor.',
+      };
+    }
+
+    if (resultado === 'anonimizado') {
+      return {
+        success: true,
+        message: `Conta de ${target.fullName || email} anonimizada: há contratos guardados por 5 anos.`,
       };
     }
 

@@ -1653,6 +1653,7 @@ export default function Admin({
             </p>
             <p className="text-[11px] text-red-700 bg-red-50 p-2.5 rounded-xl border border-red-200 mt-3 text-center">
               Esta ação removerá todos os anúncios, fotos, mensagens e transações do usuário sem volta.
+              Se a pessoa tiver contratos, a conta será anonimizada e os registros do aluguel ficam guardados por 5 anos.
             </p>
             <div className="flex gap-2 mt-6">
               <button
