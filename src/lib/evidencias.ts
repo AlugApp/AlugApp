@@ -32,6 +32,8 @@ export const TEXTO_O_QUE_AS_PROVAS_PROVAM =
 
 export const MENSAGEM_PRAZO_VENCIDO = 'O tempo para enviar esta prova acabou. Grave de novo.';
 const TRECHO_PRAZO_VENCIDO = 'O tempo para enviar esta prova acabou';
+/** evidencia-registrar: 404 "Prova não encontrada." (a prova sumiu) ≠ 404 do arquivo ausente. */
+const TRECHO_PROVA_SUMIU = 'Prova não encontrada';
 const MENSAGEM_INICIAR_FALHOU = 'Não foi possível começar a prova. Confira a internet e tente de novo.';
 const MENSAGEM_ENVIO_FALHOU = 'Não foi possível enviar o arquivo. Confira a internet e tente de novo.';
 const MENSAGEM_REGISTRO_FALHOU = 'Não foi possível registrar a prova. Confira a internet e tente de novo.';
@@ -146,9 +148,13 @@ export async function enviarProva(p: {
 
   if (!envio.enviado) {
     try {
+      // Com Blob, o storage-js manda o tipo do próprio Blob (ignora contentType), e o
+      // bucket só aceita o tipo base: 'video/webm', nunca 'video/webm;codecs=...'.
+      const contentType = tipoBase(p.mime);
+      const corpo = new Blob([p.arquivo], { type: contentType });
       const { error } = await supabase.storage
         .from(BUCKET)
-        .uploadToSignedUrl(envio.path, envio.token, p.arquivo, { contentType: tipoBase(p.mime) });
+        .uploadToSignedUrl(envio.path, envio.token, corpo, { contentType });
       if (error && !jaEnviado(error)) return { ok: false, erro: MENSAGEM_ENVIO_FALHOU, podeRepetir: true, id };
     } catch {
       return { ok: false, erro: MENSAGEM_ENVIO_FALHOU, podeRepetir: true, id };
@@ -164,10 +170,15 @@ export async function enviarProva(p: {
         enviosPendentes.delete(id);
         return { ok: false, erro: MENSAGEM_PRAZO_VENCIDO, podeRepetir: false };
       }
-      if (det.status === 404) {
+      if (det.status === 404 && !det.mensagem?.includes(TRECHO_PROVA_SUMIU)) {
         // O arquivo não chegou ao bucket: repetir envia de novo.
         envio.enviado = false;
         return { ok: false, erro: MENSAGEM_ENVIO_FALHOU, podeRepetir: true, id };
+      }
+      if (det.status === 404) {
+        // A prova não existe mais no servidor (pendente apagada): começa outra.
+        enviosPendentes.delete(id);
+        return { ok: false, erro: MENSAGEM_REFAZER, podeRepetir: false };
       }
       if (det.status === 422 || recusaDoServidor(det)) {
         enviosPendentes.delete(id);

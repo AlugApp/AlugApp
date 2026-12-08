@@ -69,8 +69,11 @@ describe('Envio das provas (RF050)', () => {
       body: { idsolicitacao: 9, momento: 'entrega', tipo: 'video', extensao: 'webm' },
     });
     expect(storageFrom).toHaveBeenCalledWith('evidencias');
-    // O upload usa o tipo base, sem ";codecs=".
-    expect(upload).toHaveBeenCalledWith('9/e1.webm', 'tk-e1', arquivo, { contentType: 'video/webm' });
+    // O upload usa o tipo base, sem ";codecs=": no Blob enviado (o storage-js usa o tipo do Blob) e no contentType.
+    expect(upload).toHaveBeenCalledWith('9/e1.webm', 'tk-e1', expect.any(Blob), { contentType: 'video/webm' });
+    const enviado: Blob = upload.mock.calls[0][2];
+    expect(enviado.type).toBe('video/webm');
+    expect(enviado.size).toBe(arquivo.size);
     expect(invoke).toHaveBeenNthCalledWith(2, 'evidencia-registrar', { body: { id: 'e1' } });
     // Ordem: iniciar, enviar o arquivo, registrar.
     expect(upload.mock.invocationCallOrder[0]).toBeGreaterThan(invoke.mock.invocationCallOrder[0]);
@@ -95,7 +98,7 @@ describe('Envio das provas (RF050)', () => {
     expect(segunda).toEqual(expect.objectContaining({ ok: true }));
     // Não inicia uma prova nova: o mesmo caminho e o mesmo token.
     expect(invoke.mock.calls.filter(([nome]) => nome === 'evidencia-iniciar')).toHaveLength(1);
-    expect(upload).toHaveBeenLastCalledWith('9/e2.jpg', 'tk-e2', arquivo, { contentType: 'image/jpeg' });
+    expect(upload).toHaveBeenLastCalledWith('9/e2.jpg', 'tk-e2', expect.any(Blob), { contentType: 'image/jpeg' });
     expect(invoke).toHaveBeenLastCalledWith('evidencia-registrar', { body: { id: 'e2' } });
   });
 
@@ -126,11 +129,21 @@ describe('Envio das provas (RF050)', () => {
     });
     expect(r).toEqual(expect.objectContaining({ ok: true }));
     expect(invoke.mock.calls.filter(([nome]) => nome === 'evidencia-iniciar')).toHaveLength(1);
-    expect(upload).toHaveBeenCalledWith('9/e4.mp4', 'tk-e4', arquivo, { contentType: 'video/mp4' });
+    expect(upload).toHaveBeenCalledWith('9/e4.mp4', 'tk-e4', expect.any(Blob), { contentType: 'video/mp4' });
+  });
+
+  test('[AUT-191] arquivo que já chegou ao bucket (resposta perdida): segue para o registro', async () => {
+    mockFuncoes('e7', '9/e7.jpg', []);
+    upload.mockResolvedValueOnce({ data: null, error: { message: 'The resource already exists', statusCode: '409' } });
+    const arquivo = new Blob(['foto'], { type: 'image/jpeg' });
+
+    const r = await enviarProva({ idsolicitacao: 9, momento: 'entrega', tipo: 'foto', arquivo, mime: 'image/jpeg' });
+    expect(r).toEqual(expect.objectContaining({ ok: true }));
+    expect(invoke).toHaveBeenLastCalledWith('evidencia-registrar', { body: { id: 'e7' } });
   });
 
   test('[AUT-192] prazo de 15 minutos vencido pede gravação nova', async () => {
-    mockFuncoes('e5', '9/e5.webm', [erroDaFuncao(409, 'O tempo para enviar esta prova acabou. Grave de novo.')]);
+    mockFuncoes('e5', '9/e5.webm', [erroDaFuncao(422, 'O tempo para enviar esta prova acabou. Grave de novo.')]);
     const arquivo = new Blob(['video'], { type: 'video/webm' });
 
     const r = await enviarProva({ idsolicitacao: 9, momento: 'entrega', tipo: 'video', arquivo, mime: 'video/webm' });
