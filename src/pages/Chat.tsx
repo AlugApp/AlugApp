@@ -64,7 +64,16 @@ import {
   BellOff,
   EllipsisVertical,
   Trash2,
+  FileText,
 } from 'lucide-react';
+import ModalContrato from '../components/ModalContrato';
+import {
+  aceitarContrato,
+  buscarContrato,
+  buscarResumosContratos,
+  ContratoAluguel,
+  ResumoContrato,
+} from '../lib/contrato';
 import ModeracaoChat, { CanalModeracao } from './ModeracaoChat';
 import { avisar, confirmar } from '../lib/dialogo';
 import {
@@ -101,6 +110,8 @@ interface Solicitacao {
   foto_antes_url?: string | null;
   foto_recebimento_url?: string | null;
   foto_devolucao_url?: string | null;
+  /** Hash do contrato aceito no pedido (RF049); nulo em pedido antigo, sem contrato. */
+  hash_contrato_visto?: string | null;
   item?: {
     nome: string;
     foto_url?: string;
@@ -211,6 +222,16 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
   const [minhaContaMp, setMinhaContaMp] = useState<ContaRecebedorResumo | null>(null);
   const [locadorMpPorSol, setLocadorMpPorSol] = useState<Record<number, boolean>>({});
   const [oauthPromptSolId, setOauthPromptSolId] = useState<number | null>(null);
+  // Contrato (RF049): resumo por pedido (valor de reposição) e o contrato aberto no modal.
+  const [contratos, setContratos] = useState<Record<number, ResumoContrato>>({});
+  const [contratoAberto, setContratoAberto] = useState<{
+    idsolicitacao: number;
+    contrato: ContratoAluguel;
+    modo: 'aceitar' | 'ver';
+  } | null>(null);
+  const [abrindoContrato, setAbrindoContrato] = useState<number | null>(null);
+  const [enviandoContrato, setEnviandoContrato] = useState(false);
+  const [erroContrato, setErroContrato] = useState<string | null>(null);
   const [oauthLoading, setOauthLoading] = useState(false);
 
   const [mensagens, setMensagens] = useState<Mensagem[]>([]);
@@ -348,6 +369,11 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
         locatario_user: usersRes.data?.find((u: any) => u.id === s.idlocatario) ?? null,
       };
     });
+
+    // Só pedidos feitos com contrato têm hash; os antigos seguem sem contrato.
+    setContratos(
+      await buscarResumosContratos(merged.filter((s) => s.hash_contrato_visto).map((s) => s.idsolicitacao))
+    );
 
     const agPagamento = merged.filter((s) => s.status === 'aguardando_pagamento');
     if (agPagamento.length > 0) {
@@ -720,8 +746,55 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
         setResponding(null);
         return;
       }
+      // Pedido com contrato (RF049): o locador lê e aceita antes de aceitar o
+      // pedido. Pedido antigo, sem contrato, segue direto como antes.
+      const contrato = await buscarContrato(id);
+      if (contrato && !contrato.aceite_locador_em) {
+        setErroContrato(null);
+        setContratoAberto({ idsolicitacao: id, contrato, modo: 'aceitar' });
+        setResponding(null);
+        return;
+      }
     }
 
+    await atualizarStatusPedido(id, novoStatus);
+    setResponding(null);
+  };
+
+  // Contrato aceito pelo locador: grava o aceite e só então aceita o pedido.
+  const handleAceitarContrato = async (hash: string) => {
+    if (!contratoAberto || enviandoContrato) return;
+    const id = contratoAberto.idsolicitacao;
+    setEnviandoContrato(true);
+    setErroContrato(null);
+    const r = await aceitarContrato(id, hash);
+    setEnviandoContrato(false);
+    if (!r.ok) {
+      setErroContrato(r.erro ?? null);
+      return;
+    }
+    setContratoAberto(null);
+    setResponding(id);
+    await atualizarStatusPedido(id, 'aguardando_pagamento');
+    setResponding(null);
+  };
+
+  // "Ver contrato" em qualquer cartão de pedido com contrato (com o anexo, se já existe).
+  const handleVerContrato = async (id: number) => {
+    if (abrindoContrato !== null) return;
+    setAbrindoContrato(id);
+    setActionError(null);
+    const contrato = await buscarContrato(id);
+    setAbrindoContrato(null);
+    if (!contrato) {
+      setActionError('Não foi possível abrir o contrato. Tente novamente.');
+      return;
+    }
+    setErroContrato(null);
+    setContratoAberto({ idsolicitacao: id, contrato, modo: 'ver' });
+  };
+
+  const atualizarStatusPedido = async (id: number, novoStatus: 'aguardando_pagamento' | 'rejeitado') => {
     const { error } = await supabase
       .from('solicitacao_aluguel')
       .update({ status: novoStatus })
@@ -737,7 +810,6 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
     } else {
       await load(true);
     }
-    setResponding(null);
   };
 
   const handlePagarMercadoPago = async (idsolicitacao: number, metodoEscolhido: string) => {
@@ -1295,6 +1367,26 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
                     <div className="mx-4 mb-3 p-2.5 bg-gray-50 rounded-xl border border-gray-100 text-xs text-gray-600">
                       <span className="font-semibold text-gray-700">Observações: </span>
                       {sol.observacoes}
+                    </div>
+                  )}
+
+                  {!sol.eh_moderacao && contratos[sol.idsolicitacao] && (
+                    <div className="mx-4 mb-3 p-3 bg-amber-50 rounded-xl border border-amber-200 space-y-2">
+                      <p className="text-xs text-amber-900 leading-relaxed">
+                        <span className="font-bold">
+                          Valor de reposição: {fmtBRL(contratos[sol.idsolicitacao].valor_reposicao_centavos / 100)}
+                        </span>{' '}
+                        — se o item se perder, não voltar ou quebrar sem conserto, quem alugou paga esse valor ao dono; se tiver conserto, paga o conserto até esse valor.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => handleVerContrato(sol.idsolicitacao)}
+                        disabled={abrindoContrato === sol.idsolicitacao}
+                        className="w-full py-2 text-xs font-semibold text-amber-900 bg-white border border-amber-200 hover:bg-amber-100 rounded-xl transition flex items-center justify-center gap-1.5 disabled:opacity-50"
+                      >
+                        <FileText className="w-3.5 h-3.5" />
+                        {abrindoContrato === sol.idsolicitacao ? 'Abrindo...' : 'Ver contrato'}
+                      </button>
                     </div>
                   )}
 
@@ -2020,6 +2112,23 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
         )}
         {perfilAberto !== null && (
           <PerfilPublico idUsuario={perfilAberto} onFechar={() => setPerfilAberto(null)} onOpenItem={onOpenItem} />
+        )}
+
+        {/* Contrato do pedido (RF049): aceite do locador ou só leitura */}
+        {contratoAberto && (
+          <ModalContrato
+            key={`${contratoAberto.modo}-${contratoAberto.contrato.hash_sha256}`}
+            texto={contratoAberto.contrato.texto}
+            hash={contratoAberto.contrato.hash_sha256}
+            modo={contratoAberto.modo}
+            rotuloAceite="Aceitar contrato e pedido"
+            onAceitar={handleAceitarContrato}
+            onFechar={() => { if (!enviandoContrato) { setContratoAberto(null); setErroContrato(null); } }}
+            anexo={contratoAberto.contrato.anexo_identificacao}
+            valorReposicao={fmtBRL(contratoAberto.contrato.valor_reposicao_centavos / 100)}
+            enviando={enviandoContrato}
+            erro={erroContrato}
+          />
         )}
       </div>
     );
