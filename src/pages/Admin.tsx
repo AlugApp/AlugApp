@@ -1652,7 +1652,9 @@ export default function Admin({
               Você está prestes a excluir a conta de <strong>"{deletingUserTarget.fullName}"</strong> ({deletingUserTarget.email}).
             </p>
             <p className="text-[11px] text-red-700 bg-red-50 p-2.5 rounded-xl border border-red-200 mt-3 text-center">
-              Esta ação removerá todos os anúncios, fotos, mensagens e transações do usuário sem volta.
+              Sem contratos, esta ação apaga sem volta os anúncios, fotos, mensagens e transações do usuário.
+              Se a pessoa tiver contratos, a conta será anonimizada e os registros do aluguel ficam guardados por 5 anos depois do fim do aluguel.
+              Conta com aluguel em andamento não pode ser excluída.
             </p>
             <div className="flex gap-2 mt-6">
               <button
