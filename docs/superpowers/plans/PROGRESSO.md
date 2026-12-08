@@ -43,6 +43,11 @@ Um aluguel real ficou em "Aguardando pagamento" com o pagamento aprovado no Merc
 - `20261220_z_pix_pago_com_saldo.sql`: checkout de Pix aceita saldo (`account_money`) e grava o aviso `pix_pago_com_saldo` (info); checkout antigo pago com saldo casa também com checkout de Pix; cria `privado.mp_reprocessar_pix_pago_com_saldo(p_idsolicitacao)` e a roda uma vez para liberar os pedidos já travados por esse motivo.
 - Rollback: `supabase/rollback/20261220_z_pix_pago_com_saldo_rollback.sql`. Teste: `supabase/testes/teste_pix_pago_com_saldo.sql`.
 - Publicada sozinha na main, antes das Entregas 2 a 4. **Quem redefinir `mp_processar_pagamento_server` (Entrega 3, Task 4) parte desta versão**, não da de 20261220.
+- Aplicada em produção em 08/12/2026 (teste 7/7 OK). O pedido travado tinha o alerta marcado como resolvido no Admin, então foi liberado com `privado.mp_reprocessar_pix_pago_com_saldo(82)` depois de reabrir o alerta.
+
+### Correção: "Solicitar Aluguel" cortado (08/12/2026)
+
+O modal não tinha altura máxima nem rolagem, e a barra inferior (z-50) ficava por cima dele, escondendo "Cancelar" e "Ver contrato e pedir". Agora ele fica em z-[80] (abaixo do contrato, z-[90]), tem altura limitada à tela, o conteúdo rola, os botões ficam fixos no rodapé, e um erro leva a rolagem de volta ao topo. Teste AUT-243 (a numeração 183–242 está reservada para as Entregas 2 a 4).
 
 ### Antes de aplicar (dono)
 
