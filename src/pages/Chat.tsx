@@ -1337,7 +1337,7 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
                           {minhaContaMp && !minhaContaMp.conectada && (
                             <div className="bg-red-50 border border-red-200 rounded-xl p-3 space-y-2">
                               <p className="text-xs text-red-800 font-medium">
-                                Conecte sua conta do Mercado Pago para receber este aluguel diretamente (com 10% do AlugApp descontados automaticamente).
+                                Conecte sua conta do Mercado Pago para receber este aluguel diretamente. Você recebe o valor integral do aluguel; a taxa do AlugApp é paga por quem aluga.
                               </p>
                               <button
                                 type="button"
