@@ -33,7 +33,7 @@
 - Só existe o banco de produção (sem ambiente de teste), e o MCP do Supabase é somente leitura. Quem implementa **não** aplica migrations nem roda SQL: escreve a migration, o rollback e o script de teste, e deixa o passo "rodar o script" para a pausa.
 - **Pausa ao fim da entrega:** Lucas aplica `20261219` e `20261220` no SQL Editor, publica as Edge Functions, roda `supabase/testes/teste_provas.sql` e devolve o resultado. Falhas são corrigidas antes da Entrega 3.
 - Os scripts de teste rodam em produção: só criam e alteram linhas próprias, dentro de sub-blocos desfeitos com `errcode = 'P0001'`; nunca alteram linhas que já existem.
-- Edge Functions: `deno check supabase/functions/<nome>/index.ts` antes de cada commit que mexe nelas (se `deno` não estiver no PATH, usar `"$LOCALAPPDATA/Microsoft/WinGet/Packages/DenoLand.Deno_Microsoft.Winget.Source_8wekyb3d8bbwe/deno.exe"`). Em 08/12/2026 as 10 funções existentes passam.
+- Edge Functions: `deno check --no-lock supabase/functions/<nome>/index.ts` antes de cada commit que mexe nelas (se `deno` não estiver no PATH, usar `"$LOCALAPPDATA/Microsoft/WinGet/Packages/DenoLand.Deno_Microsoft.Winget.Source_8wekyb3d8bbwe/deno.exe"`). Em 08/12/2026 as 10 funções existentes passam.
 - Agendamentos que chamam Edge Function seguem `20261214_agendamentos_mp.sql`: URL do projeto e `x-internal-secret` lido do Vault (`mp_worker_internal_secret`), nunca escrito no comando; ficam comentados no fim da migration e são rodados depois do deploy; conferir em `cron.job` e `net._http_response`.
 
 ## Review Focus
