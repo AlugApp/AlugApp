@@ -408,7 +408,6 @@ revoke all on function privado.montar_texto_contrato(text, integer, date, date, 
 -- estorno total antes da entrega). O replace tira o \r de arquivos salvos com
 -- CRLF. Depois de aplicado, o texto da v1 não muda: um texto novo é uma versão
 -- nova (v2...), para os contratos já aceitos continuarem iguais ao seu hash.
--- RASCUNHO: revisar com advogado antes de publicar
 insert into public.modelo_contrato (versao, numero, texto, vigente)
 values ('v1', 1, replace($modelo$CONTRATO DE ALUGUEL DE ITEM
 

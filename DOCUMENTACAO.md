@@ -724,8 +724,8 @@ Só existe o banco de produção, com pagamentos reais. Quem aplica as migration
 
 **Antes de aplicar**
 
-1. **Revisão do advogado** nos Termos de Uso, no modelo `v1` (dentro da `20261217`) e na Política de Privacidade. O modelo `v1` precisa ser revisado **antes** de aplicar a `20261217`: depois de aplicado, o texto não muda, e uma revisão vira um modelo novo (`v2`).
-2. Só depois da revisão, tirar a marca de rascunho: o comentário `<!-- RASCUNHO: revisar com advogado antes de publicar -->` no topo de `public/termos-de-uso.html` e de `public/politica-privacidade.html`, e o comentário `-- RASCUNHO: revisar com advogado antes de publicar` acima do insert do modelo na `20261217`. Atualizar a data de "Última atualização" da Política para o dia da publicação.
+1. **Textos jurídicos:** em 08/12/2026 o dono decidiu publicar os Termos de Uso, o modelo `v1` (dentro da `20261217`) e a Política de Privacidade sem revisão de advogado, e as marcas de rascunho foram retiradas. Depois de aplicado, o texto do `v1` não muda: uma revisão futura vira um modelo novo (`v2`), e Termos novos sobem a versão (`2026-12-v2`).
+2. Se a publicação não acontecer em 08/12/2026, trocar a data de "Última atualização" dos Termos e da Política para o dia da publicação.
 3. Conferir os anúncios antes da `20261216`:
 
    ```sql
@@ -757,7 +757,7 @@ O motivo: depois da `20261216`, o app antigo não consegue criar anúncio, porqu
 
 **Depois de publicar (checklist)**
 
-- [ ] Advogado revisou Termos, modelo `v1` e Política, e as marcas de rascunho saíram só depois disso.
+- [ ] Termos e Política no ar com a data do dia da publicação (publicados sem revisão de advogado, por decisão do dono em 08/12/2026).
 - [ ] Num aceite real, pelo celular e pelo navegador, conferir no SQL Editor o IP gravado:
 
   ```sql
