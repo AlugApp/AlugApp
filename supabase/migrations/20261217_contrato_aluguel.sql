@@ -55,12 +55,51 @@
 --
 -- Pedidos antigos (sem contrato) seguem as regras de hoje. Nenhum dado
 -- existente é alterado. Pode rodar mais de uma vez.
--- Ordem de publicação: com esta migration aplicada, só o app que manda
--- hash_contrato_visto consegue pedir aluguel (o app antigo recebe "Atualize o
--- AlugApp para pedir este aluguel.").
+-- Ordem de publicação: aplicar depois de (ou junto com)
+-- 20261217_cadastro_sem_oraculo_cpf.sql, que impede usar o CPF mascarado do
+-- anexo para descobrir o CPF inteiro. Com esta migration aplicada, só o app
+-- que manda hash_contrato_visto consegue pedir aluguel (o app antigo recebe
+-- "Atualize o AlugApp para pedir este aluguel.").
 -- Desfazer: supabase/rollback/20261217_contrato_aluguel_rollback.sql
+--
+-- Troca da chave cpf_chave (Vault). Ela cifra users.cpf e
+-- anexo_completo_cifrado e é a chave do HMAC de users.cpf_hash. Numa
+-- transação só, como postgres no SQL Editor, numa hora de pouco uso:
+--   1. lock table public.users, public.contrato_aluguel in exclusive mode;
+--   2. copiar para uma tabela temporária o texto decifrado com a chave antiga
+--      (privado.decifrar_cpf) de cada anexo_completo_cifrado e de cada
+--      users.cpf;
+--   3. trocar o segredo cpf_chave no Vault (vault.update_secret);
+--   4. alter table public.contrato_aluguel disable trigger trg_contrato_aluguel_imutavel;
+--   5. recifrar cada anexo (privado.cifrar_texto) SÓ quando
+--      privado.hash_texto(texto decifrado) = anexo_completo_hash_sha256, a
+--      prova de que o texto não mudou; se algum não conferir, rollback;
+--   6. alter table public.contrato_aluguel enable trigger trg_contrato_aluguel_imutavel;
+--   7. regravar users.cpf com os dígitos da tabela temporária: o gatilho
+--      trg_users_cpf_aceite cifra com a chave nova e recalcula cpf_hash;
+--   8. conferir as contagens e dar commit.
+--   Alternativa sem desligar o gatilho: segredo novo no Vault com o prefixo
+--   enc:v2:, privado.decifrar_cpf escolhendo a chave pelo prefixo, e o check
+--   de anexo_completo_cifrado e o gatilho de users aceitando enc:v2:. O que
+--   está em enc:v1: continua legível e nada é recifrado.
 -- =============================================================================
 begin;
+
+-- Uma versão anterior desta migration (antes do anexo completo cifrado) não é
+-- atualizada por aqui: create table if not exists e o modelo v1 com
+-- "on conflict do nothing" ficariam como estavam.
+do $$
+begin
+  if to_regclass('public.contrato_aluguel') is not null
+     and not exists (
+       select 1 from information_schema.columns
+       where table_schema = 'public'
+         and table_name = 'contrato_aluguel'
+         and column_name = 'anexo_completo_cifrado'
+     ) then
+    raise exception 'Já existe uma versão anterior desta migration (contrato_aluguel sem anexo_completo_cifrado). Rode supabase/rollback/20261217_contrato_aluguel_rollback.sql e aplique de novo.';
+  end if;
+end $$;
 
 -- -----------------------------------------------------------------------------
 -- 1. Tabelas e coluna
@@ -445,6 +484,10 @@ alter table public.modelo_contrato enable row level security;
 revoke all on public.modelo_contrato from anon, authenticated;
 grant select on public.modelo_contrato to authenticated;
 
+-- service_role (Edge Functions) só lê contrato e modelo: quem grava são as
+-- funções e gatilhos security definer do dono.
+revoke insert, update, delete, truncate on public.contrato_aluguel, public.modelo_contrato from service_role;
+
 drop policy if exists modelo_contrato_select on public.modelo_contrato;
 create policy modelo_contrato_select on public.modelo_contrato
   for select to authenticated using (true);
@@ -530,16 +573,18 @@ create trigger trg_contrato_aluguel_imutavel
   for each row execute function privado.fn_contrato_aluguel_imutavel();
 
 -- Contrato é registro legal (guarda de 5 anos): só o dono do banco apaga,
--- como na limpeza manual descrita no rollback ou no job de guarda da Task 5.
--- security invoker: current_user é quem apagou (o app nem tem DELETE;
--- service_role, das Edge Functions, também é barrado). Vale para TRUNCATE.
+-- conectado como ele (SQL Editor, pg_cron), como na limpeza manual descrita
+-- no rollback ou no job de guarda da Task 5. security invoker: current_user é
+-- quem apagou; session_user = 'postgres' barra também uma função security
+-- definer do dono chamada pela API (lá a sessão é a do PostgREST). O app e
+-- service_role nem têm DELETE (grants abaixo). Vale para TRUNCATE.
 create or replace function privado.fn_contrato_aluguel_sem_apagar()
 returns trigger
 language plpgsql
 set search_path = ''
 as $$
 begin
-  if current_user <> 'postgres' then
+  if not (current_user = 'postgres' and session_user = 'postgres') then
     raise exception 'Não é permitido apagar o contrato de um aluguel.' using errcode = '42501';
   end if;
   if tg_op = 'DELETE' then
@@ -869,13 +914,29 @@ grant execute on function public.aceitar_contrato(integer, text) to authenticate
 --     cifrado como users.cpf. Fica no contrato, não em users, então continua
 --     guardado depois que a conta é anonimizada (Task 5 limpa users.cpf).
 -- Uma falha aqui nunca impede a confirmação do pagamento: o anexo fica para a
--- próxima mudança de status do aluguel pago.
-create or replace function privado.fn_contrato_gera_anexo()
-returns trigger
-language plpgsql security definer
+-- próxima mudança de status do aluguel pago ou para
+-- privado.gerar_anexos_pendentes(), rodada à mão no SQL Editor.
+
+-- Status de aluguel pago (o anexo só existe a partir daqui).
+create or replace function privado.status_pago(p_status text)
+returns boolean
+language sql immutable
+set search_path = ''
+as $$
+  select coalesce(p_status in ('aprovado', 'aguardando_entrega', 'em_andamento', 'aguardando_devolucao', 'concluido'), false);
+$$;
+
+-- Gera e grava o anexo de um contrato que ainda não tem. Devolve true se
+-- gravou, false se não há contrato ou ele já tem anexo. Erros sobem para quem
+-- chamou. Sem security definer: só é chamada pelo gatilho abaixo (definer, do
+-- dono) e por gerar_anexos_pendentes (postgres).
+create or replace function privado.gerar_anexo_contrato(p_idsolicitacao integer)
+returns boolean
+language plpgsql
 set search_path = ''
 as $$
 declare
+  v_sol       record;
   v_hash      text;
   v_locador   record;
   v_locatario record;
@@ -883,72 +944,89 @@ declare
   v_completo  text;
   v_cifrado   text;
 begin
-  if new.eh_moderacao
-     or new.status is not distinct from old.status
-     or new.status not in ('aprovado', 'aguardando_entrega', 'em_andamento', 'aguardando_devolucao', 'concluido') then
-    return null;
-  end if;
-
   select c.hash_sha256 into v_hash
   from public.contrato_aluguel c
-  where c.idsolicitacao = new.idsolicitacao
-    and c.anexo_identificacao is null;
+  where c.idsolicitacao = p_idsolicitacao
+    and c.anexo_identificacao is null
+  for update;
   if not found then
+    return false;
+  end if;
+
+  select s.idlocador, s.idlocatario into v_sol
+  from public.solicitacao_aluguel s
+  where s.idsolicitacao = p_idsolicitacao;
+
+  select u.id,
+         coalesce(nullif(btrim(regexp_replace(u."fullName", '[[:space:][:cntrl:]]+', ' ', 'g')), ''), '(nome não informado)') as nome,
+         case when u.cpf like 'enc:v1:%' then privado.decifrar_cpf(u.cpf) end as cpf
+    into v_locador
+  from public.users u where u.id = v_sol.idlocador;
+
+  select u.id,
+         coalesce(nullif(btrim(regexp_replace(u."fullName", '[[:space:][:cntrl:]]+', ' ', 'g')), ''), '(nome não informado)') as nome,
+         case when u.cpf like 'enc:v1:%' then privado.decifrar_cpf(u.cpf) end as cpf
+    into v_locatario
+  from public.users u where u.id = v_sol.idlocatario;
+
+  v_visivel :=
+    'Anexo de identificação do contrato ' || v_hash || E'\n\n'
+    || 'LOCADOR: ' || coalesce(v_locador.nome, '(conta removida)')
+    || ', id AlugApp ' || coalesce(v_locador.id::text, v_sol.idlocador::text)
+    || ', CPF ' || coalesce(privado.mascarar_cpf(v_locador.cpf), 'não informado')
+    || E'\n'
+    || 'LOCATÁRIO: ' || coalesce(v_locatario.nome, '(conta removida)')
+    || ', id AlugApp ' || coalesce(v_locatario.id::text, v_sol.idlocatario::text)
+    || ', CPF ' || coalesce(privado.mascarar_cpf(v_locatario.cpf), 'não informado')
+    || E'\n\n'
+    || 'Gerado pelo AlugApp depois da confirmação do pagamento. No app, só as duas partes veem este anexo. '
+    || 'A identificação completa fica guardada pelo AlugApp e só é fornecida quando a lei exigir.';
+
+  v_completo :=
+    'Anexo de identificação completo do contrato ' || v_hash || E'\n\n'
+    || 'LOCADOR: ' || coalesce(v_locador.nome, '(conta removida)')
+    || ', id AlugApp ' || coalesce(v_locador.id::text, v_sol.idlocador::text)
+    || ', CPF ' || coalesce(privado.formatar_cpf(v_locador.cpf), 'não informado')
+    || E'\n'
+    || 'LOCATÁRIO: ' || coalesce(v_locatario.nome, '(conta removida)')
+    || ', id AlugApp ' || coalesce(v_locatario.id::text, v_sol.idlocatario::text)
+    || ', CPF ' || coalesce(privado.formatar_cpf(v_locatario.cpf), 'não informado')
+    || E'\n\n'
+    || 'Gerado pelo AlugApp depois da confirmação do pagamento. Guardado cifrado pelo AlugApp; '
+    || 'só é fornecido quando a lei exigir.';
+
+  v_cifrado := privado.cifrar_texto(v_completo);
+  if v_cifrado is null then
+    raise exception 'Chave de cifra indisponível (cpf_chave no Vault).';
+  end if;
+
+  update public.contrato_aluguel
+     set anexo_identificacao        = v_visivel,
+         anexo_hash_sha256          = privado.hash_texto(v_visivel),
+         anexo_completo_cifrado     = v_cifrado,
+         anexo_completo_hash_sha256 = privado.hash_texto(v_completo),
+         anexo_gerado_em            = now()
+   where idsolicitacao = p_idsolicitacao
+     and anexo_identificacao is null;
+
+  return found;
+end;
+$$;
+
+create or replace function privado.fn_contrato_gera_anexo()
+returns trigger
+language plpgsql security definer
+set search_path = ''
+as $$
+begin
+  if new.eh_moderacao
+     or new.status is not distinct from old.status
+     or not privado.status_pago(new.status) then
     return null;
   end if;
 
   begin
-    select u.id,
-           coalesce(nullif(btrim(regexp_replace(u."fullName", '[[:space:][:cntrl:]]+', ' ', 'g')), ''), '(nome não informado)') as nome,
-           case when u.cpf like 'enc:v1:%' then privado.decifrar_cpf(u.cpf) end as cpf
-      into v_locador
-    from public.users u where u.id = new.idlocador;
-
-    select u.id,
-           coalesce(nullif(btrim(regexp_replace(u."fullName", '[[:space:][:cntrl:]]+', ' ', 'g')), ''), '(nome não informado)') as nome,
-           case when u.cpf like 'enc:v1:%' then privado.decifrar_cpf(u.cpf) end as cpf
-      into v_locatario
-    from public.users u where u.id = new.idlocatario;
-
-    v_visivel :=
-      'Anexo de identificação do contrato ' || v_hash || E'\n\n'
-      || 'LOCADOR: ' || coalesce(v_locador.nome, '(conta removida)')
-      || ', id AlugApp ' || coalesce(v_locador.id::text, new.idlocador::text)
-      || ', CPF ' || coalesce(privado.mascarar_cpf(v_locador.cpf), 'não informado')
-      || E'\n'
-      || 'LOCATÁRIO: ' || coalesce(v_locatario.nome, '(conta removida)')
-      || ', id AlugApp ' || coalesce(v_locatario.id::text, new.idlocatario::text)
-      || ', CPF ' || coalesce(privado.mascarar_cpf(v_locatario.cpf), 'não informado')
-      || E'\n\n'
-      || 'Gerado pelo AlugApp depois da confirmação do pagamento. No app, só as duas partes veem este anexo. '
-      || 'A identificação completa fica guardada pelo AlugApp e só é fornecida quando a lei exigir.';
-
-    v_completo :=
-      'Anexo de identificação completo do contrato ' || v_hash || E'\n\n'
-      || 'LOCADOR: ' || coalesce(v_locador.nome, '(conta removida)')
-      || ', id AlugApp ' || coalesce(v_locador.id::text, new.idlocador::text)
-      || ', CPF ' || coalesce(privado.formatar_cpf(v_locador.cpf), 'não informado')
-      || E'\n'
-      || 'LOCATÁRIO: ' || coalesce(v_locatario.nome, '(conta removida)')
-      || ', id AlugApp ' || coalesce(v_locatario.id::text, new.idlocatario::text)
-      || ', CPF ' || coalesce(privado.formatar_cpf(v_locatario.cpf), 'não informado')
-      || E'\n\n'
-      || 'Gerado pelo AlugApp depois da confirmação do pagamento. Guardado cifrado pelo AlugApp; '
-      || 'só é fornecido quando a lei exigir.';
-
-    v_cifrado := privado.cifrar_texto(v_completo);
-    if v_cifrado is null then
-      raise exception 'Chave de cifra indisponível (cpf_chave no Vault).';
-    end if;
-
-    update public.contrato_aluguel
-       set anexo_identificacao        = v_visivel,
-           anexo_hash_sha256          = privado.hash_texto(v_visivel),
-           anexo_completo_cifrado     = v_cifrado,
-           anexo_completo_hash_sha256 = privado.hash_texto(v_completo),
-           anexo_gerado_em            = now()
-     where idsolicitacao = new.idsolicitacao
-       and anexo_identificacao is null;
+    perform privado.gerar_anexo_contrato(new.idsolicitacao);
   exception when others then
     raise warning 'Anexo de identificação do aluguel % não gerado: %', new.idsolicitacao, sqlerrm;
   end;
@@ -956,7 +1034,45 @@ begin
   return null;
 end;
 $$;
-revoke all on function privado.fn_contrato_gera_anexo() from public, anon, authenticated;
+
+-- Gera os anexos que faltaram: contrato de aluguel pago ainda sem anexo
+-- (a geração falhou na última mudança de status). Só o postgres, no SQL
+-- Editor: select privado.gerar_anexos_pendentes();  -- devolve quantos gerou
+-- Um contrato que falhar de novo só gera um aviso e não impede os outros.
+create or replace function privado.gerar_anexos_pendentes()
+returns integer
+language plpgsql
+set search_path = ''
+as $$
+declare
+  v_id    integer;
+  v_total integer := 0;
+begin
+  for v_id in
+    select c.idsolicitacao
+    from public.contrato_aluguel c
+    join public.solicitacao_aluguel s on s.idsolicitacao = c.idsolicitacao
+    where c.anexo_identificacao is null
+      and not s.eh_moderacao
+      and privado.status_pago(s.status)
+    order by c.idsolicitacao
+  loop
+    begin
+      if privado.gerar_anexo_contrato(v_id) then
+        v_total := v_total + 1;
+      end if;
+    exception when others then
+      raise warning 'Anexo de identificação do aluguel % não gerado: %', v_id, sqlerrm;
+    end;
+  end loop;
+  return v_total;
+end;
+$$;
+
+revoke all on function privado.status_pago(text) from public, anon, authenticated, service_role;
+revoke all on function privado.gerar_anexo_contrato(integer) from public, anon, authenticated, service_role;
+revoke all on function privado.fn_contrato_gera_anexo() from public, anon, authenticated, service_role;
+revoke all on function privado.gerar_anexos_pendentes() from public, anon, authenticated, service_role;
 
 drop trigger if exists trg_solicitacao_contrato_anexo on public.solicitacao_aluguel;
 create trigger trg_solicitacao_contrato_anexo
