@@ -18,13 +18,13 @@ Planos: `docs/superpowers/plans/2026-12-08-entrega-{1,2,3,4}-*.md`, executados e
 | Task | Estado | Commits |
 |---|---|---|
 | 1. Termos de Uso | concluída e revisada | `f009138`, `02a86dd` |
-| 2. Anúncio protegido | concluída e revisada | `4b819f1` |
-| 3. Contrato no banco | **a fazer** (uma tentativa parou no meio e não entrou na branch) | — |
+| 2. Anúncio protegido | concluída e revisada; faixa da reposição ajustada depois | `4b819f1`, `36b16c6` |
+| 3. Contrato no banco | concluída, **aguarda o dono** aplicar `20261217` e rodar a seção 3 de `teste_base_legal.sql` | `ffbfc35` |
 | 4. Contrato no app | a fazer | — |
 | 5. Guarda e exclusão | a fazer | — |
 | 6. Política e documentação | a fazer | — |
 
-Suíte do app depois da Task 2: 49 suítes, 164 testes passando; `tsc` limpo.
+Suíte do app depois da Task 3 (com a main mesclada em `589d692`): 51 suítes, 170 testes passando; `tsc` limpo.
 
 Fora dos planos, já na branch: `supabase/migrations/20261214_agendamentos_mp.sql` liga os agendamentos `mp-expirar-pagamentos` e `mp-reconcile-30m` (independente; pode ser aplicada antes).
 
@@ -36,6 +36,28 @@ Fora dos planos, já na branch: `supabase/migrations/20261214_agendamentos_mp.sq
 - Task 2 (ajuste pedido pelo dono em 08/12/2026, antes de aplicar em produção): valor de reposição de **R$ 1,00 a R$ 1.000.000,00**, inclusive (constantes `VALOR_REPOSICAO_MINIMO`/`VALOR_REPOSICAO_MAXIMO`; o campo aceita 7 dígitos antes da vírgula). A diária de atraso continua de R$ 0,01 a R$ 999.999,99. A migration `20261216` recria o `check` da reposição em toda execução.
 - **Para a Task 3:** o cliente pode voltar `item.diaria_atraso` a nulo num UPDATE; ler sempre `coalesce(i.diaria_atraso, i.valor_aluguel_diario)` (texto do contrato e `diaria_atraso_centavos`).
 - A regra "anúncio sem valor de reposição não recebe pedidos" é garantida na Task 3 (`previa_contrato` recusa) e na Task 4 (botão desabilitado).
+- Task 3, quem chamou: no gatilho BEFORE (`trg_solicitacao_regras_contrato`, security invoker) vale `current_user in ('anon','authenticated')`. Nas funções security definer `current_user` é o dono, então elas usam o JWT: `privado.chamada_do_servidor()` (sem claims = SQL Editor/conexão direta; `role` = `service_role`), `meu_usuario_id()` e `is_admin()`. O gatilho AFTER que cria o contrato só olha se o pedido tem hash: a exigência "pedido do app precisa de hash" fica no BEFORE.
+- Task 3, ordem dos gatilhos de `solicitacao_aluguel`: no INSERT, `trg_solicitacao_regras_contrato` roda antes de `trg_solicitacao_validar_insert` e `trg_00_solicitacao_cria_contrato` é o primeiro AFTER (o valor já recalculado pelo servidor). No UPDATE, as regras rodam depois de `trg_solicitacao_protege_colunas` (participante, papel e conta Mercado Pago já conferidos). `trg_solicitacao_contrato_anexo` é AFTER UPDATE OF status.
+- Task 3, texto e hash: o texto sai só do servidor (`previa_contrato` e o gatilho usam a mesma `privado.montar_texto_contrato`); hash SHA-256 do texto em UTF-8. Sem `now()` e sem CPF no texto; partes por nome e id AlugApp. Marcadores trocados numa passada só (um nome com `{{x}}` não é trocado de novo); nomes com espaços e caracteres de controle normalizados. Dinheiro no formato R$ 1.500,00, igual em qualquer idioma do servidor. O modelo é gravado sem `\r`, então o hash não depende do fim de linha do arquivo.
+- Task 3, corrida entre prévia e pedido: o gatilho trava o anúncio (`for no key update`, a mesma trava do UPDATE de `trg_atualiza_disponivel`) e confere `calcular_valor_aluguel` = `valor_total_previsto` antes de comparar o hash. Qualquer diferença dá "O contrato foi atualizado. Revise e aceite de novo." e desfaz o pedido.
+- Task 3, `previa_contrato` também recusa anúncio com reposição fora de R$ 1,00 a R$ 1.000.000,00 e anúncio sem o aviso de que não há caução (mensagem própria).
+- Task 3, colunas de IP (`aceite_locatario_ip`, `aceite_locador_ip`) não são liberadas ao app (grant por coluna). **Para a Task 4:** ler `contrato_aluguel` com as colunas pelo nome; `select('*')` falha.
+- Task 3, contrato imutável (`trg_contrato_aluguel_imutavel`, vale até para o dono do banco): só aceita preencher uma vez o aceite do locador e o anexo. `aceitar_contrato` pode ser chamada de novo sem erro (não muda data nem IP) e só aceita com o pedido pendente.
+- Task 3, anexo de identificação (nome completo e CPF das duas partes, visível às duas): gerado quando o status entra em aprovado, aguardando_entrega, em_andamento, aguardando_devolucao ou concluido. Se falhar, só registra um aviso (nunca impede a confirmação do pagamento) e tenta de novo na próxima mudança de status.
+- Task 3, texto do modelo v1 escrito com os pedidos do dono de 08/12/2026: resumo no início, cláusula clara de reposição (perda, não devolução, quebra sem conserto e conserto até o limite), cláusulas de proteção do AlugApp e registros guardados por 5 anos. Marca `-- RASCUNHO: revisar com advogado antes de publicar` acima do insert. No v1, o registro do estado do item diz sempre "fotos" (o vídeo só entra no texto a partir de um modelo com número 2 ou maior).
+- Task 3, pedidos feitos antes de `20261217` não têm contrato e seguem as regras de hoje (o locador aceita sem contrato).
+
+### Pendências da Task 3 (para o dono conferir)
+
+- **Publicação:** depois de aplicar `20261217`, o app atual não consegue pedir aluguel ("Atualize o AlugApp para pedir este aluguel.") e o locador não consegue aceitar pedido com contrato até ter o botão de aceite. Aplicar junto com a publicação da Task 4 no site e no Android.
+- Advogado: revisar o texto antes de aplicar. Depois de aplicado, o v1 não pode mudar; uma revisão vira modelo novo (`v2`, número 2), marcado como vigente no lugar do v1.
+- Modalidade (entrega ou retirada) não aparece no texto do contrato: confirmar com o dono se deve entrar.
+- O anexo mostra o CPF completo de cada parte à outra, depois do pagamento (como no desenho): confirmar com o advogado.
+- Funções do Admin que apagam pedidos de verdade vão falhar quando o pedido tiver contrato (chave com `on delete restrict`). Tratar na Task 5.
+- Achado fora do escopo: `locador_tem_conta_recebedor_ativa` (security definer) usa `current_user`, que lá dentro é sempre o dono; qualquer usuário logado consegue saber se outro usuário tem conta Mercado Pago ativa. Não foi mudado.
+- Achado fora do escopo: o `check` de status de `solicitacao_aluguel` não tem `'moderacao'`. O teste do canal de moderação só confere que o erro não é o do hash do contrato.
+- Testes que não dá para fazer no script de produção: anúncio com reposição fora da faixa (o `check` não deixa criar) e troca do modelo vigente (mexeria na linha v1, que já existe). O segundo foi trocado por mudar o preço do anúncio do próprio script entre a prévia e o pedido (mesmo mecanismo de hash).
+- Rollback `20261217`: para com erro se já houver contrato gravado (são registros legais).
 
 ### Pendências menores para a revisão final da Entrega 1
 
