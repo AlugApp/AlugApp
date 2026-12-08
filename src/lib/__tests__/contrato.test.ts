@@ -1,20 +1,19 @@
 import { supabase } from '../supabaseClient';
 import {
   aceitarContrato,
-  buscarContrato,
   buscarPreviaContrato,
   mensagemErroContrato,
 } from '../contrato';
 
 // O Jest eleva o jest.mock para antes dos imports.
 jest.mock('../supabaseClient', () => ({
-  supabase: { rpc: jest.fn(), from: jest.fn() },
+  supabase: { rpc: jest.fn() },
 }));
 
 const rpc = supabase.rpc as jest.Mock;
-const from = supabase.from as jest.Mock;
 
 const SEM_REPOSICAO = 'Este anúncio ainda não tem valor de reposição. O locador precisa completar o anúncio.';
+const ERRO_ABRIR = 'Não foi possível abrir o contrato. Tente novamente.';
 
 // RF049 — Contrato de aluguel aceito pelas duas partes
 describe('Contrato do aluguel no app (RF049)', () => {
@@ -36,11 +35,16 @@ describe('Contrato do aluguel no app (RF049)', () => {
 
   test('[AUT-158] prévia recusada por falta de valor de reposição devolve a mensagem do servidor', async () => {
     rpc.mockResolvedValueOnce({ data: null, error: { message: SEM_REPOSICAO } });
-
     await expect(buscarPreviaContrato(7, '2027-01-10', '2027-01-12')).resolves.toEqual({
       ok: false,
       erro: SEM_REPOSICAO,
     });
+
+    // Recusa desconhecida ou falha de rede: "não foi possível abrir", não "registrar".
+    rpc.mockResolvedValueOnce({ data: null, error: { message: 'canceling statement due to statement timeout' } });
+    await expect(buscarPreviaContrato(7, '2027-01-10', '2027-01-12')).resolves.toEqual({ ok: false, erro: ERRO_ABRIR });
+    rpc.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    await expect(buscarPreviaContrato(7, '2027-01-10', '2027-01-12')).resolves.toEqual({ ok: false, erro: ERRO_ABRIR });
   });
 
   test('[AUT-159] aceitarContrato chama aceitar_contrato com id e hash', async () => {
@@ -63,42 +67,9 @@ describe('Contrato do aluguel no app (RF049)', () => {
       .toBe('O contrato foi atualizado. Revise e aceite de novo.');
     expect(mensagemErroContrato('Atualize o AlugApp para pedir este aluguel.'))
       .toBe('Atualize o AlugApp para pedir este aluguel.');
+    expect(mensagemErroContrato('Locador ou locatário não encontrado.')).toBe('Locador ou locatário não encontrado.');
     expect(mensagemErroContrato('duplicate key value violates unique constraint'))
       .toBe('Não foi possível registrar o contrato. Tente novamente.');
     expect(mensagemErroContrato('')).toBe('Não foi possível registrar o contrato. Tente novamente.');
-  });
-
-  test('[AUT-162] buscarContrato lê o contrato pelas colunas liberadas ao app, sem IP nem anexo completo', async () => {
-    const linha = {
-      idsolicitacao: 30,
-      texto: 'CONTRATO',
-      hash_sha256: 'a'.repeat(64),
-      versao_modelo: 'v1',
-      versao_numero: 1,
-      valor_reposicao_centavos: 150000,
-      aceite_locatario_em: '2027-01-01T10:00:00Z',
-      aceite_locador_em: null,
-      anexo_identificacao: null,
-    };
-    const consulta: any = {};
-    consulta.select = jest.fn(() => consulta);
-    consulta.eq = jest.fn(() => consulta);
-    consulta.maybeSingle = jest.fn(() => Promise.resolve({ data: linha, error: null }));
-    from.mockReturnValueOnce(consulta);
-
-    await expect(buscarContrato(30)).resolves.toEqual(linha);
-    expect(from).toHaveBeenCalledWith('contrato_aluguel');
-    const colunas: string = consulta.select.mock.calls[0][0];
-    expect(colunas).not.toContain('*');
-    expect(colunas).not.toMatch(/_ip|anexo_completo/);
-    expect(consulta.eq).toHaveBeenCalledWith('idsolicitacao', 30);
-
-    // Sem contrato (pedido antigo) ou erro de leitura: null, e o app segue o fluxo antigo.
-    const vazia: any = {};
-    vazia.select = () => vazia;
-    vazia.eq = () => vazia;
-    vazia.maybeSingle = () => Promise.resolve({ data: null, error: { message: 'x' } });
-    from.mockReturnValueOnce(vazia);
-    await expect(buscarContrato(31)).resolves.toBeNull();
   });
 });

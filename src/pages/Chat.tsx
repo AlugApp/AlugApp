@@ -72,6 +72,7 @@ import {
   buscarContrato,
   buscarResumosContratos,
   ContratoAluguel,
+  MENSAGEM_ERRO_ABRIR,
   ResumoContrato,
 } from '../lib/contrato';
 import ModeracaoChat, { CanalModeracao } from './ModeracaoChat';
@@ -370,16 +371,18 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
       };
     });
 
-    // Só pedidos feitos com contrato têm hash; os antigos seguem sem contrato.
-    setContratos(
-      await buscarResumosContratos(merged.filter((s) => s.hash_contrato_visto).map((s) => s.idsolicitacao))
-    );
-
+    // Resumo dos contratos e conta MP dos locadores em paralelo. Só pedidos
+    // feitos com contrato têm hash; os antigos seguem sem contrato. Se a
+    // leitura dos contratos falhar, vem vazia e o resto da tela carrega.
     const agPagamento = merged.filter((s) => s.status === 'aguardando_pagamento');
-    if (agPagamento.length > 0) {
-      const checks = await Promise.all(
+    const [resumosContratos, checks] = await Promise.all([
+      buscarResumosContratos(merged.filter((s) => s.hash_contrato_visto).map((s) => s.idsolicitacao)),
+      Promise.all(
         agPagamento.map(async (s) => [s.idsolicitacao, await locadorSolicitacaoTemContaMP(s.idsolicitacao)] as const)
-      );
+      ),
+    ]);
+    setContratos(resumosContratos);
+    if (checks.length > 0) {
       setLocadorMpPorSol((prev) => {
         const next = { ...prev };
         for (const [sid, ok] of checks) next[sid] = ok;
@@ -733,8 +736,22 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
     window.location.assign(authorizeUrl);
   };
 
-  const handleResponder = async (id: number, novoStatus: 'aguardando_pagamento' | 'rejeitado') => {
+  // Lê o contrato do pedido. Falha de leitura (ou contrato que não aparece)
+  // avisa na tela e devolve null: nunca vira "pedido sem contrato".
+  const lerContrato = async (id: number): Promise<ContratoAluguel | null> => {
+    try {
+      const contrato = await buscarContrato(id);
+      if (contrato) return contrato;
+    } catch {
+      // segue para o aviso
+    }
+    setActionError(MENSAGEM_ERRO_ABRIR);
+    return null;
+  };
+
+  const handleResponder = async (sol: Solicitacao, novoStatus: 'aguardando_pagamento' | 'rejeitado') => {
     if (responding !== null) return;
+    const id = sol.idsolicitacao;
     setResponding(id);
     setActionError(null);
 
@@ -746,14 +763,20 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
         setResponding(null);
         return;
       }
-      // Pedido com contrato (RF049): o locador lê e aceita antes de aceitar o
-      // pedido. Pedido antigo, sem contrato, segue direto como antes.
-      const contrato = await buscarContrato(id);
-      if (contrato && !contrato.aceite_locador_em) {
-        setErroContrato(null);
-        setContratoAberto({ idsolicitacao: id, contrato, modo: 'aceitar' });
-        setResponding(null);
-        return;
+      // Pedido com contrato (RF049, tem hash): o locador lê e aceita antes de
+      // aceitar o pedido. Pedido antigo, sem hash, segue direto como antes.
+      if (sol.hash_contrato_visto) {
+        const contrato = await lerContrato(id);
+        if (!contrato) {
+          setResponding(null);
+          return;
+        }
+        if (!contrato.aceite_locador_em) {
+          setErroContrato(null);
+          setContratoAberto({ idsolicitacao: id, contrato, modo: 'aceitar' });
+          setResponding(null);
+          return;
+        }
       }
     }
 
@@ -784,12 +807,9 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
     if (abrindoContrato !== null) return;
     setAbrindoContrato(id);
     setActionError(null);
-    const contrato = await buscarContrato(id);
+    const contrato = await lerContrato(id);
     setAbrindoContrato(null);
-    if (!contrato) {
-      setActionError('Não foi possível abrir o contrato. Tente novamente.');
-      return;
-    }
+    if (!contrato) return;
     setErroContrato(null);
     setContratoAberto({ idsolicitacao: id, contrato, modo: 'ver' });
   };
@@ -1399,14 +1419,14 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
                       {sol.status === 'pendente' && isLocador && (
                         <div className="flex gap-2">
                           <button
-                            onClick={() => handleResponder(sol.idsolicitacao, 'rejeitado')}
+                            onClick={() => handleResponder(sol, 'rejeitado')}
                             disabled={isResponding}
                             className="flex-1 py-2 text-sm font-semibold text-red-600 bg-red-50 hover:bg-red-100 rounded-xl transition disabled:opacity-50"
                           >
                             {isResponding ? '...' : 'Rejeitar'}
                           </button>
                           <button
-                            onClick={() => handleResponder(sol.idsolicitacao, 'aguardando_pagamento')}
+                            onClick={() => handleResponder(sol, 'aguardando_pagamento')}
                             disabled={isResponding}
                             className="flex-1 py-2 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-xl transition disabled:opacity-50"
                           >

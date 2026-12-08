@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { FileText, X } from 'lucide-react';
 
 /**
@@ -35,32 +35,84 @@ export default function ModalContrato({
 }: ModalContratoProps) {
   const [lido, setLido] = useState(false);
   const aceitar = modo === 'aceitar';
+  const painelRef = useRef<HTMLDivElement>(null);
+  const fecharRef = useRef<HTMLButtonElement>(null);
+  // A tela de trás recria onFechar a cada render; o efeito lê sempre o atual.
+  const onFecharRef = useRef(onFechar);
+  onFecharRef.current = onFechar;
+  const enviandoRef = useRef(enviando);
+  enviandoRef.current = enviando;
+
+  // Foco para dentro ao abrir, Esc fecha (fora do envio), Tab não sai do
+  // modal e, ao fechar, o foco volta para quem abriu.
+  useEffect(() => {
+    const origem = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    fecharRef.current?.focus();
+    const aoTeclar = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (!enviandoRef.current) {
+          e.preventDefault();
+          onFecharRef.current();
+        }
+        return;
+      }
+      const painel = painelRef.current;
+      if (e.key !== 'Tab' || !painel) return;
+      const focaveis = Array.from(
+        painel.querySelectorAll<HTMLElement>('button, input, a[href], textarea, select, [tabindex]:not([tabindex="-1"])')
+      ).filter((el) => !el.hasAttribute('disabled'));
+      if (focaveis.length === 0) return;
+      const primeiro = focaveis[0];
+      const ultimo = focaveis[focaveis.length - 1];
+      const ativo = document.activeElement;
+      const fora = !painel.contains(ativo);
+      if (e.shiftKey && (ativo === primeiro || fora)) {
+        e.preventDefault();
+        ultimo.focus();
+      } else if (!e.shiftKey && (ativo === ultimo || fora)) {
+        e.preventDefault();
+        primeiro.focus();
+      }
+    };
+    document.addEventListener('keydown', aoTeclar);
+    return () => {
+      document.removeEventListener('keydown', aoTeclar);
+      if (origem && origem.isConnected) origem.focus();
+    };
+  }, []);
 
   return (
     <div className="fixed inset-0 z-[90] bg-black/50 flex items-end sm:items-center justify-center sm:p-4">
       <div
+        ref={painelRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="modal-contrato-titulo"
         className="w-full sm:max-w-lg bg-white rounded-t-2xl sm:rounded-2xl shadow-xl flex flex-col max-h-[88vh]"
       >
-        <div className="flex items-center gap-2 px-4 py-3 border-b border-gray-100 flex-shrink-0">
+        <div className="flex items-center gap-2 pl-4 pr-2 py-1.5 border-b border-gray-100 flex-shrink-0">
           <FileText className="w-5 h-5 text-blue-600 flex-shrink-0" aria-hidden="true" />
           <h2 id="modal-contrato-titulo" className="flex-1 text-base font-bold text-gray-900">
             Contrato do aluguel
           </h2>
           <button
+            ref={fecharRef}
             type="button"
             onClick={onFechar}
             disabled={enviando}
             aria-label="Fechar contrato"
-            className="w-8 h-8 rounded-full hover:bg-gray-100 flex items-center justify-center disabled:opacity-50"
+            className="w-11 h-11 rounded-full hover:bg-gray-100 flex items-center justify-center disabled:opacity-50"
           >
-            <X className="w-4 h-4 text-gray-500" />
+            <X className="w-5 h-5 text-gray-500" />
           </button>
         </div>
 
-        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-3">
+        <div
+          tabIndex={0}
+          role="region"
+          aria-label="Texto do contrato"
+          className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+        >
           <pre className="whitespace-pre-wrap break-words font-sans text-[13px] leading-relaxed text-gray-800">
             {texto}
           </pre>
@@ -80,7 +132,7 @@ export default function ModalContrato({
           </p>
           {valorReposicao && (
             <p className="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
-              <span className="font-bold">Valor de reposição: {valorReposicao}</span> (cláusula 6). Nada é cobrado antes: o AlugApp não cobra caução.
+              <span className="font-bold">Valor de reposição: {valorReposicao}.</span> Nada é cobrado antes: o AlugApp não cobra caução.
             </p>
           )}
           {erro && (

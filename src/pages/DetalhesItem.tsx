@@ -53,12 +53,14 @@ interface DetalhesProps {
 const MESES = ["Janeiro","Fevereiro","Março","Abril","Maio","Junho","Julho","Agosto","Setembro","Outubro","Novembro","Dezembro"];
 const DIAS_SEMANA = ["Dom","Seg","Ter","Qua","Qui","Sex","Sáb"];
 
+// Resumo do contrato do aluguel (modelo v1) e dos Termos de Uso.
 const REGRAS = [
-  { titulo: "Condições de devolução", texto: "O item deve ser devolvido nas mesmas condições em que foi entregue." },
-  { titulo: "Verificação", texto: "O responsável pelo item deve verificar seu estado no momento da devolução." },
-  { titulo: "Responsabilidade por danos", texto: "Em caso de danos, o locatário deve arcar com os custos de reparo ou reposição." },
+  { titulo: "Condições de devolução", texto: "O item deve ser devolvido até a data combinada, nas mesmas condições em que foi entregue." },
+  { titulo: "Estado do item", texto: "O estado do item fica registrado no app com fotos: na entrega, pelo locador, e no recebimento, por quem alugou." },
+  { titulo: "Perda ou dano", texto: "Se o item se perder, não for devolvido ou quebrar sem conserto, quem alugou paga ao dono o valor de reposição do anúncio; se tiver conserto, paga o conserto até esse valor. O AlugApp não cobra caução." },
+  { titulo: "Atraso", texto: "Devolução depois da data combinada: quem alugou paga ao dono a diária de atraso do anúncio, por dia." },
   { titulo: "Disponibilidade", texto: "O responsável pelo item deve estar disponível para a entrega e retirada nos horários combinados." },
-  { titulo: "Pagamento", texto: "O pagamento poderá ser processado pelo aplicativo ou diretamente ao responsável pelo item." },
+  { titulo: "Pagamento", texto: "O pagamento é feito pelo app, via Mercado Pago, e vai para a conta do locador. A taxa do AlugApp e a tarifa do pagamento são cobradas de quem aluga." },
 ];
 
 function CalendarioLeitura({
@@ -220,8 +222,9 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat, onOpenItem }: D
   const [modalidade, setModalidade] = useState<Modalidade>("retirada");
   const [sending, setSending] = useState(false);
   const [sendMsg, setSendMsg] = useState<{ type: "success" | "error"; text: string } | null>(null);
-  // Contrato (RF049): prévia aberta para o locatário aceitar antes do pedido.
-  const [previa, setPrevia] = useState<PreviaContrato | null>(null);
+  // Contrato (RF049): prévia aberta para o locatário aceitar antes do pedido,
+  // com o valor de reposição relido junto (o dono pode ter mudado o anúncio).
+  const [previa, setPrevia] = useState<(PreviaContrato & { valorReposicao: number | string | null }) | null>(null);
   const [erroContrato, setErroContrato] = useState<string | null>(null);
   const [tarifas, setTarifas] = useState<TarifaPagamentoConfig[]>([...TARIFAS_FALLBACK_PADRAO]);
 
@@ -372,12 +375,28 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat, onOpenItem }: D
     return { calc, idlocatario: myProfile.id, idlocador: owner.id };
   };
 
+  /**
+   * Prévia do contrato e, junto, o valor de reposição atual do anúncio: o
+   * destaque do modal mostra o mesmo valor da cláusula do texto. Se a releitura
+   * falhar, o destaque não aparece (o valor continua no texto do contrato).
+   */
+  const carregarPrevia = async () => {
+    const [r, atual] = await Promise.all([
+      buscarPreviaContrato(item.iditem, aluguel.inicio, aluguel.fim),
+      supabase.from("item").select("valor_reposicao").eq("iditem", item.iditem).maybeSingle(),
+    ]);
+    const relido = !atual.error && atual.data ? (atual.data as { valor_reposicao: number | string | null }) : null;
+    if (relido) setItem((anterior: any) => (anterior ? { ...anterior, valor_reposicao: relido.valor_reposicao } : anterior));
+    if (!r.ok) return r;
+    return { ok: true as const, previa: { ...r.previa, valorReposicao: relido ? relido.valor_reposicao : null } };
+  };
+
   // Primeiro passo: o servidor monta o contrato destas datas e o app mostra para aceitar.
   const handleSolicitar = async () => {
     if (!validarPedido()) return;
     setSending(true);
     setSendMsg(null);
-    const r = await buscarPreviaContrato(item.iditem, aluguel.inicio, aluguel.fim);
+    const r = await carregarPrevia();
     setSending(false);
     if (!r.ok) {
       setSendMsg({ type: "error", text: r.erro });
@@ -434,7 +453,7 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat, onOpenItem }: D
       console.error("Erro no insert da solicitação:", error);
       if (contratoFoiAtualizado(error.message)) {
         // O contrato mudou entre a prévia e o pedido: mostra o novo para aceitar de novo.
-        const nova = await buscarPreviaContrato(item.iditem, aluguel.inicio, aluguel.fim);
+        const nova = await carregarPrevia();
         if (nova.ok) {
           setPrevia(nova.previa);
           setErroContrato(MENSAGEM_CONTRATO_ATUALIZADO);
@@ -1084,7 +1103,7 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat, onOpenItem }: D
           rotuloAceite="Aceitar e pedir"
           onAceitar={enviarPedido}
           onFechar={() => { if (!sending) { setPrevia(null); setErroContrato(null); } }}
-          valorReposicao={item.valor_reposicao != null ? formatarReais(item.valor_reposicao) : undefined}
+          valorReposicao={previa.valorReposicao != null ? formatarReais(previa.valorReposicao) : undefined}
           enviando={sending}
           erro={erroContrato}
         />

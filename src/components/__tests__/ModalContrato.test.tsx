@@ -59,4 +59,55 @@ describe('Modal do contrato (RF049)', () => {
     rerender(<ModalContrato texto={TEXTO} hash={HASH} modo="ver" onFechar={onFechar} anexo={null} />);
     expect(screen.queryByRole('heading', { name: 'Anexo de identificação' })).toBeNull();
   });
+
+  test('[AUT-169] modal do contrato acessível: foco dentro, Esc fecha fora do envio, Tab não sai e o foco volta a quem abriu', () => {
+    const onFechar = jest.fn();
+    function Tela({ aberto, enviando }: { aberto: boolean; enviando: boolean }) {
+      return (
+        <>
+          <button type="button">Abrir contrato</button>
+          {aberto && (
+            <ModalContrato
+              texto={TEXTO}
+              hash={HASH}
+              modo="aceitar"
+              rotuloAceite="Aceitar e pedir"
+              onAceitar={jest.fn()}
+              onFechar={onFechar}
+              enviando={enviando}
+            />
+          )}
+        </>
+      );
+    }
+    const { rerender } = render(<Tela aberto={false} enviando={false} />);
+    const origem = screen.getByRole('button', { name: 'Abrir contrato' });
+    origem.focus();
+
+    rerender(<Tela aberto enviando={false} />);
+    const fechar = screen.getByRole('button', { name: 'Fechar contrato' });
+    expect(fechar).toHaveFocus();
+    // Área de toque de 44 px no botão de fechar.
+    expect(fechar).toHaveClass('w-11', 'h-11');
+
+    // Tab no último controle volta ao primeiro; Shift+Tab no primeiro vai ao último.
+    const cancelar = screen.getByRole('button', { name: 'Cancelar' });
+    cancelar.focus();
+    fireEvent.keyDown(document, { key: 'Tab' });
+    expect(fechar).toHaveFocus();
+    fireEvent.keyDown(document, { key: 'Tab', shiftKey: true });
+    expect(cancelar).toHaveFocus();
+
+    // Durante o envio, Esc não fecha.
+    rerender(<Tela aberto enviando />);
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(onFechar).not.toHaveBeenCalled();
+
+    rerender(<Tela aberto enviando={false} />);
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(onFechar).toHaveBeenCalledTimes(1);
+
+    rerender(<Tela aberto={false} enviando={false} />);
+    expect(origem).toHaveFocus();
+  });
 });
