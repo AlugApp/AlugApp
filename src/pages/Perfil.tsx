@@ -8,7 +8,7 @@ import {
   Star, Edit2, Package, HelpCircle, LogOut,
   ShieldCheck, Bell, Shield, CreditCard,
   User, ChevronRight,
-  Eye, EyeOff, X, Trash2, Receipt, Heart,
+  Eye, EyeOff, X, Trash2, Receipt, Heart, FileText,
 } from "lucide-react";
 import Cabecalho from "../components/Cabecalho";
 import ConfigNotificacoes from "../components/ConfigNotificacoes";
@@ -584,6 +584,17 @@ export default function Perfil({ onGoBack, onLogout, onGoToEditar, onGoToMyAnnou
                       <ChevronRight className="w-4 h-4 text-gray-400" />
                     </span>
                   </button>
+
+                  {/* Termos de Uso */}
+                  <a
+                    href="https://alugapp.vercel.app/termos-de-uso.html"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="w-full flex items-center gap-3 border rounded-xl px-4 py-3 text-sm text-gray-700 hover:bg-gray-50 transition"
+                  >
+                    <FileText className="w-5 h-5 text-gray-500" />
+                    Termos de Uso
+                  </a>
 
                   {/* Política de Privacidade */}
                   <a

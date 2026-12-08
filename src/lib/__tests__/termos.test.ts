@@ -1,0 +1,36 @@
+import { supabase } from '../supabaseClient';
+import { aceitarTermos, precisaAceitarTermos, VERSAO_TERMOS } from '../termos';
+
+// O Jest eleva o jest.mock para antes dos imports.
+jest.mock('../supabaseClient', () => ({
+  supabase: { rpc: jest.fn() },
+}));
+
+const rpc = supabase.rpc as jest.Mock;
+
+// RF047 — Termos de Uso versionados com aceite obrigatório
+describe('Termos de Uso (RF047)', () => {
+  beforeEach(() => jest.clearAllMocks());
+
+  test('[AUT-150] precisa aceitar quando a versão aceita é outra ou não existe', () => {
+    expect(VERSAO_TERMOS).toBe('2026-12-v1');
+    // Sem perfil quem decide é a tela de completar o perfil.
+    expect(precisaAceitarTermos(null)).toBe(false);
+    expect(precisaAceitarTermos({ aceite_termos_versao: null })).toBe(true);
+    expect(precisaAceitarTermos({})).toBe(true);
+    expect(precisaAceitarTermos({ aceite_termos_versao: '2026-11-v0' })).toBe(true);
+    expect(precisaAceitarTermos({ aceite_termos_versao: VERSAO_TERMOS })).toBe(false);
+  });
+
+  test('[AUT-151] aceitarTermos chama a RPC com a versão vigente e traduz erro', async () => {
+    rpc.mockResolvedValueOnce({ data: '2026-12-08T12:00:00Z', error: null });
+    await expect(aceitarTermos()).resolves.toEqual({ ok: true });
+    expect(rpc).toHaveBeenCalledWith('aceitar_termos', { p_versao: '2026-12-v1' });
+
+    rpc.mockResolvedValueOnce({ data: null, error: { message: 'x' } });
+    await expect(aceitarTermos()).resolves.toEqual({
+      ok: false,
+      erro: 'Não foi possível registrar o aceite. Tente novamente.',
+    });
+  });
+});

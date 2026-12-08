@@ -23,6 +23,8 @@ import RedefinirSenha from './pages/RedefinirSenha';
 import MeusAnuncios from './pages/MeusAnuncios';
 import EditarItem from './pages/EditarItem';
 import CompletarPerfil from './pages/CompletarPerfil';
+import AceiteTermos from './components/AceiteTermos';
+import { precisaAceitarTermos } from './lib/termos';
 import Dashboard from './pages/Dashboard';
 import Chat from './pages/Chat';
 import Admin from './pages/Admin';
@@ -120,7 +122,7 @@ const MfaChallenge: React.FC<{
 const VALID_MODES: AppMode[] = ['home', 'announce', 'details', 'perfil', 'editar-perfil', 'my-announcements', 'edit-item', 'dashboard', 'chat', 'admin', 'historico', 'pagamentos', 'favoritos'];
 
 const AppContent: React.FC = () => {
-  const { session, loading, signOut, profile, isAdmin } = useAuth();
+  const { session, loading, signOut, profile, isAdmin, refreshProfile } = useAuth();
   // A landing page (/conheca) usa /?cadastro para abrir direto a criação de conta.
   const [authMode, setAuthMode] = useState<AuthMode>(() =>
     new URLSearchParams(window.location.search).has('cadastro') ? 'register' : 'login'
@@ -474,6 +476,11 @@ const AppContent: React.FC = () => {
   // ── Perfil incompleto (OAuth sem cadastro) ──
   if (session && !loading && (!profile || !profile.cpf)) {
     return <CompletarPerfil />;
+  }
+
+  // ── Termos de Uso com versão nova ou nunca aceitos (RF047) ──
+  if (session && profile && precisaAceitarTermos(profile)) {
+    return <AceiteTermos onAceito={refreshProfile} onSair={signOut} />;
   }
 
   // ── Não autenticado ──

@@ -98,6 +98,10 @@ export default function CentralAjuda({ onClose }: { onClose: () => void }) {
               </a>
             </p>
             <p className="mt-2">
+              <a className="text-blue-700 hover:underline" href="https://alugapp.vercel.app/termos-de-uso.html" target="_blank" rel="noopener noreferrer">
+                Termos de Uso
+              </a>
+              {' · '}
               <a className="text-blue-700 hover:underline" href="https://alugapp.vercel.app/politica-privacidade.html" target="_blank" rel="noopener noreferrer">
                 Política de Privacidade
               </a>

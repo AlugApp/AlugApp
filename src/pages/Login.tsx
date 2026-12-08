@@ -176,6 +176,10 @@ const Login: React.FC<LoginFormProps> = ({ onGoToRegister, onForgotPassword }) =
             </p>
           )}
           <p className="text-center text-xs text-gray-400 mt-4">
+            <a href="https://alugapp.vercel.app/termos-de-uso.html" target="_blank" rel="noopener noreferrer" className="hover:underline">
+              Termos de Uso
+            </a>
+            {' · '}
             <a href="https://alugapp.vercel.app/politica-privacidade.html" target="_blank" rel="noopener noreferrer" className="hover:underline">
               Política de Privacidade
             </a>
@@ -267,6 +271,10 @@ const Login: React.FC<LoginFormProps> = ({ onGoToRegister, onForgotPassword }) =
             {!isNativeApp() && (
               <a href={landingPageUrl()} className="text-white text-sm font-semibold underline underline-offset-4">Conheça o AlugApp</a>
             )}
+            <a href="https://alugapp.vercel.app/termos-de-uso.html" target="_blank" rel="noopener noreferrer"
+              className="text-blue-200 text-xs hover:underline">
+              Termos de Uso
+            </a>
             <a href="https://alugapp.vercel.app/politica-privacidade.html" target="_blank" rel="noopener noreferrer"
               className="text-blue-200 text-xs hover:underline">
               Política de Privacidade
