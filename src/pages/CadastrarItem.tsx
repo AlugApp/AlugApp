@@ -7,16 +7,19 @@ import { calcularPrecosPeriodo } from "../lib/aluguel";
 import { ArrowLeft, Plus, X, MapPin } from "lucide-react";
 import Cabecalho from "../components/Cabecalho";
 import {
-  CampoParcelamentoAnuncio, CampoValorDiaria, CartoesPreco, ContadorCaracteres, IndisponibilidadeAnuncio, dataLocalISO, fimPadraoAnuncio,
+  CaixaAvisoSemCaucao, CampoDiariaAtraso, CampoExigeVideo, CampoParcelamentoAnuncio, CampoValorDiaria, CampoValorReposicao,
+  CartoesPreco, ContadorCaracteres, IndisponibilidadeAnuncio, dataLocalISO, fimPadraoAnuncio, useExigeVideo,
 } from "../components/FormAnuncio";
 import {
-  LIMITES_TEXTO, lerDesconto, lerValor, validarTamanho, validarValorDiaria, verificarIndisponibilidade,
+  LIMITES_TEXTO, lerDesconto, lerValor, validarDiariaAtraso, validarTamanho, validarValorDiaria, validarValorReposicao,
+  verificarIndisponibilidade,
 } from "../lib/limites";
 import { validarImagem } from "../lib/validacoes";
 
 interface Categoria {
   idcategoria: number;
   nome_categoria: string;
+  sugere_video?: boolean;
 }
 
 interface AnunciarItemProps {
@@ -53,6 +56,11 @@ export default function AnunciarItem({ onGoBack }: AnunciarItemProps) {
   const [descontoMensal, setDescontoMensal] = useState("20");
   const [permiteParcelamento, setPermiteParcelamento] = useState(false);
   const [maxParcelas, setMaxParcelas] = useState(1);
+  // Proteção do anúncio (RF048). A diária de atraso acompanha a diária até o locador mexer nela.
+  const [valorReposicao, setValorReposicao] = useState("");
+  const [diariaAtraso, setDiariaAtraso] = useState("");
+  const [diariaAtrasoTocada, setDiariaAtrasoTocada] = useState(false);
+  const [avisoAceito, setAvisoAceito] = useState(false);
 
   const [formData, setFormData] = useState({
     nome: "",
@@ -72,8 +80,13 @@ export default function AnunciarItem({ onGoBack }: AnunciarItemProps) {
 
   const categoriaSelecionada = categorias.find((c) => String(c.idcategoria) === formData.idcategoria);
   const isOutros = categoriaSelecionada?.nome_categoria?.toLowerCase() === "outros";
+  const sugereVideo = Boolean(categoriaSelecionada?.sugere_video);
+  const video = useExigeVideo(sugereVideo);
 
   const diario = lerValor(formData.valor_aluguel_diario);
+  const reposicao = lerValor(valorReposicao);
+  const diariaAtrasoCampo = diariaAtrasoTocada ? diariaAtraso : formData.valor_aluguel_diario;
+  const atraso = lerValor(diariaAtrasoCampo);
   const { semanalFinal, mensalFinal } = calcularPrecosPeriodo(diario, lerDesconto(descontoSemanal), lerDesconto(descontoMensal));
   // Anúncio novo vale por 1 ano a partir de hoje (#198); a indisponibilidade é conferida até lá.
   const [fimAnuncio] = useState(() => fimPadraoAnuncio());
@@ -120,7 +133,7 @@ export default function AnunciarItem({ onGoBack }: AnunciarItemProps) {
       setMsg({ type: "error", text: "Preencha todos os campos obrigatórios." });
       return;
     }
-    const erroValor = validarValorDiaria(diario);
+    const erroValor = validarValorDiaria(diario) || validarValorReposicao(reposicao) || validarDiariaAtraso(atraso);
     const erroTexto =
       validarTamanho("O título", formData.nome, LIMITES_TEXTO.tituloAnuncio) ||
       validarTamanho("A descrição", formData.descricao, LIMITES_TEXTO.descricaoAnuncio);
@@ -135,6 +148,10 @@ export default function AnunciarItem({ onGoBack }: AnunciarItemProps) {
     }
     if (isOutros && !outraCategoria.trim()) {
       setMsg({ type: "error", text: "Descreva o tipo do item para a categoria Outros." });
+      return;
+    }
+    if (!avisoAceito) {
+      setMsg({ type: "error", text: "Confirme que entendeu que o AlugApp não cobra caução nem garante o item." });
       return;
     }
 
@@ -180,6 +197,11 @@ export default function AnunciarItem({ onGoBack }: AnunciarItemProps) {
         datas_indisponiveis: datasIndisponiveis.length > 0 ? datasIndisponiveis : null,
         permite_parcelamento: permiteParcelamento,
         max_parcelas: permiteParcelamento ? Math.max(2, Math.min(12, maxParcelas)) : 1,
+        valor_reposicao: reposicao,
+        diaria_atraso: atraso,
+        exige_video: video.marcado,
+        // O servidor troca pela própria hora (now()).
+        aviso_sem_caucao_aceito_em: new Date().toISOString(),
         latitude,
         longitude,
       }])
@@ -187,7 +209,8 @@ export default function AnunciarItem({ onGoBack }: AnunciarItemProps) {
       .single();
 
     if (error) {
-      setMsg({ type: "error", text: "Erro ao criar anúncio. Tente novamente." });
+      // 22023: regra do anúncio conferida no banco; a mensagem já é para o usuário.
+      setMsg({ type: "error", text: error.code === "22023" ? error.message : "Erro ao criar anúncio. Tente novamente." });
       setSubmitting(false);
       return;
     }
@@ -366,6 +389,26 @@ export default function AnunciarItem({ onGoBack }: AnunciarItemProps) {
                 onChangePermite={setPermiteParcelamento}
                 onChangeMaxParcelas={setMaxParcelas}
               />
+            </div>
+
+            {/* PROTEÇÃO DO ALUGUEL */}
+            <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-5 space-y-4">
+              <h2 className="font-bold text-gray-900">Proteção do aluguel</h2>
+              <p className="text-xs text-gray-400">Estes valores e a exigência de vídeo entram no contrato de cada aluguel.</p>
+
+              <CampoValorReposicao valor={valorReposicao} numero={reposicao} onChange={setValorReposicao} />
+              <CampoDiariaAtraso
+                valor={diariaAtrasoCampo}
+                numero={atraso}
+                onChange={(v) => { setDiariaAtrasoTocada(true); setDiariaAtraso(v); }}
+              />
+              <CampoExigeVideo
+                marcado={video.marcado}
+                onChange={video.marcar}
+                sugestao={sugereVideo}
+                nomeCategoria={categoriaSelecionada?.nome_categoria}
+              />
+              <CaixaAvisoSemCaucao marcado={avisoAceito} onChange={setAvisoAceito} />
             </div>
 
             {/* INDISPONIBILIDADE */}

@@ -69,6 +69,23 @@ export function validarValorDiaria(valor: number): string | null {
   return null;
 }
 
+/**
+ * Valor de reposição do item (RF048): quanto custa repor o item se ele não
+ * voltar. Obrigatório, de R$ 0,01 até o mesmo teto da diária.
+ */
+export function validarValorReposicao(valor: number): string | null {
+  if (!(valor > 0)) return 'Informe o valor de reposição do item.';
+  if (valor >= VALOR_MAXIMO) return `O valor de reposição deve ser no máximo ${VALOR_MAXIMO_TEXTO}.`;
+  return null;
+}
+
+/** Diária de atraso (RF048): cobrada por dia de atraso na devolução; mesma faixa. */
+export function validarDiariaAtraso(valor: number): string | null {
+  if (!(valor > 0)) return 'Informe a diária de atraso.';
+  if (valor >= VALOR_MAXIMO) return `A diária de atraso deve ser no máximo ${VALOR_MAXIMO_TEXTO}.`;
+  return null;
+}
+
 /** Desconto: só dígitos, sem zero à esquerda, de 0 a 99. */
 export function sanitizarDesconto(entrada: string): string {
   const digitos = String(entrada ?? '').replace(/\D/g, '').slice(0, 2);

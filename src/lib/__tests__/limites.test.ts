@@ -1,6 +1,6 @@
 import {
-  LIMITES_TEXTO, lerDesconto, lerValor, sanitizarDesconto, sanitizarValor, validarFaixaPreco, validarTamanho,
-  validarValorDiaria, valorParaCampo, verificarIndisponibilidade,
+  LIMITES_TEXTO, lerDesconto, lerValor, sanitizarDesconto, sanitizarValor, validarDiariaAtraso, validarFaixaPreco,
+  validarTamanho, validarValorDiaria, validarValorReposicao, valorParaCampo, verificarIndisponibilidade,
 } from '../limites';
 
 // RF042 — Limites e validações dos campos (issue #197)
@@ -77,5 +77,22 @@ describe('Limites dos campos (#197)', () => {
     expect(validarTamanho('A descrição', 'a'.repeat(501), 500)).toBe(
       'A descrição pode ter no máximo 500 caracteres (hoje tem 501).'
     );
+  });
+});
+
+// RF048 — Anúncio protegido: valor de reposição e diária de atraso
+describe('Valores de proteção do anúncio (RF048)', () => {
+  test('[AUT-153] valor de reposição e diária de atraso: obrigatórios, de R$ 0,01 a R$ 999.999,99', () => {
+    expect(validarValorReposicao(0)).toBe('Informe o valor de reposição do item.');
+    expect(validarValorReposicao(-1)).toBe('Informe o valor de reposição do item.');
+    expect(validarValorReposicao(1_000_000)).toContain('R$ 999.999,99');
+    expect(validarValorReposicao(1500)).toBeNull();
+    expect(validarValorReposicao(0.01)).toBeNull();
+    expect(validarValorReposicao(999_999.99)).toBeNull();
+
+    expect(validarDiariaAtraso(0)).toBe('Informe a diária de atraso.');
+    expect(validarDiariaAtraso(1_000_000)).toContain('R$ 999.999,99');
+    expect(validarDiariaAtraso(1500)).toBeNull();
+    expect(validarDiariaAtraso(999_999.99)).toBeNull();
   });
 });

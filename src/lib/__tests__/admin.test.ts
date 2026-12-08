@@ -12,6 +12,7 @@ import { supabase } from '../supabaseClient';
 import {
   atualizarTarifaPagamento,
   banUser,
+  definirSugereVideo,
   demoteAdmin,
   isAdmin,
   isUserBanned,
@@ -240,5 +241,24 @@ describe('Módulo administrativo Zero Trust (RF032, RF034, RF037)', () => {
       method: 'POST',
       body: {},
     });
+  });
+});
+
+// RF048 — Anúncio protegido: categorias que sugerem vídeo
+describe('Categorias que sugerem vídeo (RF048)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    (supabase.rpc as jest.Mock).mockResolvedValue({ data: null, error: null });
+  });
+
+  test('[AUT-156] definirSugereVideo chama a RPC admin_definir_sugere_video', async () => {
+    const res = await definirSugereVideo(3, true);
+    expect(res).toEqual({ ok: true });
+    expect(supabase.rpc).toHaveBeenCalledWith('admin_definir_sugere_video', { p_idcategoria: 3, p_sugere: true });
+
+    (supabase.rpc as jest.Mock).mockResolvedValue({ data: null, error: { message: 'Acesso restrito a administradores' } });
+    const falha = await definirSugereVideo(3, false);
+    expect(falha.ok).toBe(false);
+    expect(falha.erro).toBeTruthy();
   });
 });

@@ -13,6 +13,8 @@
 --
 -- Seções (cada uma é um bloco do $$ ... $$ e numera a partir de N*100):
 --   1. Termos de Uso versionados com aceite obrigatório (20261215_termos_uso)
+--   2. Anúncio protegido: reposição, diária de atraso, vídeo e aviso sem
+--      caução (20261216_anuncio_protecao). Pré-requisito extra: 1 categoria.
 -- =============================================================================
 
 create temp table if not exists resultado_base_legal (
@@ -130,6 +132,177 @@ begin
   for i in 1 .. array_length(r, 1) / 4 loop
     insert into resultado_base_legal values (
       100 + i, '1. Termos de Uso',
+      r[(i - 1) * 4 + 1], r[(i - 1) * 4 + 2], r[(i - 1) * 4 + 3], r[(i - 1) * 4 + 4],
+      case when r[(i - 1) * 4 + 3] = r[(i - 1) * 4 + 4] then 'OK' else 'FALHOU' end
+    );
+  end loop;
+exception when others then
+  reset role;
+  raise;
+end $$;
+
+-- ============================================================================
+-- 2. Anúncio protegido
+-- ============================================================================
+do $$
+declare
+  a_id bigint; a_auth uuid; a_email text;
+  v_cat integer; v_sugere boolean;
+  v_item bigint; v_txt text;
+  r text[] := '{}';
+begin
+  select u.id, u.auth_id, u.email
+    into a_id, a_auth, a_email
+  from public.users u
+  where u.auth_id is not null
+    and not coalesce(u.is_banned, false)
+    and not exists (select 1 from public.admins ad where ad.email = lower(u.email))
+  order by u.id limit 1;
+
+  if a_id is null then
+    raise exception 'É necessário 1 perfil com auth_id (não admin, não banido) para o teste';
+  end if;
+
+  select c.idcategoria, c.sugere_video into v_cat, v_sugere
+  from public.categoria c
+  order by c.idcategoria limit 1;
+
+  if v_cat is null then
+    raise exception 'É necessária 1 categoria para o teste';
+  end if;
+
+  -- ---------------------------------------------------------------- visitante
+  perform set_config('request.jwt.claims', '{"role":"anon"}', false);
+  perform set_config('request.jwt.claim.sub', '', false);
+  set role anon;
+
+  begin
+    begin
+      perform public.admin_definir_sugere_video(v_cat, not v_sugere);
+      raise exception using errcode = 'P0001', message = 'executou';
+    end;
+  exception
+    when insufficient_privilege then
+      r := r || array['anon', 'Executar admin_definir_sugere_video', 'bloqueado', 'bloqueado'];
+    when others then
+      r := r || array['anon', 'Executar admin_definir_sugere_video', 'bloqueado', sqlerrm];
+  end;
+
+  reset role;
+
+  -- ---------------------------------------------------------------- usuário A
+  perform set_config('request.jwt.claims',
+    json_build_object('sub', a_auth, 'role', 'authenticated', 'email', a_email)::text, false);
+  perform set_config('request.jwt.claim.sub', a_auth::text, false);
+  set role authenticated;
+
+  begin
+    begin
+      insert into public.item (nome, descricao, idcategoria, valor_aluguel_diario, idlocador, estado,
+                               aviso_sem_caucao_aceito_em)
+      values ('teste base legal', 'teste', v_cat, 25, a_auth, 'Novo', now());
+      raise exception using errcode = 'P0001', message = 'inseriu';
+    end;
+  exception when others then
+    r := r || array['usuário A', 'Criar anúncio sem valor_reposicao',
+                    'Informe o valor de reposição do item.', sqlerrm];
+  end;
+
+  begin
+    begin
+      insert into public.item (nome, descricao, idcategoria, valor_aluguel_diario, idlocador, estado,
+                               valor_reposicao)
+      values ('teste base legal', 'teste', v_cat, 25, a_auth, 'Novo', 1500);
+      raise exception using errcode = 'P0001', message = 'inseriu';
+    end;
+  exception when others then
+    r := r || array['usuário A', 'Criar anúncio sem o aviso sem caução',
+                    'Confirme que entendeu que o AlugApp não cobra caução nem garante o item.', sqlerrm];
+  end;
+
+  begin
+    begin
+      insert into public.item (nome, descricao, idcategoria, valor_aluguel_diario, idlocador, estado,
+                               valor_reposicao, aviso_sem_caucao_aceito_em)
+      values ('teste base legal', 'teste', v_cat, 25, a_auth, 'Novo', 1000000, now());
+      raise exception using errcode = 'P0001', message = 'inseriu';
+    end;
+  exception when others then
+    r := r || array['usuário A', 'Criar anúncio com valor_reposicao acima do teto',
+                    'O valor de reposição deve ser de R$ 0,01 a R$ 999.999,99.', sqlerrm];
+  end;
+
+  -- Aviso com data antiga vira a hora do servidor; diária de atraso e vídeo
+  -- vêm da diária e da categoria.
+  begin
+    begin
+      insert into public.item (nome, descricao, idcategoria, valor_aluguel_diario, idlocador, estado,
+                               valor_reposicao, aviso_sem_caucao_aceito_em)
+      values ('teste base legal', 'teste', v_cat, 25, a_auth, 'Novo', 1500, '2000-01-01')
+      returning iditem into v_item;
+      select case when i.aviso_sem_caucao_aceito_em = now() then 'agora'
+                  else coalesce(i.aviso_sem_caucao_aceito_em::text, '(nulo)') end
+             || ' / ' || coalesce(i.diaria_atraso::text, '(nulo)')
+             || ' / ' || coalesce(i.exige_video::text, '(nulo)')
+        into v_txt
+      from public.item i where i.iditem = v_item;
+      raise exception using errcode = 'P0001', message = v_txt;
+    end;
+  exception when others then
+    r := r || array['usuário A', 'Criar anúncio completo (aviso / diária de atraso / vídeo)',
+                    'agora / 25.00 / ' || v_sugere::text, sqlerrm];
+  end;
+
+  begin
+    begin
+      insert into public.item (nome, descricao, idcategoria, valor_aluguel_diario, idlocador, estado,
+                               valor_reposicao, aviso_sem_caucao_aceito_em)
+      values ('teste base legal', 'teste', v_cat, 25, a_auth, 'Novo', 1500, now())
+      returning iditem into v_item;
+      update public.item set valor_reposicao = null where iditem = v_item;
+      raise exception using errcode = 'P0001', message = 'atualizou';
+    end;
+  exception when others then
+    r := r || array['usuário A', 'Limpar valor_reposicao do próprio anúncio',
+                    'Informe o valor de reposição do item.', sqlerrm];
+  end;
+
+  begin
+    begin
+      insert into public.item (nome, descricao, idcategoria, valor_aluguel_diario, idlocador, estado,
+                               valor_reposicao, aviso_sem_caucao_aceito_em)
+      values ('teste base legal', 'teste', v_cat, 25, a_auth, 'Novo', 1500, now())
+      returning iditem into v_item;
+      update public.item set aviso_sem_caucao_aceito_em = '2000-01-01' where iditem = v_item;
+      select case when i.aviso_sem_caucao_aceito_em = now() then 'agora'
+                  else coalesce(i.aviso_sem_caucao_aceito_em::text, '(nulo)') end
+        into v_txt
+      from public.item i where i.iditem = v_item;
+      raise exception using errcode = 'P0001', message = v_txt;
+    end;
+  exception when others then
+    r := r || array['usuário A', 'Trocar a data do aviso sem caução', 'agora', sqlerrm];
+  end;
+
+  begin
+    begin
+      perform public.admin_definir_sugere_video(v_cat, not v_sugere);
+      raise exception using errcode = 'P0001', message = 'executou';
+    end;
+  exception
+    when insufficient_privilege then
+      r := r || array['usuário A', 'admin_definir_sugere_video sem ser admin', '42501', sqlstate];
+    when others then
+      r := r || array['usuário A', 'admin_definir_sugere_video sem ser admin', '42501', sqlstate || ': ' || sqlerrm];
+  end;
+
+  reset role;
+  perform set_config('request.jwt.claims', '', false);
+  perform set_config('request.jwt.claim.sub', '', false);
+
+  for i in 1 .. array_length(r, 1) / 4 loop
+    insert into resultado_base_legal values (
+      200 + i, '2. Anúncio protegido',
       r[(i - 1) * 4 + 1], r[(i - 1) * 4 + 2], r[(i - 1) * 4 + 3], r[(i - 1) * 4 + 4],
       case when r[(i - 1) * 4 + 3] = r[(i - 1) * 4 + 4] then 'OK' else 'FALHOU' end
     );

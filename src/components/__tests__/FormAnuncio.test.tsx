@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
-import { CampoParcelamentoAnuncio, CartoesPreco, IndisponibilidadeAnuncio } from '../FormAnuncio';
+import {
+  AVISO_SEM_CAUCAO, CaixaAvisoSemCaucao, CampoExigeVideo, CampoParcelamentoAnuncio, CartoesPreco, IndisponibilidadeAnuncio, useExigeVideo,
+} from '../FormAnuncio';
 
 function Precos() {
   const [semanal, setSemanal] = useState('10');
@@ -79,5 +81,42 @@ describe('Formulário do anúncio (#197)', () => {
     const select = screen.getByLabelText(/Máximo de parcelas/i) as HTMLSelectElement;
     expect(select.value).toBe('6');
     expect(screen.getByText(/parcelamento sem juros/i)).toBeInTheDocument();
+  });
+});
+
+// Segue a sugestão da categoria até o locador mexer na caixa (o mesmo hook de Criar e Editar Anúncio).
+function Video({ sugestao }: { sugestao: boolean }) {
+  const video = useExigeVideo(sugestao);
+  return <CampoExigeVideo marcado={video.marcado} onChange={video.marcar} sugestao={sugestao} nomeCategoria="Ferramentas" />;
+}
+
+// RF048 — Anúncio protegido: vídeo e aviso sem caução
+describe('Proteção no formulário do anúncio (RF048)', () => {
+  test('[AUT-154] caixa de vídeo segue a sugestão da categoria até o locador mexer', () => {
+    const { rerender } = render(<Video sugestao />);
+    const caixa = screen.getByRole('checkbox') as HTMLInputElement;
+    expect(caixa.checked).toBe(true);
+    expect(screen.getByText(/Entrega, recebimento e devolução terão vídeo obrigatório/)).toBeInTheDocument();
+    expect(screen.getByText(/sugerido pela categoria Ferramentas/)).toBeInTheDocument();
+
+    fireEvent.click(caixa);
+    expect(caixa.checked).toBe(false);
+    expect(screen.queryByText(/Entrega, recebimento e devolução terão vídeo obrigatório/)).toBeNull();
+
+    rerender(<Video sugestao={false} />);
+    rerender(<Video sugestao />);
+    expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(false);
+  });
+
+  test('[AUT-155] aviso sem caução exige a caixa marcada', () => {
+    expect(AVISO_SEM_CAUCAO).toBe('Entendo que o AlugApp não cobra caução nem garante o item. A proteção vem do contrato e das provas.');
+    const onChange = jest.fn();
+    render(<CaixaAvisoSemCaucao marcado={false} onChange={onChange} />);
+    expect(screen.getByText(AVISO_SEM_CAUCAO)).toBeInTheDocument();
+    const caixa = screen.getByRole('checkbox', { name: AVISO_SEM_CAUCAO }) as HTMLInputElement;
+    expect(caixa.checked).toBe(false);
+    expect(caixa.required).toBe(true);
+    fireEvent.click(caixa);
+    expect(onChange).toHaveBeenCalledWith(true);
   });
 });
