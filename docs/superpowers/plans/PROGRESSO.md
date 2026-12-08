@@ -42,6 +42,13 @@ Os planos foram escritos antes da Entrega 1 e da taxa entrarem; valem com estes 
 - **Taxa paga pelo locador** (`20261220`): quem aluga paga o valor do aluguel mais a tarifa do meio de pagamento; a taxa do AlugApp sai do valor do locador. Textos de contrato e regras de reembolso/indenização das Entregas 2 e 3 partem desta regra, não da antiga.
 - Commits sem `Co-Authored-By` (regra do dono, vale acima do trailer escrito nos planos). Quem aplica as migrations é o dono (os planos citam o Lucas).
 - As três entregas são feitas em sequência no código, sem pausa entre elas; nada é aplicado em banco até o dono decidir a janela.
+- **Funções redefinidas partem da versão mais recente**, não da citada no plano: procurar a última definição em todas as migrations (`grep -ln "function public.<nome>" supabase/migrations/*.sql`). Em especial `mp_processar_pagamento_server` (última: `20261220_taxa_paga_pelo_locador.sql`), `fn_solicitacao_protege_colunas` e o CHECK de status de `solicitacao_aluguel` (conferir `20261215_entrega_retirada.sql`).
+- **Entrega 3 com a taxa paga pelo locador:**
+  - Teto do locatário = `valor_aluguel_centavos`. Quem aluga não paga a taxa do AlugApp na regra nova, então não existe acréscimo da taxa no teto nem a chave `devolver_taxa_alugapp` (nem a tabela `config_protecao`, se ela só servia para isso).
+  - Indenização: `calcularSplitServerCentavos(valor, 0, aliquota_gateway_bps, tarifa_fixa_centavos)` (mesma ordem de parâmetros em `_shared/split.ts`): quem paga a indenização paga o valor mais a tarifa do meio de pagamento, e o locador recebe o valor, sem taxa do AlugApp.
+  - Receita líquida do locador (Dashboard/insights) parte do valor líquido que ele recebe (já descontada a taxa do AlugApp, como em `src/lib/historico.ts`), menos o reembolsado, mais a indenização recebida.
+  - Item 1 do checklist de sandbox: num estorno parcial de pagamento com `marketplace_fee`, quanto sai do saldo do locador e se o MP devolve a ele a parte proporcional da taxa do AlugApp. Registrar o resultado como limitação conhecida se não devolver.
+  - Funções que mexem em dinheiro (`mp-webhook-worker`, `mp-reconcile`, `mp-estornar-pagamento` e as novas) sobem com a pasta `_shared` inteira (`mp.ts`, `split.ts` e os módulos novos). Antes de publicar, conferir no painel se o código em produção é o da main.
 
 As Tasks 4, 5 e 6 foram feitas em paralelo, cada uma numa branch própria (`feat/protecao-t4`, `-t5`, `-t6`) a partir de `ef9de65`, revisadas e depois mescladas aqui.
 
