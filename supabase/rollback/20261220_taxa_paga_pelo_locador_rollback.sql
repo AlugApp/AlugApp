@@ -1,6 +1,6 @@
 -- Desfaz 20261220_taxa_paga_pelo_locador.sql: volta mp_processar_pagamento_server
 -- ao texto de 20261206_split_pagamentos_mp_v1.sql (só aceita o valor esperado
--- atual da transação).
+-- atual da transação e não avisa taxa do AlugApp menor que a esperada).
 --
 -- Atenção: só desfaça junto com a volta das Edge Functions para a regra antiga.
 -- Com a regra nova no ar, um Pix gerado antes da troca e pago depois de um

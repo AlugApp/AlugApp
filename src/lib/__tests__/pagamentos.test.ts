@@ -15,6 +15,8 @@ import {
   reaisParaCentavos,
   sanitizarSearchRetornoMP,
   TARIFAS_FALLBACK_PADRAO,
+  TAXA_ALUGAPP_PADRAO,
+  taxaAlugappDasTarifas,
   textoTaxaAlugappLocador,
 } from '../pagamentos';
 
@@ -271,10 +273,31 @@ describe('Taxa do AlugApp descontada do locador', () => {
     expect(textoTaxaAlugappLocador()).toBe(
       'Taxa do AlugApp: 10% de cada aluguel, descontada do valor que você recebe. Num aluguel de R$ 10,00 você recebe R$ 9,00.'
     );
-    expect(textoTaxaAlugappLocador(2500, 1000, 'Numa diária de')).toBe(
+    expect(textoTaxaAlugappLocador(2500, { bps: 1000, variaPorMeio: false }, 'Numa diária de')).toBe(
       'Taxa do AlugApp: 10% de cada aluguel, descontada do valor que você recebe. Numa diária de R$ 25,00 você recebe R$ 22,50.'
     );
     // Valor vazio ou inválido volta para o exemplo de R$ 10,00
     expect(textoTaxaAlugappLocador(0)).toContain('Num aluguel de R$ 10,00 você recebe R$ 9,00.');
+    // Taxa diferente por meio de pagamento: mostra a maior e o mínimo que o locador recebe
+    expect(textoTaxaAlugappLocador(1000, { bps: 1200, variaPorMeio: true })).toBe(
+      'Taxa do AlugApp: até 12% de cada aluguel, conforme o meio de pagamento, descontada do valor que você recebe. Num aluguel de R$ 10,00 você recebe pelo menos R$ 8,80.'
+    );
+  });
+
+  test('[AUT-180] a taxa mostrada ao locador vem das tarifas ativas: a maior delas, ou 10% se não houver', () => {
+    const pix = TARIFAS_FALLBACK_PADRAO[0];
+    const cartao = TARIFAS_FALLBACK_PADRAO[1];
+    expect(taxaAlugappDasTarifas(TARIFAS_FALLBACK_PADRAO)).toEqual({ bps: 1000, variaPorMeio: false });
+    expect(taxaAlugappDasTarifas([{ ...pix, aliquota_plataforma_bps: 800 }, { ...cartao, aliquota_plataforma_bps: 800 }]))
+      .toEqual({ bps: 800, variaPorMeio: false });
+    expect(taxaAlugappDasTarifas([{ ...pix, aliquota_plataforma_bps: 800 }, { ...cartao, aliquota_plataforma_bps: 1200 }]))
+      .toEqual({ bps: 1200, variaPorMeio: true });
+    // Meio inativo não conta
+    expect(taxaAlugappDasTarifas([{ ...pix, aliquota_plataforma_bps: 800 }, { ...cartao, aliquota_plataforma_bps: 1200, ativo: false }]))
+      .toEqual({ bps: 800, variaPorMeio: false });
+    // Sem tarifa válida (leitura falhou ou tabela vazia): 10%
+    expect(taxaAlugappDasTarifas([])).toEqual(TAXA_ALUGAPP_PADRAO);
+    expect(taxaAlugappDasTarifas(null)).toEqual({ bps: 1000, variaPorMeio: false });
+    expect(taxaAlugappDasTarifas([{ ...pix, aliquota_plataforma_bps: Number.NaN }])).toEqual(TAXA_ALUGAPP_PADRAO);
   });
 });

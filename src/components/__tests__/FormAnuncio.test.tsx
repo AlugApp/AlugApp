@@ -82,9 +82,9 @@ describe('Formulário do anúncio (#197)', () => {
   });
 });
 
-function Valor() {
+function Valor({ taxa }: { taxa?: { bps: number; variaPorMeio: boolean } }) {
   const [valor, setValor] = useState('');
-  return <CampoValorDiaria valor={valor} onChange={setValor} numero={Number(valor.replace(',', '.'))} />;
+  return <CampoValorDiaria valor={valor} onChange={setValor} numero={Number(valor.replace(',', '.'))} taxaAlugapp={taxa} />;
 }
 
 // Taxa do AlugApp paga pelo locador: o formulário do anúncio deixa a regra explícita.
@@ -99,6 +99,15 @@ describe('Formulário do anúncio: taxa do AlugApp', () => {
     fireEvent.change(screen.getByLabelText(/Valor da diária/), { target: { value: '25,00' } });
     expect(screen.getByText('Taxa do AlugApp: 10% de cada aluguel, descontada do valor que você recebe. Numa diária de R$ 25,00 você recebe R$ 22,50.')).toBeInTheDocument();
     expect(screen.queryByText(/valor integral|valor líquido|somadas para o locatário/)).toBeNull();
+  });
+
+  test('[AUT-181] usa a taxa lida das tarifas: se muda por meio de pagamento, mostra a maior e o mínimo que o locador recebe', () => {
+    render(<Valor taxa={{ bps: 1200, variaPorMeio: true }} />);
+    fireEvent.change(screen.getByLabelText(/Valor da diária/), { target: { value: '25,00' } });
+    expect(screen.getByText('Taxa do AlugApp: até 12% de cada aluguel, conforme o meio de pagamento, descontada do valor que você recebe. Numa diária de R$ 25,00 você recebe pelo menos R$ 22,00.')).toBeInTheDocument();
+
+    render(<CartoesPreco diario={10} descontoSemanal="0" descontoMensal="0" onSemanal={jest.fn()} onMensal={jest.fn()} taxaAlugapp={{ bps: 800, variaPorMeio: false }} />);
+    expect(screen.getByText('Você recebe R$ 9,20')).toBeInTheDocument();
   });
 
   test('[AUT-174] o cartão da diária mostra quanto o locador recebe depois da taxa', () => {

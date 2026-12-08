@@ -3,20 +3,28 @@
 -- =============================================================================
 -- A partir desta versão o locatário paga o valor do anúncio + a tarifa do Pix
 -- ou do cartão, e a taxa do AlugApp (10%) sai do valor do locador pelo
--- marketplace_fee (cálculo em mp-criar-pagamento / _shared/mp.ts).
+-- marketplace_fee (cálculo em mp-criar-pagamento / _shared/split.ts).
 --
 -- mp_processar_pagamento_server já confere o valor pago com o valor gravado na
--- transação (valor_esperado_centavos), sem refazer a conta. O único caso que
+-- transação (valor_esperado_centavos), sem refazer a conta. O caso que
 -- quebraria: o locatário gera um Pix ou checkout com a regra antiga, depois abre
 -- um checkout novo (que grava o valor novo) e paga o antigo. Antes isso virava
 -- "divergencia_valor" e o pedido ficava travado.
 --
--- Mudança: se o valor pago não for o esperado atual, a função aceita o valor de
--- qualquer checkout que o próprio servidor criou para o mesmo pedido e o mesmo
--- meio de pagamento (linhas de public.pagamento com mp_preference_id, gravadas
--- só pelas Edge Functions). Nesse caso a linha do pagamento e, se aprovado, a
--- transação recebem os valores daquele checkout. Moeda, meio de pagamento e
--- duplicidade continuam conferidos como antes.
+-- Mudanças em mp_processar_pagamento_server:
+-- 1. Se o valor pago não for o esperado atual, aceita o valor de um checkout que
+--    o próprio servidor criou para o mesmo pedido, no meio efetivamente pago
+--    (linhas de public.pagamento com mp_preference_id, gravadas só pelas Edge
+--    Functions). A checagem de meio passa a ser contra esse checkout. Ex.: Pix
+--    antigo de R$ 11,11 pago depois de abrir um cartão de R$ 10,53 é aceito se
+--    existe um checkout de Pix de R$ 11,11 para o pedido.
+-- 2. Nesse caso a tentativa e, se aprovada, a transação recebem o meio e os
+--    valores daquele checkout, mas só se a transação está pendente ou indo para
+--    pago / reembolsado_parcial (nunca cancelada nem reembolsada).
+-- 3. Pagamento aprovado em que a taxa do AlugApp registrada pelo Mercado Pago
+--    (application_fee) vem menor que a esperada gera alerta
+--    "divergencia_taxa_alugapp" em mp_alertas, sem mudar status.
+-- Moeda, meio de pagamento e duplicidade continuam conferidos como antes.
 --
 -- Não muda assinatura, retorno nem permissões. Pode rodar mais de uma vez.
 -- Desfazer: supabase/rollback/20261220_taxa_paga_pelo_locador_rollback.sql
@@ -52,9 +60,13 @@ declare
   v_trans             record;
   v_esperado_cents    bigint;
   v_valor_de_preferencia boolean := false;
+  v_metodo_pago       text;
+  v_metodo_ref        text;
+  v_pref_metodo       text;
   v_pref_locador      bigint;
   v_pref_taxa_app     bigint;
   v_pref_taxa_gw      bigint;
+  v_taxa_esperada     bigint;
   v_divergente        boolean := false;
   v_metodo_incompativel boolean := false;
   v_duplicado         boolean := false;
@@ -100,6 +112,11 @@ begin
 
   v_esperado_cents := round(coalesce(v_sol.valor_total_previsto, 0) * 100)::bigint;
 
+  -- Reserva para pagamento sem transação criada pelo servidor. Só acontece com
+  -- Orders legadas (antes do split V1): sem marketplace_fee, sem taxa do AlugApp
+  -- e sem meio escolhido, então aqui não dá para saber a alíquota e o valor do
+  -- locador fica igual ao valor do pedido. Todo checkout da regra atual nasce em
+  -- mp-criar-pagamento, que já grava a transação com o líquido do locador.
   insert into public.transacao_aluguel (
     idsolicitacao, iditem, idlocador, idlocatario,
     external_reference, valor_esperado_centavos, valor_locador_centavos, moeda, status_pagamento,
@@ -116,22 +133,40 @@ begin
   where idsolicitacao = v_sol.idsolicitacao
   for update;
 
+  -- Meio efetivamente pago, no mesmo formato de metodo_escolhido.
+  v_metodo_pago := case
+    when v_tipo_norm = 'bank_transfer' or v_metodo_norm = 'pix' then 'pix'
+    when v_tipo_norm = 'credit_card' then 'cartao_credito'
+    when v_tipo_norm = 'account_money' then 'saldo_mp'
+    else null
+  end;
+  v_metodo_ref := v_trans.metodo_escolhido;
+
   -- Valor diferente do esperado atual: aceita se for o valor de um checkout que o
-  -- próprio servidor criou para este pedido, com o mesmo meio de pagamento. Cobre o
-  -- Pix ou checkout gerado antes da troca de regra (taxa do AlugApp paga pelo
-  -- locador, 20261220) e pago depois de o locatário abrir um checkout novo.
+  -- próprio servidor criou para este pedido, no meio que foi pago. Cobre o Pix ou
+  -- checkout gerado antes da troca de regra (taxa do AlugApp paga pelo locador,
+  -- 20261220) e pago depois de o locatário abrir um checkout novo, mesmo de outro
+  -- meio. Sem o meio pago informado, só vale checkout do meio escolhido atual.
   if p_amount_centavos <> v_trans.valor_esperado_centavos then
-    select pg.valor_locador_centavos, pg.taxa_alugapp_centavos, pg.taxa_gateway_estimada_centavos
-      into v_pref_locador, v_pref_taxa_app, v_pref_taxa_gw
+    select pg.metodo_escolhido, pg.valor_locador_centavos, pg.taxa_alugapp_centavos, pg.taxa_gateway_estimada_centavos
+      into v_pref_metodo, v_pref_locador, v_pref_taxa_app, v_pref_taxa_gw
     from public.pagamento pg
     where pg.idsolicitacao = v_sol.idsolicitacao
       and pg.mp_preference_id is not null
       and pg.mp_payment_id is null
       and pg.valor_centavos = p_amount_centavos
-      and pg.metodo_escolhido is not distinct from v_trans.metodo_escolhido
+      and (
+        (v_metodo_pago is not null
+          and (pg.metodo_escolhido = v_metodo_pago
+               or (v_metodo_pago = 'saldo_mp' and pg.metodo_escolhido = 'account_money')))
+        or (v_metodo_pago is null and pg.metodo_escolhido is not distinct from v_trans.metodo_escolhido)
+      )
     order by pg.atualizado_em desc
     limit 1;
     v_valor_de_preferencia := found;
+    if v_valor_de_preferencia then
+      v_metodo_ref := v_pref_metodo;
+    end if;
   end if;
 
   -- Valida valor em centavos inteiros e moeda BRL
@@ -153,17 +188,18 @@ begin
     );
   end if;
 
-  -- Valida coerência do meio efetivamente pago com metodo_escolhido (impede pagar cartão com taxa de Pix)
+  -- Valida coerência do meio efetivamente pago com o checkout que bate com o valor
+  -- (o atual ou um anterior do mesmo pedido): impede pagar cartão com taxa de Pix.
   if p_mp_status = 'approved'
-     and v_trans.metodo_escolhido is not null
+     and v_metodo_ref is not null
      and (v_tipo_norm <> '' or v_metodo_norm <> '') then
-    if v_trans.metodo_escolhido = 'pix'
+    if v_metodo_ref = 'pix'
        and not (v_tipo_norm = 'bank_transfer' or v_metodo_norm = 'pix') then
       v_metodo_incompativel := true;
-    elsif v_trans.metodo_escolhido = 'cartao_credito'
+    elsif v_metodo_ref = 'cartao_credito'
        and v_tipo_norm <> 'credit_card' then
       v_metodo_incompativel := true;
-    elsif v_trans.metodo_escolhido in ('saldo_mp', 'account_money')
+    elsif v_metodo_ref in ('saldo_mp', 'account_money')
        and v_tipo_norm <> 'account_money' then
       v_metodo_incompativel := true;
     end if;
@@ -177,7 +213,7 @@ begin
         v_sol.idsolicitacao,
         p_mp_payment_id,
         jsonb_build_object(
-          'metodo_esperado', v_trans.metodo_escolhido,
+          'metodo_esperado', v_metodo_ref,
           'tipo_mp_recebido', p_tipo_pagamento,
           'metodo_mp_recebido', p_metodo_pagamento,
           'valor_centavos', p_amount_centavos
@@ -206,6 +242,32 @@ begin
     );
   end if;
 
+  -- Taxa do AlugApp registrada pelo Mercado Pago (application_fee) menor que a
+  -- esperada: avisa o admin. Não muda status nem bloqueia o pagamento.
+  v_taxa_esperada := case
+    when v_valor_de_preferencia then v_pref_taxa_app
+    else v_trans.taxa_alugapp_centavos
+  end;
+  if p_mp_status = 'approved'
+     and coalesce(p_refunded_centavos, 0) = 0
+     and p_taxa_alugapp_real_centavos is not null
+     and coalesce(v_taxa_esperada, 0) > 0
+     and p_taxa_alugapp_real_centavos < v_taxa_esperada then
+    insert into public.mp_alertas (tipo, severidade, idsolicitacao, mp_payment_id, detalhes)
+    values (
+      'divergencia_taxa_alugapp',
+      'critical',
+      v_sol.idsolicitacao,
+      p_mp_payment_id,
+      jsonb_build_object(
+        'taxa_esperada_centavos', v_taxa_esperada,
+        'taxa_recebida_centavos', p_taxa_alugapp_real_centavos,
+        'valor_centavos', p_amount_centavos,
+        'metodo', v_metodo_ref
+      )
+    );
+  end if;
+
   insert into public.pagamento (
     idtransacao, idsolicitacao, idlocatario, mp_payment_id,
     gateway, metodo_escolhido,
@@ -216,7 +278,7 @@ begin
     duplicidade_detectada, divergencia_detectada, pago_em, atualizado_em
   ) values (
     v_trans.idtransacao, v_sol.idsolicitacao, v_sol.idlocatario, p_mp_payment_id,
-    coalesce(v_trans.gateway, 'mercadopago'), v_trans.metodo_escolhido,
+    coalesce(v_trans.gateway, 'mercadopago'), v_metodo_ref,
     case when v_valor_de_preferencia then coalesce(v_pref_locador, 0) else coalesce(v_trans.valor_locador_centavos, 0) end,
     case when v_valor_de_preferencia then coalesce(v_pref_taxa_app, 0) else coalesce(v_trans.taxa_alugapp_centavos, 0) end,
     case when v_valor_de_preferencia then coalesce(v_pref_taxa_gw, 0) else coalesce(v_trans.taxa_gateway_estimada_centavos, 0) end,
@@ -310,10 +372,16 @@ begin
     );
   end if;
 
-  -- Pago por um checkout anterior: a transação passa a refletir os valores dele.
-  if v_valor_de_preferencia and p_mp_status = 'approved' then
+  -- Pago por um checkout anterior: a transação passa a refletir os valores e o
+  -- meio dele. Só enquanto ela vale: pendente, ou indo para pago /
+  -- reembolsado_parcial. Transação cancelada ou reembolsada não muda de valores.
+  if v_valor_de_preferencia
+     and p_mp_status = 'approved'
+     and v_trans.status_pagamento not in ('cancelado', 'reembolsado')
+     and (v_trans.status_pagamento = 'pendente' or v_novo_status_trans in ('pago', 'reembolsado_parcial')) then
     update public.transacao_aluguel
     set valor_esperado_centavos        = p_amount_centavos,
+        metodo_escolhido               = coalesce(v_metodo_ref, metodo_escolhido),
         valor_locador_centavos         = coalesce(v_pref_locador, valor_locador_centavos),
         taxa_alugapp_centavos          = coalesce(v_pref_taxa_app, taxa_alugapp_centavos),
         taxa_gateway_estimada_centavos = coalesce(v_pref_taxa_gw, taxa_gateway_estimada_centavos)

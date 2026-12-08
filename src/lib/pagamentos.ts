@@ -163,21 +163,49 @@ export function calcularSplitPagamento(
   };
 }
 
+/** Taxa do AlugApp para mostrar ao locador antes de saber o meio de pagamento. */
+export interface TaxaAlugappExibicao {
+  /** Maior taxa entre os meios ativos (pior caso para o locador). */
+  bps: number;
+  /** true quando os meios ativos têm taxas diferentes. */
+  variaPorMeio: boolean;
+}
+
+export const TAXA_ALUGAPP_PADRAO: TaxaAlugappExibicao = {
+  bps: ALIQUOTA_PLATAFORMA_PADRAO_BPS,
+  variaPorMeio: false,
+};
+
+/** Lê a taxa do AlugApp das tarifas ativas (editáveis no Admin); sem tarifa válida, 10%. */
+export function taxaAlugappDasTarifas(tarifas: readonly TarifaPagamentoConfig[] | null | undefined): TaxaAlugappExibicao {
+  const taxas = (tarifas ?? [])
+    .filter((t) => t.ativo)
+    .map((t) => Number(t.aliquota_plataforma_bps))
+    .filter((bps) => Number.isFinite(bps) && bps >= 0 && bps <= 5000);
+  if (taxas.length === 0) return TAXA_ALUGAPP_PADRAO;
+  const maior = Math.max(...taxas);
+  return { bps: maior, variaPorMeio: taxas.some((bps) => bps !== maior) };
+}
+
 /**
  * Texto para o locador: a taxa do AlugApp sai do valor que ele recebe, com um exemplo.
  * Padrão: "Taxa do AlugApp: 10% de cada aluguel, descontada do valor que você recebe.
  * Num aluguel de R$ 10,00 você recebe R$ 9,00."
+ * Se a taxa muda conforme o meio de pagamento, mostra a maior ("até 12%") e o mínimo que ele recebe.
  */
 export function textoTaxaAlugappLocador(
   exemploCentavos = 1000,
-  aliquotaPlataformaBps: number = ALIQUOTA_PLATAFORMA_PADRAO_BPS,
+  taxa: TaxaAlugappExibicao = TAXA_ALUGAPP_PADRAO,
   rotuloExemplo = 'Num aluguel de'
 ): string {
   const base = Number.isInteger(exemploCentavos) && exemploCentavos > 0 ? exemploCentavos : 1000;
-  const { valorLocadorCentavos } = calcularRecebimentoLocador(base, aliquotaPlataformaBps);
+  const { valorLocadorCentavos } = calcularRecebimentoLocador(base, taxa.bps);
+  const percentual = taxa.variaPorMeio
+    ? `até ${formatarPercentualBps(taxa.bps)} de cada aluguel, conforme o meio de pagamento,`
+    : `${formatarPercentualBps(taxa.bps)} de cada aluguel,`;
   return (
-    `Taxa do AlugApp: ${formatarPercentualBps(aliquotaPlataformaBps)} de cada aluguel, descontada do valor que você recebe. ` +
-    `${rotuloExemplo} ${formatarCentavosBRL(base)} você recebe ${formatarCentavosBRL(valorLocadorCentavos)}.`
+    `Taxa do AlugApp: ${percentual} descontada do valor que você recebe. ` +
+    `${rotuloExemplo} ${formatarCentavosBRL(base)} você recebe ${taxa.variaPorMeio ? 'pelo menos ' : ''}${formatarCentavosBRL(valorLocadorCentavos)}.`
   );
 }
 

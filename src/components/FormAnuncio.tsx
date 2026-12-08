@@ -6,7 +6,7 @@ import {
   verificarIndisponibilidade,
 } from '../lib/limites';
 import {
-  ALIQUOTA_PLATAFORMA_PADRAO_BPS, calcularRecebimentoLocador, formatarCentavosBRL, textoTaxaAlugappLocador,
+  calcularRecebimentoLocador, formatarCentavosBRL, TAXA_ALUGAPP_PADRAO, TaxaAlugappExibicao, textoTaxaAlugappLocador,
 } from '../lib/pagamentos';
 
 /**
@@ -33,7 +33,15 @@ function centavosDoValor(numero: number): number {
   return Number.isFinite(numero) && numero > 0 ? Math.round(numero * 100) : 0;
 }
 
-export function CampoValorDiaria({ valor, onChange, numero }: { valor: string; onChange: (v: string) => void; numero: number }) {
+export function CampoValorDiaria({
+  valor, onChange, numero, taxaAlugapp = TAXA_ALUGAPP_PADRAO,
+}: {
+  valor: string;
+  onChange: (v: string) => void;
+  numero: number;
+  /** Taxa do AlugApp lida das tarifas (useTaxaAlugapp); 10% se não vier. */
+  taxaAlugapp?: TaxaAlugappExibicao;
+}) {
   const erro = valor.trim() !== '' ? validarValorDiaria(numero) : null;
   const centavos = !erro ? centavosDoValor(numero) : 0;
   return (
@@ -63,8 +71,8 @@ export function CampoValorDiaria({ valor, onChange, numero }: { valor: string; o
       </p>
       <p id="valor-diaria-taxa" className="text-xs mt-1 text-gray-600" aria-live="polite">
         {centavos > 0
-          ? textoTaxaAlugappLocador(centavos, ALIQUOTA_PLATAFORMA_PADRAO_BPS, 'Numa diária de')
-          : textoTaxaAlugappLocador()}
+          ? textoTaxaAlugappLocador(centavos, taxaAlugapp, 'Numa diária de')
+          : textoTaxaAlugappLocador(undefined, taxaAlugapp)}
       </p>
     </div>
   );
@@ -95,13 +103,14 @@ function CampoDesconto({ id, valor, onChange, cor }: { id: string; valor: string
 }
 
 export function CartoesPreco({
-  diario, descontoSemanal, descontoMensal, onSemanal, onMensal,
+  diario, descontoSemanal, descontoMensal, onSemanal, onMensal, taxaAlugapp = TAXA_ALUGAPP_PADRAO,
 }: {
   diario: number;
   descontoSemanal: string;
   descontoMensal: string;
   onSemanal: (v: string) => void;
   onMensal: (v: string) => void;
+  taxaAlugapp?: TaxaAlugappExibicao;
 }) {
   const { semanalBase, mensalBase, semanalFinal, mensalFinal } = calcularPrecosPeriodo(diario, lerDesconto(descontoSemanal), lerDesconto(descontoMensal));
   const cartoes = [
@@ -114,7 +123,8 @@ export function CartoesPreco({
         <p className="text-xs text-gray-500 font-semibold">Diária</p>
         <p className="text-lg font-bold text-green-600">R$ {fmt(diario)}</p>
         <p className="text-[11px] text-gray-400">
-          Você recebe {formatarCentavosBRL(calcularRecebimentoLocador(centavosDoValor(diario)).valorLocadorCentavos)}
+          Você recebe {taxaAlugapp.variaPorMeio ? 'pelo menos ' : ''}
+          {formatarCentavosBRL(calcularRecebimentoLocador(centavosDoValor(diario), taxaAlugapp.bps).valorLocadorCentavos)}
         </p>
       </div>
       {cartoes.map((c) => {

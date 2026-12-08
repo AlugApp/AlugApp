@@ -25,7 +25,6 @@ import {
   maisAntigaPrimeiro,
 } from '../lib/conversas';
 import {
-  ALIQUOTA_PLATAFORMA_PADRAO_BPS,
   buscarMinhaContaRecebedor,
   buscarTarifasPagamento,
   calcularOpcoesPagamento,
@@ -40,6 +39,7 @@ import {
   solicitarEstornoMercadoPago,
   TARIFAS_FALLBACK_PADRAO,
   TarifaPagamentoConfig,
+  taxaAlugappDasTarifas,
   textoTaxaAlugappLocador,
 } from '../lib/pagamentos';
 import { isNativeApp } from '../lib/deepLink';
@@ -1285,16 +1285,16 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
                             {fmtBRL(sol.valor_total_previsto)}
                           </p>
                           {isLocador && (sol.status === 'pendente' || sol.status === 'aguardando_pagamento') && (() => {
-                            const aliquotaAlugapp =
-                              tarifas.find((t) => t.ativo)?.aliquota_plataforma_bps ?? ALIQUOTA_PLATAFORMA_PADRAO_BPS;
+                            // Antes de escolher o meio de pagamento: a maior taxa (pior caso para o locador).
+                            const taxaAlugapp = taxaAlugappDasTarifas(tarifas);
                             const { taxaAlugappCentavos, valorLocadorCentavos } = calcularRecebimentoLocador(
                               reaisParaCentavos(sol.valor_total_previsto || 0),
-                              aliquotaAlugapp
+                              taxaAlugapp.bps
                             );
                             return (
                               <p className="text-[11px] text-gray-600 mt-0.5">
-                                Você recebe <strong className="text-gray-800">{formatarCentavosBRL(valorLocadorCentavos)}</strong>
-                                {' '}(taxa do AlugApp de {formatarPercentualBps(aliquotaAlugapp)}: {formatarCentavosBRL(taxaAlugappCentavos)})
+                                Você recebe {taxaAlugapp.variaPorMeio ? 'pelo menos ' : ''}<strong className="text-gray-800">{formatarCentavosBRL(valorLocadorCentavos)}</strong>
+                                {' '}(taxa do AlugApp de {taxaAlugapp.variaPorMeio ? 'até ' : ''}{formatarPercentualBps(taxaAlugapp.bps)}: {formatarCentavosBRL(taxaAlugappCentavos)})
                               </p>
                             );
                           })()}
@@ -1360,7 +1360,7 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
                           {minhaContaMp && !minhaContaMp.conectada && (
                             <div className="bg-red-50 border border-red-200 rounded-xl p-3 space-y-2">
                               <p className="text-xs text-red-800 font-medium">
-                                Conecte sua conta do Mercado Pago para receber este aluguel diretamente. A taxa do AlugApp ({formatarPercentualBps(tarifas.find((t) => t.ativo)?.aliquota_plataforma_bps ?? ALIQUOTA_PLATAFORMA_PADRAO_BPS)}) é descontada do valor que você recebe.
+                                Conecte sua conta do Mercado Pago para receber este aluguel diretamente. A taxa do AlugApp ({taxaAlugappDasTarifas(tarifas).variaPorMeio ? 'até ' : ''}{formatarPercentualBps(taxaAlugappDasTarifas(tarifas).bps)}) é descontada do valor que você recebe.
                               </p>
                               <button
                                 type="button"
@@ -2003,7 +2003,7 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
                 </div>
               </div>
               <p className="text-xs text-gray-600 leading-relaxed">
-                No AlugApp, o pagamento do aluguel cai <strong>direto na sua conta do Mercado Pago</strong>. Quem aluga paga o valor do anúncio mais a tarifa do Pix ou do cartão. {textoTaxaAlugappLocador(undefined, tarifas.find((t) => t.ativo)?.aliquota_plataforma_bps ?? ALIQUOTA_PLATAFORMA_PADRAO_BPS)} Conecte sua conta uma única vez para aceitar esta solicitação.
+                No AlugApp, o pagamento do aluguel cai <strong>direto na sua conta do Mercado Pago</strong>. Quem aluga paga o valor do anúncio mais a tarifa do Pix ou do cartão. {textoTaxaAlugappLocador(undefined, taxaAlugappDasTarifas(tarifas))} Conecte sua conta uma única vez para aceitar esta solicitação.
               </p>
               {actionError && (
                 <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl px-3 py-2">

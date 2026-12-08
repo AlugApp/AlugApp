@@ -2,6 +2,7 @@ import React, { useState, useEffect } from "react";
 import { supabase } from "../lib/supabaseClient";
 import { useAuth } from "../contexts/AuthContext";
 import { useGeolocation } from "../hooks/useGeolocation";
+import { useTaxaAlugapp } from "../hooks/useTaxaAlugapp";
 import { geocodeAddress, buildAddressQuery } from "../lib/geocoding";
 import { calcularPrecosPeriodo, limparDatasPassadas } from "../lib/aluguel";
 import { ArrowLeft, Plus, X, Loader2, MapPin } from "lucide-react";
@@ -47,6 +48,7 @@ const ADICIONAIS_OPCOES = [
 export default function EditarItem({ id, onGoBack }: EditarItemProps) {
   const { user, profile } = useAuth();
   const { latitude: gpsLat, loading: gpsLoading, error: gpsError, requestLocation, getPosition } = useGeolocation();
+  const taxaAlugapp = useTaxaAlugapp();
   const [categorias, setCategorias] = useState<Categoria[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -404,12 +406,14 @@ export default function EditarItem({ id, onGoBack }: EditarItemProps) {
               <CampoValorDiaria
                 valor={formData.valor_aluguel_diario}
                 numero={diario}
+                taxaAlugapp={taxaAlugapp}
                 onChange={(v) => setFormData((prev) => ({ ...prev, valor_aluguel_diario: v }))}
               />
 
               {diario > 0 && (
                 <CartoesPreco
                   diario={diario}
+                  taxaAlugapp={taxaAlugapp}
                   descontoSemanal={descontoSemanal}
                   descontoMensal={descontoMensal}
                   onSemanal={setDescontoSemanal}
