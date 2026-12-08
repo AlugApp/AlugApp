@@ -1,5 +1,7 @@
 import React, { useEffect, useState, useCallback, useRef, useMemo } from 'react';
 import { supabase } from '../lib/supabaseClient';
+import LocalAluguel from '../components/LocalAluguel';
+import { Modalidade, ROTULO_MODALIDADE } from '../lib/localAluguel';
 import { ouvirSolicitacoes } from '../lib/realtime';
 import { useAuth } from '../contexts/AuthContext';
 import { censurarTexto } from '../lib/censura';
@@ -93,6 +95,7 @@ interface Solicitacao {
   valor_total_previsto: number;
   status: string;
   observacoes?: string | null;
+  modalidade_entrega?: Modalidade;
   eh_moderacao?: boolean;
   pagamento_expira_em?: string | null;
   foto_antes_url?: string | null;
@@ -1273,6 +1276,7 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
                         <>
                           <p className="text-xs text-gray-500 mt-0.5">
                             {fmtDate(sol.data_inicio_prevista)} → {fmtDate(sol.data_fim_prevista)}
+                            {sol.modalidade_entrega && ` · ${ROTULO_MODALIDADE[sol.modalidade_entrega]}`}
                           </p>
                           <p className="text-sm font-bold text-blue-700 mt-0.5">
                             {fmtBRL(sol.valor_total_previsto)}
@@ -1293,6 +1297,8 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
                       {sol.observacoes}
                     </div>
                   )}
+
+                  {!sol.eh_moderacao && <LocalAluguel idSolicitacao={sol.idsolicitacao} status={sol.status} />}
 
                   {/* Ações (somente para status não terminais e não-moderação) */}
                   {!isTerminal && !sol.eh_moderacao && (
@@ -1337,7 +1343,7 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
                           {minhaContaMp && !minhaContaMp.conectada && (
                             <div className="bg-red-50 border border-red-200 rounded-xl p-3 space-y-2">
                               <p className="text-xs text-red-800 font-medium">
-                                Conecte sua conta do Mercado Pago para receber este aluguel diretamente (com 10% do AlugApp descontados automaticamente).
+                                Conecte sua conta do Mercado Pago para receber este aluguel diretamente. Você recebe o valor integral do aluguel; a taxa do AlugApp é paga por quem aluga.
                               </p>
                               <button
                                 type="button"

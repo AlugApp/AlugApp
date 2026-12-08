@@ -64,10 +64,6 @@ const Cadastro: React.FC<RegistrationFormProps> = ({ onGoToLogin }) => {
       provider: 'google',
       options: {
         redirectTo: redirectUrl,
-        queryParams: {
-          access_type: 'offline',
-          prompt: 'consent',
-        },
       },
     });
     if (error) setMessage({ type: 'error', text: 'Erro ao autenticar com Google.' });

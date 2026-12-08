@@ -28,10 +28,6 @@ const Login: React.FC<LoginFormProps> = ({ onGoToRegister, onForgotPassword }) =
       provider,
       options: {
         redirectTo: redirectUrl,
-        queryParams: {
-          access_type: 'offline',
-          prompt: 'consent',
-        },
       },
     });
     if (error) setMessage({ type: 'error', text: 'Erro ao autenticar. Tente novamente.' });

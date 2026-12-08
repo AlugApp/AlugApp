@@ -1,6 +1,6 @@
 # AlugApp
 
-> Plataforma web para aluguel de itens entre pessoas, desenvolvida como Projeto Integrador II no Centro Universitário de Brasília (CEUB).
+> Plataforma web para aluguel de itens entre pessoas, desenvolvida como Projeto Integrador IV no Centro Universitário de Brasília (CEUB).
 
 ## Sobre o Projeto
 
@@ -12,7 +12,9 @@ O **AlugApp** conecta pessoas para que possam alugar itens entre si — como fer
 - Listagem de itens disponíveis com filtros por categoria, preço, período e proximidade por raio
 - Tela de detalhes do item com calendário de indisponibilidades/reservas e cálculo automático com descontos semanal/mensal
 - Publicação e edição de itens com fotos, regras recorrentes (`REC:<dia>`) e proteção contra exclusão durante aluguel ativo
-- **Pagamentos e Estornos via Mercado Pago (API de Orders):** Checkout Pro server-side, confirmação segura por Webhooks em 2 Zonas e estorno oficial pré-entrega
+- **Pagamentos e estornos via Mercado Pago:** Checkout Pro com divisão do valor entre locador e plataforma (o locador conecta a própria conta), confirmação por webhooks e estorno antes da entrega
+- **Entrega ou retirada:** o locatário escolhe a modalidade e, após o pagamento, o chat mostra o local com rota pelo Waze, Google Maps ou Apple Maps
+- Favoritos com aviso de preço menor, conversa com o anunciante antes de alugar, perfil público e anúncios válidos por 1 ano com renovação
 - **Notificações persistentes na plataforma:** sino em tempo real (`NotificacoesBell`) e toasts globais para solicitações, pagamentos, estornos e entregas
 - **Chat em tempo real cronológico e imutável:** ordem garantida pelo carimbo do servidor, horário explícito de envio, censura automática (`*`) e fluxo de vistorias/devolução em duas etapas
 - **Perfil completo:** informações pessoais (CPF criptografado), segurança/MFA, histórico detalhado de pagamentos (com máscara PCI-DSS `•••• 1234` no cartão), histórico de aluguéis e avaliação pós-aluguel (1–5 estrelas)
@@ -27,7 +29,7 @@ O **AlugApp** conecta pessoas para que possam alugar itens entre si — como fer
 | React 19 + TypeScript | Interface e lógica do frontend |
 | Tailwind CSS | Estilização |
 | Supabase (PostgreSQL, Auth, Storage, Realtime, Edge Functions Deno) | Banco de dados, RLS, triggers, RPCs e APIs serverless |
-| Mercado Pago (API de Orders `/v1/orders`) | Checkout Pro, webhooks HMAC SHA-256 e estornos |
+| Mercado Pago (Checkout Pro) | Pagamento com split, OAuth do locador, webhooks HMAC SHA-256 e estornos |
 | Jest + Testing Library | Testes automatizados |
 | Lucide React | Ícones |
 | Create React App | Configuração e build do projeto |
@@ -46,7 +48,7 @@ O **AlugApp** conecta pessoas para que possam alugar itens entre si — como fer
 
 1. **Clone o repositório:**
    ```bash
-   git clone https://github.com/LucasCarmonaDev/AlugApp.git
+   git clone https://github.com/AlugApp/AlugApp.git
    cd AlugApp
    ```
 
@@ -60,7 +62,6 @@ O **AlugApp** conecta pessoas para que possam alugar itens entre si — como fer
    ```env
    REACT_APP_SUPABASE_URL=sua_url_do_supabase
    REACT_APP_SUPABASE_TOKEN=sua_chave_anon_do_supabase
-   REACT_APP_ENCRYPTION_KEY=sua_chave_aes_para_cpf
    ```
 
    > **Importante:** Nunca coloque tokens do Mercado Pago (`MP_*`) ou senhas administrativas (`ADMIN_PROMOTION_SECRET*`) com prefixo `REACT_APP_`. Todos os segredos operam exclusivamente nos **Supabase Secrets** e Edge Functions.
@@ -87,6 +88,8 @@ Confira fotos, descontos semanal/mensal, calendário de disponibilidade e solici
 
 ### 4. Chat, Pagamento e Vistorias
 Após o locador aceitar a solicitação, o locatário paga com segurança no **Checkout Pro do Mercado Pago** diretamente pelo Chat. Antes da entrega, o locador fotografa o item; no recebimento e na devolução em duas etapas, as fotos e confirmações ficam registradas na conversa. As mensagens seguem ordem cronológica do servidor com data e hora explícitas de envio.
+
+Ao pedir o aluguel, escolha **Retirada** ou **Entrega** (quando o anúncio oferece). Depois do pagamento, o chat mostra o endereço do cadastro de quem recebe a visita, que pode ser trocado por outro endereço ou pela localização atual até o recebimento.
 
 ### 5. Perfil e Pagamentos
 Consulte e edite seus dados, ative MFA (2FA), visualize o **Histórico de Aluguéis** e acompanhe na aba **Pagamentos** cada tentativa/transação com nome do item, locador, data, status e forma de pagamento (exibindo apenas os 4 últimos dígitos do cartão).
@@ -135,7 +138,7 @@ src/
     └── Perfil.tsx
 
 supabase/
-├── functions/        # Edge Functions (Mercado Pago Orders, Webhooks, Estorno e Admin)
+├── functions/        # Edge Functions (Mercado Pago, Webhooks, Estorno e Admin)
 └── migrations/       # Migrations SQL (RLS, Fluxo M1-M12, Notificações, Chat e Admin)
 ```
 
@@ -160,6 +163,7 @@ Este projeto está sob a licença MIT. Isso significa que você pode usar, copia
 
 ## Links
 
+- [Aplicação publicada](https://alugapp.vercel.app)
 - [Documentação Técnica Completa](DOCUMENTACAO.md)
 - [Diagrama do Projeto (Miro)](https://miro.com/app/board/uXjVJE_hl-c=/?share_link_id=668612464362)
-- [Repositório no GitHub](https://github.com/LucasCarmonaDev/AlugApp)
+- [Repositório no GitHub](https://github.com/AlugApp/AlugApp)

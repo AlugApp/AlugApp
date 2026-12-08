@@ -518,7 +518,7 @@ export default function EditarItem({ id, onGoBack }: EditarItemProps) {
             </div>
 
             {/* BOTÕES */}
-            <div className="flex gap-3 pb-8">
+            <div className="flex gap-3 pb-16">
               <button type="button" onClick={onGoBack}
                 className="flex-1 h-12 border border-gray-200 rounded-xl text-gray-700 font-semibold text-sm hover:bg-gray-50 transition">
                 Cancelar
