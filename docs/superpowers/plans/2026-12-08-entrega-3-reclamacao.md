@@ -28,6 +28,14 @@
 - Avisos de prazo (`prazo_reclamacao_24h`, `prazo_reclamacao_vencido`, `confirmacao_automatica_24h`) **não** entram em `categoriaDoTipo`; os demais tipos novos entram em `'pedidos'` (rito) ou `'pagamentos'` (dinheiro).
 - Jest `[AUT-190]` a `[AUT-219]`; RF051 (reclamação), RF052 (restrição), RF053 (dossiê). Commits na branch `feat/protecao-alugueis`, sem push, trailer `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 
+## Execução
+
+- Só existe o banco de produção (sem ambiente de teste), e o MCP do Supabase é somente leitura. Quem implementa **não** aplica migrations nem roda SQL: escreve a migration, o rollback e o script de teste, e deixa o passo "rodar o script" para a pausa.
+- **Pausa ao fim da entrega:** Lucas aplica `20261221` → `20261227` no SQL Editor, roda `supabase/testes/teste_reclamacao.sql` e devolve o resultado; faz a lista de sandbox do Mercado Pago (Task 10) **antes** de publicar em produção as funções que movem dinheiro (`mp-criar-pagamento-indenizacao`, `acordos-executar`, `mp-estornar-pagamento`, `mp-webhook-worker`, `mp-reconcile`). Há pagamentos reais no projeto. Falhas são corrigidas antes da Entrega 4.
+- Os scripts de teste rodam em produção: só criam e alteram linhas próprias, dentro de sub-blocos desfeitos com `errcode = 'P0001'`; nunca alteram linhas que já existem.
+- Edge Functions: `deno check supabase/functions/<nome>/index.ts` antes de cada commit que mexe nelas (se `deno` não estiver no PATH, usar `"$LOCALAPPDATA/Microsoft/WinGet/Packages/DenoLand.Deno_Microsoft.Winget.Source_8wekyb3d8bbwe/deno.exe"`); quando `_shared/mp.ts` mudar, checar todas as funções que o importam.
+- Agendamentos: os jobs SQL agendam a própria função; os que chamam Edge Function seguem `20261214_agendamentos_mp.sql` (URL do projeto e `x-internal-secret` lido do Vault, `mp_worker_internal_secret`). Ficam comentados no fim da migration e são rodados depois do deploy; conferir em `cron.job` e `net._http_response`.
+
 ## Review Focus
 
 - **Duas reclamações abertas ao mesmo tempo** (uma de cada lado): o aluguel só sai de `em_reclamacao` quando as duas encerram; cada job age em cada uma (script SQL, Task 3).

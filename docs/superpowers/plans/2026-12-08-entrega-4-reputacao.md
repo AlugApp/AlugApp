@@ -23,6 +23,12 @@
 - Termos `'2026-12-v4'` (seções "Reputação" e "Avaliações e denúncias"), com a marca de rascunho jurídico da Entrega 1 no topo dos Termos e da Política até a revisão do advogado. Se as Entregas 3 e 4 forem publicadas juntas, juntar v3 e v4 numa versão só (`'2026-12-v3'`) para não pedir dois aceites seguidos.
 - Jest `[AUT-220]` a `[AUT-229]`; RF054 (reputação factual), RF055 (denúncia de avaliação). Commits na branch `feat/protecao-alugueis`, sem push, trailer `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 
+## Execução
+
+- Só existe o banco de produção (sem ambiente de teste), e o MCP do Supabase é somente leitura. Quem implementa **não** aplica migrations nem roda SQL: escreve a migration, o rollback e o script de teste, e deixa o passo "rodar o script" para a pausa.
+- **Pausa ao fim da entrega:** Lucas aplica `20261228` → `20261230` no SQL Editor, roda `supabase/testes/teste_reputacao.sql` e devolve o resultado.
+- Os scripts de teste rodam em produção: só criam e alteram linhas próprias, dentro de sub-blocos desfeitos com `errcode = 'P0001'`; nunca alteram linhas que já existem.
+
 ## Review Focus
 
 - **Aluguel encerrado por reclamação do locatário** (`nao_entregue`/`nao_funciona`, sem `recebido_em`): não conta como realizado para ninguém; aluguel antigo concluído sem reclamação conta (script SQL, Task 1).

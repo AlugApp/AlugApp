@@ -25,6 +25,13 @@
 - Commits na branch `feat/protecao-alugueis`, sem push, terminando com `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 - Textos jurídicos levam a marca de rascunho até a revisão do advogado: Termos e Política, no topo, o comentário HTML `<!-- RASCUNHO: revisar com advogado antes de publicar -->`; o modelo de contrato, o comentário SQL `-- RASCUNHO: revisar com advogado antes de publicar` logo acima do insert (nunca dentro do texto do modelo, que aparece para as partes e entra no hash).
 
+## Execução
+
+- Só existe o banco de produção (sem ambiente de teste), e o MCP do Supabase é somente leitura. Quem implementa **não** aplica migrations nem roda SQL: escreve a migration, o rollback e o script de teste, e deixa o passo "rodar o script" para a pausa.
+- **Pausa ao fim da entrega:** Lucas aplica no SQL Editor, em ordem, `20261214_agendamentos_mp.sql` (já escrita; independente, pode ir antes) e `20261215` → `20261218`, roda `supabase/testes/teste_base_legal.sql` e devolve o resultado. Falhas são corrigidas antes da Entrega 2.
+- Os scripts de teste rodam em produção: só criam e alteram linhas próprias, dentro de sub-blocos desfeitos com `errcode = 'P0001'`; nunca alteram linhas que já existem.
+- Depois de aplicar, conferir que os dois aluguéis em andamento sem contrato (um `aprovado`, um `aguardando_pagamento` em 08/12/2026) continuam seguindo as regras antigas.
+
 ## Review Focus
 
 - **Modelo vigente muda entre a prévia e o pedido**: o INSERT falha com `'O contrato foi atualizado. Revise e aceite de novo.'` e o front reabre a prévia (teste em Task 4 e no script SQL da Task 3).
