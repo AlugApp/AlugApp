@@ -6,9 +6,17 @@
 --                              único vigente (v1 nesta entrega).
 --   * contrato_aluguel         1 por pedido: cópia final do texto, hash SHA-256,
 --                              valores congelados em centavos, aceites (data,
---                              hora e IP) e o anexo com nome e CPF das partes.
+--                              hora e IP) e o anexo de identificação em duas
+--                              versões: a visível às partes (nome completo e
+--                              CPF mascarado ***.456.789-**) e a completa
+--                              (CPF inteiro), cifrada, só para o AlugApp.
 --                              Clientes só leem (participantes) e nunca veem os
---                              IPs; ninguém altera o que já foi aceito.
+--                              IPs nem o anexo completo; ninguém altera o que
+--                              já foi aceito; só o dono do banco apaga.
+--     Três hashes SHA-256 (hex, texto em UTF-8):
+--       hash_sha256                 texto do contrato aceito pelas partes;
+--       anexo_hash_sha256           anexo visível (CPF mascarado);
+--       anexo_completo_hash_sha256  anexo completo antes de cifrar (só servidor).
 --   * solicitacao_aluguel.hash_contrato_visto
 --                              hash da prévia que o locatário aceitou. O pedido
 --                              do app sem ele é recusado; com hash diferente do
@@ -88,13 +96,33 @@ create table if not exists public.contrato_aluguel (
   aceite_locador_ip        text,
   anexo_identificacao      text,
   anexo_hash_sha256        text check (anexo_hash_sha256 ~ '^[0-9a-f]{64}$'),
-  anexo_gerado_em          timestamptz
+  anexo_gerado_em          timestamptz,
+  anexo_completo_cifrado   text check (anexo_completo_cifrado like 'enc:v1:%'),
+  anexo_completo_hash_sha256 text check (anexo_completo_hash_sha256 ~ '^[0-9a-f]{64}$'),
+  -- O IP do aceite do locador só entra junto com a data do aceite.
+  constraint contrato_aluguel_aceite_locador_junto
+    check (aceite_locador_em is not null or aceite_locador_ip is null),
+  -- O anexo entra inteiro, de uma vez: as duas versões, os dois hashes e a data.
+  constraint contrato_aluguel_anexo_junto check (
+    (anexo_identificacao is null and anexo_hash_sha256 is null and anexo_gerado_em is null
+      and anexo_completo_cifrado is null and anexo_completo_hash_sha256 is null)
+    or (anexo_identificacao is not null and anexo_hash_sha256 is not null and anexo_gerado_em is not null
+      and anexo_completo_cifrado is not null and anexo_completo_hash_sha256 is not null)
+  )
 );
 
 comment on table public.contrato_aluguel is
-  'RF049: contrato de cada aluguel. Valores congelados no pedido (tetos, prazos e provas leem daqui, nunca do item). Só o servidor grava; o aceito não muda.';
+  'RF049: contrato de cada aluguel. Valores congelados no pedido (tetos, prazos e provas leem daqui, nunca do item). Só o servidor grava; o aceito não muda; só o dono do banco (postgres) apaga.';
+comment on column public.contrato_aluguel.hash_sha256 is
+  'SHA-256 (hex) do texto do contrato em UTF-8: o texto que as duas partes aceitaram.';
 comment on column public.contrato_aluguel.anexo_identificacao is
-  'Nome completo e CPF das duas partes, gerado quando o pagamento é aprovado. Visível só às partes.';
+  'Anexo visível às duas partes: nome completo e CPF mascarado (***.456.789-**), gerado quando o pagamento é aprovado.';
+comment on column public.contrato_aluguel.anexo_hash_sha256 is
+  'SHA-256 (hex) de anexo_identificacao (o anexo mascarado, visível às partes).';
+comment on column public.contrato_aluguel.anexo_completo_cifrado is
+  'Anexo completo (nome e CPF inteiro das duas partes), cifrado como users.cpf (enc:v1:, chave cpf_chave do Vault). Só o AlugApp: abrir com privado.decifrar_cpf(). Fornecido só quando a lei exigir; não depende de users, então sobrevive à anonimização da conta.';
+comment on column public.contrato_aluguel.anexo_completo_hash_sha256 is
+  'SHA-256 (hex) do anexo completo antes de cifrar (o texto que privado.decifrar_cpf(anexo_completo_cifrado) devolve). Não é liberado ao app: com o nome e os 6 dígitos do meio, este hash revelaria o CPF inteiro em poucas tentativas.';
 
 alter table public.solicitacao_aluguel
   add column if not exists hash_contrato_visto text;
@@ -122,6 +150,43 @@ language sql immutable
 set search_path = ''
 as $$
   select 'R$ ' || translate(to_char(p, 'FM999,999,999,990.00'), ',.', '.,');
+$$;
+
+-- CPF de 11 dígitos. Completo: 123.456.789-09. Mascarado: ***.456.789-**
+-- (padrão do governo federal: ficam ocultos os 3 primeiros dígitos e os 2
+-- verificadores). Outra entrada: nulo.
+create or replace function privado.formatar_cpf(p_digitos text)
+returns text
+language sql immutable
+set search_path = ''
+as $$
+  select case when p_digitos ~ '^[0-9]{11}$' then
+    substr(p_digitos, 1, 3) || '.' || substr(p_digitos, 4, 3) || '.'
+    || substr(p_digitos, 7, 3) || '-' || substr(p_digitos, 10, 2)
+  end;
+$$;
+
+create or replace function privado.mascarar_cpf(p_digitos text)
+returns text
+language sql immutable
+set search_path = ''
+as $$
+  select case when p_digitos ~ '^[0-9]{11}$' then
+    '***.' || substr(p_digitos, 4, 3) || '.' || substr(p_digitos, 7, 3) || '-**'
+  end;
+$$;
+
+-- Mesmo formato e mesma chave de users.cpf (20261130_cpf_criptografado_aceite):
+-- 'enc:v1:' + base64 do pgp_sym_encrypt com a chave cpf_chave do Vault.
+-- privado.decifrar_cpf() abre. Sem a chave, devolve nulo.
+create or replace function privado.cifrar_texto(p text)
+returns text
+language sql volatile strict
+set search_path = ''
+as $$
+  select 'enc:v1:' || replace(
+    encode(extensions.pgp_sym_encrypt(p, privado.chave_cpf(), 'cipher-algo=aes256'), 'base64'),
+    E'\n', '');
 $$;
 
 -- IP de quem fez a requisição, só como dado auxiliar: cf-connecting-ip (posto
@@ -289,6 +354,9 @@ $$;
 
 revoke all on function privado.hash_texto(text) from public, anon, authenticated;
 revoke all on function privado.formatar_brl(numeric) from public, anon, authenticated;
+revoke all on function privado.formatar_cpf(text) from public, anon, authenticated;
+revoke all on function privado.mascarar_cpf(text) from public, anon, authenticated;
+revoke all on function privado.cifrar_texto(text) from public, anon, authenticated;
 revoke all on function privado.ip_requisicao() from public, anon, authenticated;
 revoke all on function privado.chamada_do_servidor() from public, anon, authenticated;
 revoke all on function privado.montar_texto_contrato(text, integer, date, date, bigint) from public, anon, authenticated;
@@ -315,7 +383,7 @@ Diária de atraso: {{diaria_atraso}} por dia
 1. QUEM SÃO AS PARTES
 LOCADOR: {{locador_nome}}, id AlugApp {{locador_id}}. É quem oferece o item.
 LOCATÁRIO: {{locatario_nome}}, id AlugApp {{locatario_id}}. É quem aluga e recebe o item.
-A identificação completa das duas partes (nome e CPF) fica num anexo. O AlugApp gera esse anexo depois que o pagamento é confirmado, e só as duas partes podem vê-lo.
+A identificação das duas partes (nome completo e CPF com parte dos números oculta) fica num anexo, que o AlugApp gera depois que o pagamento é confirmado. No app, só as duas partes veem o anexo. A identificação completa fica guardada pelo AlugApp e só é fornecida quando a lei exigir.
 
 2. O QUE ESTÁ SENDO ALUGADO
 O LOCADOR aluga ao LOCATÁRIO o item "{{item_nome}}", do anúncio nº {{item_id}} no AlugApp.
@@ -330,7 +398,7 @@ A taxa do AlugApp e a tarifa do meio de pagamento são cobradas do LOCATÁRIO à
 O AlugApp é só um intermediário: aproximou as partes e guarda os registros deste aluguel.
 - O AlugApp não é parte deste contrato. Não é dono nem guardião do item e não fica com ele em nenhum momento.
 - O AlugApp não cobra caução, não garante o item e não garante que as partes vão cumprir este contrato.
-- O AlugApp não guarda dinheiro em disputa e não responde por perda, dano ou atraso do item, nem pela conduta do LOCADOR ou do LOCATÁRIO.
+- O AlugApp não guarda o dinheiro do aluguel nem valores em disputa, e não responde por perda, dano ou atraso do item, nem pela conduta do LOCADOR ou do LOCATÁRIO.
 - O AlugApp não decide disputas entre as partes (veja a cláusula 9).
 Ao anunciar, o LOCADOR declarou: "Entendo que o AlugApp não cobra caução nem garante o item. A proteção vem do contrato e das provas."
 O uso do app segue os Termos de Uso do AlugApp.
@@ -357,7 +425,8 @@ O AlugApp não decide quem tem razão e não define valores.
 Se não houver acordo, cada parte pode levar o caso à Justiça e usar os registros do app como prova.
 
 10. REGISTROS GUARDADOS PELO AlugApp
-O AlugApp guarda os registros deste aluguel por 5 anos: este contrato, os aceites (com data, hora e endereço IP), as fotos, os pagamentos e as mensagens do chat.
+O AlugApp guarda os registros deste aluguel por 5 anos depois do fim do aluguel: este contrato e o anexo de identificação, os aceites (com data, hora e endereço IP), os pagamentos e as mensagens do chat.
+As fotos e os vídeos do estado do item ficam guardados pelo prazo informado nos Termos de Uso.
 O AlugApp pode fornecer esses registros às partes, ou às autoridades quando a lei exigir.
 
 11. ACEITE ELETRÔNICO
@@ -381,8 +450,9 @@ create policy modelo_contrato_select on public.modelo_contrato
   for select to authenticated using (true);
 
 -- Só as duas partes leem, e sem os IPs dos aceites (dado auxiliar, usado só
--- pelo servidor no dossiê). Nenhuma escrita pelo app. Por isso o app pede as
--- colunas pelo nome (select '*' é recusado).
+-- pelo servidor no dossiê) nem o anexo completo (cifrado e o hash dele).
+-- Nenhuma escrita pelo app. Por isso o app pede as colunas pelo nome
+-- (select '*' é recusado).
 alter table public.contrato_aluguel enable row level security;
 revoke all on public.contrato_aluguel from anon, authenticated;
 grant select (
@@ -403,8 +473,9 @@ create policy contrato_aluguel_select_participante on public.contrato_aluguel
     )
   );
 
--- O que foi aceito não muda, nem pelo servidor. Só entram, uma vez, o aceite
--- do locador e o anexo de identificação.
+-- O que foi aceito não muda, nem pelo servidor. Só entram, cada um uma vez e
+-- com todos os seus campos juntos: o aceite do locador (data e IP) e o anexo
+-- de identificação (as duas versões, os dois hashes e a data).
 create or replace function privado.fn_contrato_aluguel_imutavel()
 returns trigger
 language plpgsql
@@ -421,16 +492,33 @@ begin
      or new.diaria_atraso_centavos   is distinct from old.diaria_atraso_centavos
      or new.exige_video              is distinct from old.exige_video
      or new.aceite_locatario_em      is distinct from old.aceite_locatario_em
-     or new.aceite_locatario_ip      is distinct from old.aceite_locatario_ip
-     or (old.aceite_locador_em is not null
-         and (new.aceite_locador_em is distinct from old.aceite_locador_em
-              or new.aceite_locador_ip is distinct from old.aceite_locador_ip))
-     or (old.anexo_identificacao is not null
-         and (new.anexo_identificacao is distinct from old.anexo_identificacao
-              or new.anexo_hash_sha256 is distinct from old.anexo_hash_sha256
-              or new.anexo_gerado_em is distinct from old.anexo_gerado_em)) then
+     or new.aceite_locatario_ip      is distinct from old.aceite_locatario_ip then
     raise exception 'Não é permitido alterar o contrato aceito.' using errcode = '42501';
   end if;
+
+  -- Aceite do locador: só pode mudar no UPDATE que grava a data pela primeira
+  -- vez (o IP entra nesse mesmo UPDATE).
+  if old.aceite_locador_em is not null or new.aceite_locador_em is null then
+    if new.aceite_locador_em is distinct from old.aceite_locador_em
+       or new.aceite_locador_ip is distinct from old.aceite_locador_ip then
+      raise exception 'Não é permitido alterar o contrato aceito.' using errcode = '42501';
+    end if;
+  end if;
+
+  -- Anexo: só pode mudar no UPDATE que o grava pela primeira vez, e inteiro.
+  if old.anexo_identificacao is not null or new.anexo_identificacao is null then
+    if new.anexo_identificacao          is distinct from old.anexo_identificacao
+       or new.anexo_hash_sha256          is distinct from old.anexo_hash_sha256
+       or new.anexo_gerado_em            is distinct from old.anexo_gerado_em
+       or new.anexo_completo_cifrado     is distinct from old.anexo_completo_cifrado
+       or new.anexo_completo_hash_sha256 is distinct from old.anexo_completo_hash_sha256 then
+      raise exception 'Não é permitido alterar o contrato aceito.' using errcode = '42501';
+    end if;
+  elsif new.anexo_hash_sha256 is null or new.anexo_gerado_em is null
+        or new.anexo_completo_cifrado is null or new.anexo_completo_hash_sha256 is null then
+    raise exception 'O anexo de identificação é gravado inteiro, de uma vez.' using errcode = '23514';
+  end if;
+
   return new;
 end;
 $$;
@@ -440,6 +528,62 @@ drop trigger if exists trg_contrato_aluguel_imutavel on public.contrato_aluguel;
 create trigger trg_contrato_aluguel_imutavel
   before update on public.contrato_aluguel
   for each row execute function privado.fn_contrato_aluguel_imutavel();
+
+-- Contrato é registro legal (guarda de 5 anos): só o dono do banco apaga,
+-- como na limpeza manual descrita no rollback ou no job de guarda da Task 5.
+-- security invoker: current_user é quem apagou (o app nem tem DELETE;
+-- service_role, das Edge Functions, também é barrado). Vale para TRUNCATE.
+create or replace function privado.fn_contrato_aluguel_sem_apagar()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  if current_user <> 'postgres' then
+    raise exception 'Não é permitido apagar o contrato de um aluguel.' using errcode = '42501';
+  end if;
+  if tg_op = 'DELETE' then
+    return old;
+  end if;
+  return null;
+end;
+$$;
+revoke all on function privado.fn_contrato_aluguel_sem_apagar() from public, anon, authenticated;
+
+drop trigger if exists trg_contrato_aluguel_sem_apagar on public.contrato_aluguel;
+create trigger trg_contrato_aluguel_sem_apagar
+  before delete on public.contrato_aluguel
+  for each row execute function privado.fn_contrato_aluguel_sem_apagar();
+
+drop trigger if exists trg_contrato_aluguel_sem_truncate on public.contrato_aluguel;
+create trigger trg_contrato_aluguel_sem_truncate
+  before truncate on public.contrato_aluguel
+  for each statement execute function privado.fn_contrato_aluguel_sem_apagar();
+
+-- Modelo publicado não muda: só "vigente" (trocar o modelo em uso). Texto
+-- novo é uma versão nova (v2...), para os contratos aceitos continuarem
+-- iguais ao modelo de que saíram.
+create or replace function privado.fn_modelo_contrato_imutavel()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  if new.versao       is distinct from old.versao
+     or new.numero    is distinct from old.numero
+     or new.texto     is distinct from old.texto
+     or new.criado_em is distinct from old.criado_em then
+    raise exception 'O modelo de contrato publicado não muda. Crie uma versão nova.' using errcode = '42501';
+  end if;
+  return new;
+end;
+$$;
+revoke all on function privado.fn_modelo_contrato_imutavel() from public, anon, authenticated;
+
+drop trigger if exists trg_modelo_contrato_imutavel on public.modelo_contrato;
+create trigger trg_modelo_contrato_imutavel
+  before update on public.modelo_contrato
+  for each row execute function privado.fn_modelo_contrato_imutavel();
 
 -- -----------------------------------------------------------------------------
 -- 5. Respostas curtas para gatilhos e RPCs (padrão de
@@ -718,9 +862,14 @@ grant execute on function public.aceitar_contrato(integer, text) to authenticate
 -- -----------------------------------------------------------------------------
 -- 10. Anexo de identificação, gerado quando o pagamento é aprovado
 -- -----------------------------------------------------------------------------
--- Nome completo e CPF das duas partes, só depois do pagamento. Uma falha aqui
--- nunca impede a confirmação do pagamento: o anexo fica para a próxima
--- mudança de status do aluguel pago.
+-- Só depois do pagamento, em duas versões gravadas juntas:
+--   * anexo_identificacao (visível às duas partes): nome completo e CPF
+--     mascarado, ***.456.789-**;
+--   * anexo_completo_cifrado (só o AlugApp): nome completo e CPF inteiro,
+--     cifrado como users.cpf. Fica no contrato, não em users, então continua
+--     guardado depois que a conta é anonimizada (Task 5 limpa users.cpf).
+-- Uma falha aqui nunca impede a confirmação do pagamento: o anexo fica para a
+-- próxima mudança de status do aluguel pago.
 create or replace function privado.fn_contrato_gera_anexo()
 returns trigger
 language plpgsql security definer
@@ -730,7 +879,9 @@ declare
   v_hash      text;
   v_locador   record;
   v_locatario record;
-  v_anexo     text;
+  v_visivel   text;
+  v_completo  text;
+  v_cifrado   text;
 begin
   if new.eh_moderacao
      or new.status is not distinct from old.status
@@ -759,22 +910,43 @@ begin
       into v_locatario
     from public.users u where u.id = new.idlocatario;
 
-    v_anexo :=
+    v_visivel :=
       'Anexo de identificação do contrato ' || v_hash || E'\n\n'
       || 'LOCADOR: ' || coalesce(v_locador.nome, '(conta removida)')
       || ', id AlugApp ' || coalesce(v_locador.id::text, new.idlocador::text)
-      || ', CPF ' || coalesce(regexp_replace(v_locador.cpf, '^(\d{3})(\d{3})(\d{3})(\d{2})$', '\1.\2.\3-\4'), 'não informado')
+      || ', CPF ' || coalesce(privado.mascarar_cpf(v_locador.cpf), 'não informado')
       || E'\n'
       || 'LOCATÁRIO: ' || coalesce(v_locatario.nome, '(conta removida)')
       || ', id AlugApp ' || coalesce(v_locatario.id::text, new.idlocatario::text)
-      || ', CPF ' || coalesce(regexp_replace(v_locatario.cpf, '^(\d{3})(\d{3})(\d{3})(\d{2})$', '\1.\2.\3-\4'), 'não informado')
+      || ', CPF ' || coalesce(privado.mascarar_cpf(v_locatario.cpf), 'não informado')
       || E'\n\n'
-      || 'Gerado pelo AlugApp depois da confirmação do pagamento. Visível só às duas partes.';
+      || 'Gerado pelo AlugApp depois da confirmação do pagamento. No app, só as duas partes veem este anexo. '
+      || 'A identificação completa fica guardada pelo AlugApp e só é fornecida quando a lei exigir.';
+
+    v_completo :=
+      'Anexo de identificação completo do contrato ' || v_hash || E'\n\n'
+      || 'LOCADOR: ' || coalesce(v_locador.nome, '(conta removida)')
+      || ', id AlugApp ' || coalesce(v_locador.id::text, new.idlocador::text)
+      || ', CPF ' || coalesce(privado.formatar_cpf(v_locador.cpf), 'não informado')
+      || E'\n'
+      || 'LOCATÁRIO: ' || coalesce(v_locatario.nome, '(conta removida)')
+      || ', id AlugApp ' || coalesce(v_locatario.id::text, new.idlocatario::text)
+      || ', CPF ' || coalesce(privado.formatar_cpf(v_locatario.cpf), 'não informado')
+      || E'\n\n'
+      || 'Gerado pelo AlugApp depois da confirmação do pagamento. Guardado cifrado pelo AlugApp; '
+      || 'só é fornecido quando a lei exigir.';
+
+    v_cifrado := privado.cifrar_texto(v_completo);
+    if v_cifrado is null then
+      raise exception 'Chave de cifra indisponível (cpf_chave no Vault).';
+    end if;
 
     update public.contrato_aluguel
-       set anexo_identificacao = v_anexo,
-           anexo_hash_sha256   = privado.hash_texto(v_anexo),
-           anexo_gerado_em     = now()
+       set anexo_identificacao        = v_visivel,
+           anexo_hash_sha256          = privado.hash_texto(v_visivel),
+           anexo_completo_cifrado     = v_cifrado,
+           anexo_completo_hash_sha256 = privado.hash_texto(v_completo),
+           anexo_gerado_em            = now()
      where idsolicitacao = new.idsolicitacao
        and anexo_identificacao is null;
   exception when others then

@@ -1,15 +1,19 @@
 -- =============================================================================
 -- Desfaz 20261217_contrato_aluguel.sql.
 --   * remove os gatilhos trg_00_solicitacao_cria_contrato,
---     trg_solicitacao_regras_contrato, trg_solicitacao_contrato_anexo e
---     trg_contrato_aluguel_imutavel, e as funções da migration;
+--     trg_solicitacao_regras_contrato e trg_solicitacao_contrato_anexo (em
+--     solicitacao_aluguel), trg_contrato_aluguel_imutavel,
+--     trg_contrato_aluguel_sem_apagar e trg_contrato_aluguel_sem_truncate (em
+--     contrato_aluguel) e trg_modelo_contrato_imutavel (em modelo_contrato), e
+--     as funções da migration;
 --   * remove as tabelas contrato_aluguel e modelo_contrato e a coluna
 --     solicitacao_aluguel.hash_contrato_visto.
 --
 -- Os contratos são registros legais dos aluguéis. Se já houver contrato
 -- gravado, este rollback para com erro: guarde uma cópia da tabela
--- public.contrato_aluguel e apague as linhas à mão antes, sabendo que elas se
--- perdem.
+-- public.contrato_aluguel (com as colunas do anexo completo cifrado) e apague
+-- as linhas à mão antes, no SQL Editor (só o papel postgres consegue apagar
+-- contrato), sabendo que elas se perdem.
 -- O app novo manda hash_contrato_visto ao pedir aluguel: publicar a versão
 -- anterior do app antes de rodar este rollback. Pode rodar mais de uma vez.
 -- =============================================================================
@@ -39,13 +43,19 @@ drop function if exists public.previa_contrato(integer, date, date);
 drop function if exists public.contrato_aceito_locador(integer);
 drop function if exists public.versao_contrato_aluguel(integer);
 
+-- drop table leva junto os gatilhos da própria tabela.
 drop table if exists public.contrato_aluguel;
 drop function if exists privado.fn_contrato_aluguel_imutavel();
+drop function if exists privado.fn_contrato_aluguel_sem_apagar();
 drop table if exists public.modelo_contrato;
+drop function if exists privado.fn_modelo_contrato_imutavel();
 
 drop function if exists privado.montar_texto_contrato(text, integer, date, date, bigint);
 drop function if exists privado.chamada_do_servidor();
 drop function if exists privado.ip_requisicao();
+drop function if exists privado.cifrar_texto(text);
+drop function if exists privado.mascarar_cpf(text);
+drop function if exists privado.formatar_cpf(text);
 drop function if exists privado.formatar_brl(numeric);
 drop function if exists privado.hash_texto(text);
 
