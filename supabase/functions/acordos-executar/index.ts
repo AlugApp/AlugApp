@@ -25,7 +25,9 @@ import {
 //                        sempre com o token OAuth do locador;
 //   { acao: 'vencidos' } acordos e estornos com prazo vencido: consulta o Mercado Pago e
 //                        só marca descumprimento se o pagamento/estorno não existe lá.
-// É a única peça que marca descumprimento (nenhum job SQL faz isso).
+// É a única peça que marca descumprimento (nenhum job SQL faz isso). As duas listas
+// do banco reservam cada linha entregue (processando_ate): uma linha que não se
+// resolve não volta antes da reserva vencer e não trava o limite da execução.
 
 const LIMITE_POR_EXECUCAO = 20;
 const MP_API = "https://api.mercadopago.com";

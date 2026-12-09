@@ -23,10 +23,10 @@
 -- rodam pelas funções internas com a lista dos próprios pedidos e contas; a
 -- guarda de 5 anos apaga só registros dos próprios pedidos (apagar prova e
 -- contrato exige o SQL Editor, conectado como postgres). Nenhuma linha que já
--- existe é alterada. acordos_para_executar_server
--- cria estornos automáticos a partir de alertas abertos: se houver alerta
--- aberto de contrato v3 que não seja do teste, o script não a chama e as
--- linhas que dependem dela dizem "não conferido". As "viagens no tempo" são
+-- existe é alterada. As listas de acordos-executar (o que executar, os
+-- vencidos) são chamadas pelas funções internas só com os próprios pedidos:
+-- os estornos automáticos criados a partir de alertas e as reservas
+-- (processando_ate) só tocam linhas do teste. As "viagens no tempo" são
 -- updates de datas das próprias linhas. Cada seção roda dentro de um
 -- sub-bloco que termina com errcode 'P0001' e é desfeito, então nada fica
 -- gravado, mesmo que algo falhe. Pode rodar em produção.
@@ -471,41 +471,39 @@ begin
 end;
 $$;
 
--- Se acordos_para_executar_server lista a reclamação ou o estorno
--- (p_tipo, p_id) de um pedido do locador de teste: 'listado, valor V,
--- tentativas T' ou 'não listado' (p_id nulo: só chama e devolve 'ok').
--- A função cria estornos automáticos a partir de alertas abertos de contratos
--- v3. Se houver algum alerta assim que não seja do teste, ela não é chamada
--- (o script não cria linhas a partir de dados reais) e o resultado diz isso.
+-- Se a lista do que executar (privado.acordos_para_executar, a mesma de
+-- acordos_para_executar_server) traz a reclamação ou o estorno (p_tipo, p_id)
+-- de um pedido do locador de teste: 'listado, valor V, tentativas T' ou 'não
+-- listado' (p_id nulo: só chama e devolve 'ok'). Chama só com os pedidos do
+-- locador de teste (p_somente): os estornos automáticos criados a partir de
+-- alertas e as reservas (processando_ate) só tocam linhas do teste. A reserva
+-- da linha conferida é limpa antes, para a conferência não depender da
+-- chamada anterior.
 create or replace function pg_temp.teste_para_executar(p_locador bigint, p_tipo text, p_id bigint)
 returns text
 language plpgsql
 as $$
 declare
-  v_reais bigint;
-  v       text;
+  v_somente integer[];
+  v         text;
 begin
-  select count(*) into v_reais
-  from public.mp_alertas a
-  join public.contrato_aluguel c on c.idsolicitacao = a.idsolicitacao
-  join public.solicitacao_aluguel s on s.idsolicitacao = a.idsolicitacao
-  where a.tipo in ('pagamento_apos_cancelamento', 'pagamento_duplicado')
-    and not a.resolvido
-    and c.versao_numero >= 3
-    and s.idlocador <> p_locador
-    and not exists (select 1 from public.estorno_automatico e where e.mp_payment_id = a.mp_payment_id);
-  if v_reais > 0 then
-    return 'não conferido: há ' || v_reais || ' alertas reais abertos de contrato v3';
-  end if;
+  select coalesce(array_agg(s.idsolicitacao), '{}') into v_somente
+  from public.solicitacao_aluguel s where s.idlocador = p_locador;
 
   if p_id is null then
-    perform 1 from public.acordos_para_executar_server(100);
+    perform 1 from privado.acordos_para_executar(100, v_somente);
     return 'ok';
+  end if;
+
+  if p_tipo = 'reclamacao' then
+    update public.reclamacao set processando_ate = null where idreclamacao = p_id;
+  else
+    update public.estorno_automatico set processando_ate = null where id = p_id;
   end if;
 
   select 'listado, valor ' || x.valor_centavos || ', tentativas ' || x.tentativas
     into v
-  from public.acordos_para_executar_server(100) x
+  from privado.acordos_para_executar(100, v_somente) x
   where x.idlocador = p_locador
     and x.tipo = p_tipo
     and x.id = p_id;
@@ -513,17 +511,31 @@ begin
 end;
 $$;
 
--- Se acordos_vencidos_server lista (p_tipo, p_id): 'listado, valor V' ou
--- 'não listado'. Só leitura.
+-- Se a lista dos vencidos (privado.acordos_vencidos, a mesma de
+-- acordos_vencidos_server) traz (p_tipo, p_id): 'listado, valor V' ou 'não
+-- listado'. Chama só com o pedido da linha; a reserva da linha é limpa antes.
 create or replace function pg_temp.teste_vencidos(p_tipo text, p_id bigint)
 returns text
-language sql
+language plpgsql
 as $$
-  select coalesce(
-    (select 'listado, valor ' || x.valor_centavos
-     from public.acordos_vencidos_server(100) x
-     where x.tipo = p_tipo and x.id = p_id),
-    'não listado');
+declare
+  v_sol integer;
+  v     text;
+begin
+  if p_tipo = 'reclamacao' then
+    select r.idsolicitacao into v_sol from public.reclamacao r where r.idreclamacao = p_id;
+    update public.reclamacao set processando_ate = null where idreclamacao = p_id;
+  else
+    select e.idsolicitacao into v_sol from public.estorno_automatico e where e.id = p_id;
+    update public.estorno_automatico set processando_ate = null where id = p_id;
+  end if;
+
+  select 'listado, valor ' || x.valor_centavos
+    into v
+  from privado.acordos_vencidos(100, array[v_sol]) x
+  where x.tipo = p_tipo and x.id = p_id;
+  return coalesce(v, 'não listado');
+end;
 $$;
 
 -- Restrição da conta: 'livre' ou 'restrita'.
@@ -1654,10 +1666,29 @@ begin
                     pg_temp.teste_vencidos('reclamacao', v_r4)
                     || ' / ' || (select rc.status from public.reclamacao rc where rc.idreclamacao = v_r4)];
 
-    -- Viagem no tempo: o prazo de 72 h venceu.
+    -- Viagem no tempo: o prazo de 72 h venceu há 1 minuto (a lista espera 1 h).
     update public.reclamacao set prazo_pagamento_em = now() - interval '1 minute' where idreclamacao = v_r4;
-    r := r || array['servidor', 'Prazo vencido sem estorno (vencidos)', 'listado, valor 2000',
+    r := r || array['servidor', 'Prazo vencido há 1 minuto (vencidos)', 'não listado',
                     pg_temp.teste_vencidos('reclamacao', v_r4)];
+    -- Venceu há 2 h.
+    update public.reclamacao set prazo_pagamento_em = now() - interval '2 hours' where idreclamacao = v_r4;
+    r := r || array['servidor', 'Prazo vencido há 2 h sem estorno (vencidos)', 'listado, valor 2000',
+                    pg_temp.teste_vencidos('reclamacao', v_r4)];
+    -- Webhook do pagamento do aluguel ainda na fila: o prazo não é conferido.
+    insert into public.mp_webhook_queue (mp_type, mp_data_id, live_mode, payload, status)
+    select 'payment', t.mp_payment_id_aprovado, false, '{}'::jsonb, 'pendente'
+    from public.transacao_aluguel t
+    join public.reclamacao rc on rc.idsolicitacao = t.idsolicitacao
+    where rc.idreclamacao = v_r4;
+    r := r || array['servidor', 'Prazo vencido com webhook do pagamento na fila (vencidos)', 'não listado',
+                    pg_temp.teste_vencidos('reclamacao', v_r4)];
+    update public.mp_webhook_queue q
+       set status = 'processado'
+      from public.transacao_aluguel t
+      join public.reclamacao rc on rc.idsolicitacao = t.idsolicitacao
+     where rc.idreclamacao = v_r4
+       and q.mp_data_id = t.mp_payment_id_aprovado
+       and q.status = 'pendente';
     perform public.marcar_descumprido_server('reclamacao', v_r4);
     r := r || array['servidor', 'Descumprido (reclamação / aluguel / conta do locador)', 'acordo_descumprido / concluido / restrita',
                     (select rc.status || ' / ' || s.status
@@ -1683,7 +1714,7 @@ begin
     -- ------------------------------- indenização descumprida e paga depois
     v_r5 := pg_temp.teste_acordo_indenizacao(b_auth, b_id, b_email, a_auth, a_id, a_email, 8000);
     select rc.idsolicitacao into v_sol from public.reclamacao rc where rc.idreclamacao = v_r5;
-    update public.reclamacao set prazo_pagamento_em = now() - interval '1 minute' where idreclamacao = v_r5;
+    update public.reclamacao set prazo_pagamento_em = now() - interval '2 hours' where idreclamacao = v_r5;
     r := r || array['servidor', 'Indenização vencida (vencidos)', 'listado, valor 8000',
                     pg_temp.teste_vencidos('reclamacao', v_r5)];
     perform public.marcar_descumprido_server('reclamacao', v_r5);
@@ -1763,6 +1794,10 @@ begin
       pg_temp.teste_rpc(b_auth, b_email, format('select public.tentar_estorno_de_novo(''estorno_automatico'', %s)', v_e))];
     r := r || array['servidor', 'Estorno automático listado para executar', 'listado, valor 7500, tentativas 2',
                     pg_temp.teste_para_executar(b_id, 'estorno_automatico', v_e)];
+    select case when count(*) > 0 then 'listado' else 'não listado' end into v_txt
+    from privado.acordos_para_executar(100, array[v_sol]) x
+    where x.tipo = 'estorno_automatico' and x.id = v_e;
+    r := r || array['servidor', 'Listado para executar de novo em menos de 15 min (reservado)', 'não listado', v_txt];
     perform public.registrar_resultado_estorno_server('estorno_automatico', v_e, false, false, 'erro');
     r := r || array['servidor', 'Nova tentativa que falha (status / tentativas / prazo)', 'falhou / 3 / mesmo prazo',
                     (select e.status || ' / ' || e.tentativas || ' / '
@@ -1770,8 +1805,26 @@ begin
                      from public.estorno_automatico e where e.id = v_e)];
 
     update public.estorno_automatico set prazo_em = now() - interval '1 minute' where id = v_e;
-    r := r || array['servidor', 'Prazo do estorno vencido (vencidos)', 'listado, valor 7500',
+    r := r || array['servidor', 'Prazo do estorno vencido há 1 minuto (vencidos)', 'não listado',
                     pg_temp.teste_vencidos('estorno_automatico', v_e)];
+    update public.estorno_automatico set prazo_em = now() - interval '2 hours' where id = v_e;
+    r := r || array['servidor', 'Prazo do estorno vencido há 2 h (vencidos)', 'listado, valor 7500',
+                    pg_temp.teste_vencidos('estorno_automatico', v_e)];
+    select case when count(*) > 0 then 'listado' else 'não listado' end into v_txt
+    from privado.acordos_vencidos(100, array[v_sol]) x
+    where x.tipo = 'estorno_automatico' and x.id = v_e;
+    r := r || array['servidor', 'Vencido listado de novo em menos de 15 min (reservado)', 'não listado', v_txt];
+    -- Webhook do pagamento estornado ainda na fila: não confere nem marca.
+    insert into public.mp_webhook_queue (mp_type, mp_data_id, live_mode, payload, status)
+    values ('payment', pg_temp.teste_pid(v_sol, 1), false, '{}'::jsonb, 'pendente');
+    perform public.marcar_descumprido_server('estorno_automatico', v_e);
+    r := r || array['servidor', 'Webhook do pagamento na fila (vencidos / depois de marcar descumprido)',
+                    'não listado / falhou',
+                    pg_temp.teste_vencidos('estorno_automatico', v_e)
+                    || ' / ' || (select e.status from public.estorno_automatico e where e.id = v_e)];
+    update public.mp_webhook_queue
+       set status = 'processado'
+     where mp_data_id = pg_temp.teste_pid(v_sol, 1) and status = 'pendente';
     perform public.marcar_descumprido_server('estorno_automatico', v_e);
     r := r || array['servidor', 'Estorno descumprido (status / conta do locador)', 'descumprido / restrita',
                     (select e.status from public.estorno_automatico e where e.id = v_e)

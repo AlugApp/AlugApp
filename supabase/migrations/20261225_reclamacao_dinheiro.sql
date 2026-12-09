@@ -24,11 +24,17 @@
 --       automático).
 --   mp_processar_pagamento_server    redefinida (ver abaixo).
 --   acordos_para_executar_server     cria os estornos automáticos dos alertas
---       abertos (contrato v3) e lista o que estornar.
+--       abertos (contrato v3) e lista o que estornar (privado.
+--       acordos_para_executar; cada linha listada fica reservada em
+--       processando_ate, com trava, e a lista começa pelas não reservadas há
+--       mais tempo).
 --   registrar_resultado_estorno_server, registrar_falha_estorno_server,
 --   liberar_por_fora_server, acordos_vencidos_server,
 --   marcar_descumprido_server        (só a Edge Function acordos-executar marca
 --       descumprimento, depois de consultar o Mercado Pago; nenhum job SQL).
+--       acordos_vencidos_server (privado.acordos_vencidos, com a mesma
+--       reserva) só lista o prazo vencido há mais de 1 h e sem webhook do
+--       pagamento na fila (privado.webhook_pendente_do_acordo).
 -- App (authenticated): tentar_estorno_de_novo, oferecer_pagamento_por_fora,
 --   confirmar_recebimento_por_fora, negar_recebimento_por_fora.
 -- Interna: privado.atualizar_restricao(usuário): restrito_por_acordo_desde
@@ -239,6 +245,7 @@ create table if not exists public.estorno_automatico (
   recebimento_negado_em  timestamptz,
   descumprido_em         timestamptz,
   quitado_em             timestamptz,
+  processando_ate        timestamptz,
   criado_em              timestamptz not null default now(),
   constraint estorno_automatico_descumprido_coerente
     check (status <> 'descumprido' or descumprido_em is not null),
@@ -1367,6 +1374,61 @@ grant execute on function public.mp_processar_pagamento_server(
 -- -----------------------------------------------------------------------------
 -- 7. Estornos: o que executar e o resultado
 -- -----------------------------------------------------------------------------
+-- Reserva (processando_ate): cada linha entregue a acordos-executar fica
+-- reservada por um tempo (15 min para executar ou conferir; 6 h para o estorno
+-- já descumprido, que só é conferido para quitar). Linha reservada não é
+-- entregue de novo, e a lista começa pelas nunca entregues e depois pelas
+-- entregues há mais tempo: linhas que não se resolvem não travam o limite da
+-- lista. A trava (for update skip locked) impede duas execuções ao mesmo
+-- tempo de pegarem a mesma linha.
+alter table public.reclamacao add column if not exists processando_ate timestamptz;
+comment on column public.reclamacao.processando_ate is
+  'Reserva de acordos-executar: até quando a reclamação não é listada de novo para executar o estorno ou conferir o prazo vencido (privado.acordos_para_executar, privado.acordos_vencidos).';
+comment on column public.estorno_automatico.processando_ate is
+  'Reserva de acordos-executar: até quando o estorno não é listado de novo para executar ou conferir (privado.acordos_para_executar, privado.acordos_vencidos).';
+
+-- Pagamento do acordo com webhook do Mercado Pago ainda na fila (pendente ou
+-- processando): o prazo vencido não é conferido nem vira descumprimento antes
+-- de a fila andar. Estorno automático: o pagamento estornado. Reclamação
+-- aberta pelo locatário (estorno do acordo): o pagamento do aluguel. Aberta
+-- pelo locador (indenização): um pagamento da indenização já conhecido ou
+-- qualquer notificação da conta Mercado Pago do locador (o id do pagamento
+-- novo ainda não é conhecido).
+create or replace function privado.webhook_pendente_do_acordo(p_tipo text, p_id bigint)
+returns boolean
+language sql stable
+set search_path = ''
+as $$
+  select case p_tipo
+    when 'estorno_automatico' then exists (
+      select 1
+      from public.estorno_automatico e
+      join public.mp_webhook_queue q on q.mp_data_id = e.mp_payment_id
+      where e.id = p_id
+        and q.status in ('pendente', 'processando'))
+    when 'reclamacao' then exists (
+      select 1
+      from public.reclamacao r
+      join public.solicitacao_aluguel s on s.idsolicitacao = r.idsolicitacao
+      left join public.transacao_aluguel t on t.idsolicitacao = r.idsolicitacao
+      join public.mp_webhook_queue q on q.status in ('pendente', 'processando')
+      where r.idreclamacao = p_id
+        and (
+          (r.aberta_por = 'locatario' and q.mp_data_id = t.mp_payment_id_aprovado)
+          or (r.aberta_por = 'locador'
+              and (q.mp_data_id in (select rp.mp_payment_id
+                                     from public.reclamacao_pagamento rp
+                                     where rp.idreclamacao = r.idreclamacao
+                                       and rp.mp_payment_id is not null)
+                   or (q.payload ->> 'user_id') in (select cr.external_account_id
+                                                    from privado.contas_recebedor cr
+                                                    where cr.idusuario = s.idlocador))))
+    )
+    else false
+  end;
+$$;
+revoke all on function privado.webhook_pendente_do_acordo(text, bigint) from public, anon, authenticated, service_role;
+
 -- Antes de listar, cria os estornos automáticos dos alertas abertos de
 -- pagamento após cancelamento e de pagamento duplicado (contrato v3,
 -- pagamento ainda aprovado; o duplicado nunca é o pagamento do aluguel; o
@@ -1375,8 +1437,10 @@ grant execute on function public.mp_processar_pagamento_server(
 -- "Tentar de novo"; acordo_descumprido com "Tentar de novo" e sem quitação),
 -- com o pagamento do aluguel em pago/reembolsado_parcial; e estornos
 -- automáticos pendentes. Nunca com pagamento por fora informado e sem
--- resposta, nem com a reclamação pausada.
-create or replace function public.acordos_para_executar_server(p_limite integer)
+-- resposta, nem com a reclamação pausada, nem linha reservada. Cada linha
+-- listada fica reservada por 15 min. p_somente: só esses aluguéis (testes);
+-- nulo = todos.
+create or replace function privado.acordos_para_executar(p_limite integer, p_somente integer[])
 returns table (
   tipo           text,
   id             bigint,
@@ -1386,12 +1450,14 @@ returns table (
   valor_centavos bigint,
   tentativas     integer
 )
-language plpgsql security definer
+language plpgsql
 set search_path = ''
 as $$
 #variable_conflict use_column
 declare
   v_limite integer := least(greatest(coalesce(p_limite, 20), 1), 100);
+  v_n      integer := 0;
+  v_l      record;
 begin
   insert into public.estorno_automatico (idsolicitacao, mp_payment_id, origem, idalerta, valor_centavos)
   select distinct on (a.mp_payment_id)
@@ -1416,6 +1482,7 @@ begin
     and a.mp_payment_id ~ '^[0-9]+$'
     and c.versao_numero >= 3
     and not s.eh_moderacao
+    and (p_somente is null or a.idsolicitacao = any (p_somente))
     and v.valor > 0
     and (
       (a.tipo = 'pagamento_duplicado'
@@ -1428,50 +1495,102 @@ begin
   order by a.mp_payment_id, a.id
   on conflict (mp_payment_id) do nothing;
 
-  return query
-  select x.tipo, x.id, x.idsolicitacao, x.idlocador, x.mp_payment_id, x.valor_centavos, x.tentativas
-  from (
-    select 'reclamacao'::text as tipo,
-           r.idreclamacao as id,
-           r.idsolicitacao,
-           s.idlocador,
-           t.mp_payment_id_aprovado as mp_payment_id,
-           r.valor_acordado_centavos as valor_centavos,
-           r.estorno_tentativas as tentativas,
-           coalesce(r.quitacao_pedida_em, r.prazo_pagamento_em, r.aberta_em) as ordem
-    from public.reclamacao r
-    join public.solicitacao_aluguel s on s.idsolicitacao = r.idsolicitacao
-    join public.transacao_aluguel t on t.idsolicitacao = r.idsolicitacao
-    where r.aberta_por = 'locatario'
-      and (
-        (r.status = 'aguardando_estorno' and (not r.por_fora_disponivel or r.quitacao_pedida_em is not null))
-        or (r.status = 'acordo_descumprido' and r.quitado_em is null and r.quitacao_pedida_em is not null)
-      )
-      and not (r.por_fora_oferecido_em is not null
-               and r.recebido_confirmado_em is null and r.recebimento_negado_em is null)
-      and r.valor_acordado_centavos > 0
-      and t.status_pagamento in ('pago', 'reembolsado_parcial')
-      and t.mp_payment_id_aprovado is not null
-      and not s.eh_moderacao
-    union all
-    select 'estorno_automatico'::text,
-           e.id,
-           e.idsolicitacao,
-           s.idlocador,
-           e.mp_payment_id,
-           e.valor_centavos,
-           e.tentativas,
-           e.criado_em
-    from public.estorno_automatico e
-    join public.solicitacao_aluguel s on s.idsolicitacao = e.idsolicitacao
-    where e.status = 'pendente'
-      and not (e.por_fora_oferecido_em is not null
-               and e.recebido_confirmado_em is null and e.recebimento_negado_em is null)
-      and not s.eh_moderacao
-  ) x
-  order by x.ordem, x.tipo, x.id
-  limit v_limite;
+  for v_l in
+    select x.*
+    from (
+      select 'reclamacao'::text as l_tipo,
+             r.idreclamacao as l_id,
+             r.idsolicitacao as l_idsolicitacao,
+             s.idlocador as l_idlocador,
+             t.mp_payment_id_aprovado as l_mp_payment_id,
+             r.valor_acordado_centavos as l_valor,
+             r.estorno_tentativas as l_tentativas,
+             r.processando_ate as l_reserva,
+             coalesce(r.quitacao_pedida_em, r.prazo_pagamento_em, r.aberta_em) as l_ordem
+      from public.reclamacao r
+      join public.solicitacao_aluguel s on s.idsolicitacao = r.idsolicitacao
+      join public.transacao_aluguel t on t.idsolicitacao = r.idsolicitacao
+      where r.aberta_por = 'locatario'
+        and (
+          (r.status = 'aguardando_estorno' and (not r.por_fora_disponivel or r.quitacao_pedida_em is not null))
+          or (r.status = 'acordo_descumprido' and r.quitado_em is null and r.quitacao_pedida_em is not null)
+        )
+        and not (r.por_fora_oferecido_em is not null
+                 and r.recebido_confirmado_em is null and r.recebimento_negado_em is null)
+        and r.valor_acordado_centavos > 0
+        and t.status_pagamento in ('pago', 'reembolsado_parcial')
+        and t.mp_payment_id_aprovado is not null
+        and not s.eh_moderacao
+        and (r.processando_ate is null or r.processando_ate < now())
+        and (p_somente is null or r.idsolicitacao = any (p_somente))
+      union all
+      select 'estorno_automatico'::text,
+             e.id,
+             e.idsolicitacao,
+             s.idlocador,
+             e.mp_payment_id,
+             e.valor_centavos,
+             e.tentativas,
+             e.processando_ate,
+             e.criado_em
+      from public.estorno_automatico e
+      join public.solicitacao_aluguel s on s.idsolicitacao = e.idsolicitacao
+      where e.status = 'pendente'
+        and not (e.por_fora_oferecido_em is not null
+                 and e.recebido_confirmado_em is null and e.recebimento_negado_em is null)
+        and not s.eh_moderacao
+        and (e.processando_ate is null or e.processando_ate < now())
+        and (p_somente is null or e.idsolicitacao = any (p_somente))
+    ) x
+    order by coalesce(x.l_reserva, '-infinity'::timestamptz), x.l_ordem, x.l_tipo, x.l_id
+  loop
+    exit when v_n >= v_limite;
+    -- Trava a linha (outra execução ao mesmo tempo pula) e confere a reserva de novo.
+    if v_l.l_tipo = 'reclamacao' then
+      perform 1 from public.reclamacao r
+       where r.idreclamacao = v_l.l_id and (r.processando_ate is null or r.processando_ate < now())
+       for update skip locked;
+      if not found then
+        continue;
+      end if;
+      update public.reclamacao set processando_ate = now() + interval '15 minutes' where idreclamacao = v_l.l_id;
+    else
+      perform 1 from public.estorno_automatico e
+       where e.id = v_l.l_id and (e.processando_ate is null or e.processando_ate < now())
+       for update skip locked;
+      if not found then
+        continue;
+      end if;
+      update public.estorno_automatico set processando_ate = now() + interval '15 minutes' where id = v_l.l_id;
+    end if;
+    tipo := v_l.l_tipo;
+    id := v_l.l_id;
+    idsolicitacao := v_l.l_idsolicitacao;
+    idlocador := v_l.l_idlocador;
+    mp_payment_id := v_l.l_mp_payment_id;
+    valor_centavos := v_l.l_valor;
+    tentativas := v_l.l_tentativas;
+    return next;
+    v_n := v_n + 1;
+  end loop;
 end;
+$$;
+revoke all on function privado.acordos_para_executar(integer, integer[]) from public, anon, authenticated, service_role;
+
+create or replace function public.acordos_para_executar_server(p_limite integer)
+returns table (
+  tipo           text,
+  id             bigint,
+  idsolicitacao  integer,
+  idlocador      bigint,
+  mp_payment_id  text,
+  valor_centavos bigint,
+  tentativas     integer
+)
+language sql security definer
+set search_path = ''
+as $$
+  select * from privado.acordos_para_executar(p_limite, null);
 $$;
 
 -- Resultado de um pedido de estorno (acordos-executar).
@@ -1830,8 +1949,125 @@ $$;
 -- (ja_descumprido: só confere se o estorno saiu fora do app, para quitar).
 -- A desistência entra em qualquer status do aluguel. Nunca com por fora
 -- informado e sem resposta, nem reclamação pausada (pausada_mp não entra).
--- reembolsado_antes_centavos (estorno do acordo): o gravado no registro do
--- estorno ou, sem registro, a base gravada quando o acordo foi fechado.
+-- O prazo só conta como vencido 1 h depois (pagamento feito no fim do prazo
+-- ainda pode estar chegando), e nunca com webhook do pagamento ainda na fila
+-- (privado.webhook_pendente_do_acordo). Cada linha listada fica reservada por
+-- 15 min (6 h a já descumprida). reembolsado_antes_centavos (estorno do
+-- acordo): o gravado no registro do estorno ou, sem registro, a base gravada
+-- quando o acordo foi fechado. p_somente: só esses aluguéis (testes); nulo =
+-- todos.
+create or replace function privado.acordos_vencidos(p_limite integer, p_somente integer[])
+returns table (
+  tipo                       text,
+  id                         bigint,
+  idsolicitacao              integer,
+  idlocador                  bigint,
+  mp_payment_id              text,
+  valor_centavos             bigint,
+  reembolsado_antes_centavos bigint,
+  ja_descumprido             boolean
+)
+language plpgsql
+set search_path = ''
+as $$
+#variable_conflict use_column
+declare
+  v_limite integer := least(greatest(coalesce(p_limite, 20), 1), 100);
+  v_n      integer := 0;
+  v_l      record;
+begin
+  for v_l in
+    select x.*
+    from (
+      select 'reclamacao'::text as l_tipo,
+             r.idreclamacao as l_id,
+             r.idsolicitacao as l_idsolicitacao,
+             s.idlocador as l_idlocador,
+             case when r.aberta_por = 'locatario' then t.mp_payment_id_aprovado end as l_mp_payment_id,
+             r.valor_acordado_centavos as l_valor,
+             coalesce((select rp.reembolsado_antes_centavos
+                         from public.reclamacao_pagamento rp
+                        where rp.idreclamacao = r.idreclamacao and rp.tipo = 'estorno_acordo'),
+                      r.estorno_reembolsado_antes_centavos) as l_reembolsado_antes,
+             false as l_ja_descumprido,
+             r.processando_ate as l_reserva,
+             r.prazo_pagamento_em as l_prazo
+      from public.reclamacao r
+      join public.solicitacao_aluguel s on s.idsolicitacao = r.idsolicitacao
+      left join public.transacao_aluguel t on t.idsolicitacao = r.idsolicitacao
+      where r.prazo_pagamento_em < now() - interval '1 hour'
+        and not s.eh_moderacao
+        and not (r.por_fora_oferecido_em is not null
+                 and r.recebido_confirmado_em is null and r.recebimento_negado_em is null)
+        and (
+          (r.status = 'aguardando_pagamento' and r.aberta_por = 'locador')
+          or (r.status = 'aguardando_estorno' and r.aberta_por = 'locatario'
+              and r.por_fora_disponivel and r.quitacao_pedida_em is null)
+        )
+        and (r.processando_ate is null or r.processando_ate < now())
+        and (p_somente is null or r.idsolicitacao = any (p_somente))
+        and not privado.webhook_pendente_do_acordo('reclamacao', r.idreclamacao)
+      union all
+      select 'estorno_automatico'::text,
+             e.id,
+             e.idsolicitacao,
+             s.idlocador,
+             e.mp_payment_id,
+             e.valor_centavos,
+             0::bigint,
+             e.status = 'descumprido',
+             e.processando_ate,
+             coalesce(e.prazo_em, e.descumprido_em)
+      from public.estorno_automatico e
+      join public.solicitacao_aluguel s on s.idsolicitacao = e.idsolicitacao
+      where ((e.status = 'falhou' and e.prazo_em < now() - interval '1 hour')
+             or (e.status = 'descumprido' and e.quitado_em is null))
+        and not s.eh_moderacao
+        and not (e.por_fora_oferecido_em is not null
+                 and e.recebido_confirmado_em is null and e.recebimento_negado_em is null)
+        and (e.processando_ate is null or e.processando_ate < now())
+        and (p_somente is null or e.idsolicitacao = any (p_somente))
+        and not privado.webhook_pendente_do_acordo('estorno_automatico', e.id)
+    ) x
+    order by coalesce(x.l_reserva, '-infinity'::timestamptz), x.l_prazo, x.l_tipo, x.l_id
+  loop
+    exit when v_n >= v_limite;
+    -- Trava a linha (outra execução ao mesmo tempo pula) e confere a reserva de novo.
+    if v_l.l_tipo = 'reclamacao' then
+      perform 1 from public.reclamacao r
+       where r.idreclamacao = v_l.l_id and (r.processando_ate is null or r.processando_ate < now())
+       for update skip locked;
+      if not found then
+        continue;
+      end if;
+      update public.reclamacao set processando_ate = now() + interval '15 minutes' where idreclamacao = v_l.l_id;
+    else
+      perform 1 from public.estorno_automatico e
+       where e.id = v_l.l_id and (e.processando_ate is null or e.processando_ate < now())
+       for update skip locked;
+      if not found then
+        continue;
+      end if;
+      update public.estorno_automatico
+         set processando_ate = now() + case when v_l.l_ja_descumprido then interval '6 hours'
+                                            else interval '15 minutes' end
+       where id = v_l.l_id;
+    end if;
+    tipo := v_l.l_tipo;
+    id := v_l.l_id;
+    idsolicitacao := v_l.l_idsolicitacao;
+    idlocador := v_l.l_idlocador;
+    mp_payment_id := v_l.l_mp_payment_id;
+    valor_centavos := v_l.l_valor;
+    reembolsado_antes_centavos := v_l.l_reembolsado_antes;
+    ja_descumprido := v_l.l_ja_descumprido;
+    return next;
+    v_n := v_n + 1;
+  end loop;
+end;
+$$;
+revoke all on function privado.acordos_vencidos(integer, integer[]) from public, anon, authenticated, service_role;
+
 drop function if exists public.acordos_vencidos_server(integer);
 create or replace function public.acordos_vencidos_server(p_limite integer)
 returns table (
@@ -1844,61 +2080,16 @@ returns table (
   reembolsado_antes_centavos bigint,
   ja_descumprido             boolean
 )
-language sql stable security definer
+language sql security definer
 set search_path = ''
 as $$
-  select x.tipo, x.id, x.idsolicitacao, x.idlocador, x.mp_payment_id, x.valor_centavos,
-         x.reembolsado_antes_centavos, x.ja_descumprido
-  from (
-    select 'reclamacao'::text as tipo,
-           r.idreclamacao as id,
-           r.idsolicitacao,
-           s.idlocador,
-           case when r.aberta_por = 'locatario' then t.mp_payment_id_aprovado end as mp_payment_id,
-           r.valor_acordado_centavos as valor_centavos,
-           coalesce((select rp.reembolsado_antes_centavos
-                       from public.reclamacao_pagamento rp
-                      where rp.idreclamacao = r.idreclamacao and rp.tipo = 'estorno_acordo'),
-                    r.estorno_reembolsado_antes_centavos) as reembolsado_antes_centavos,
-           false as ja_descumprido,
-           r.prazo_pagamento_em as prazo
-    from public.reclamacao r
-    join public.solicitacao_aluguel s on s.idsolicitacao = r.idsolicitacao
-    left join public.transacao_aluguel t on t.idsolicitacao = r.idsolicitacao
-    where r.prazo_pagamento_em < now()
-      and not s.eh_moderacao
-      and not (r.por_fora_oferecido_em is not null
-               and r.recebido_confirmado_em is null and r.recebimento_negado_em is null)
-      and (
-        (r.status = 'aguardando_pagamento' and r.aberta_por = 'locador')
-        or (r.status = 'aguardando_estorno' and r.aberta_por = 'locatario'
-            and r.por_fora_disponivel and r.quitacao_pedida_em is null)
-      )
-    union all
-    select 'estorno_automatico'::text,
-           e.id,
-           e.idsolicitacao,
-           s.idlocador,
-           e.mp_payment_id,
-           e.valor_centavos,
-           0::bigint,
-           e.status = 'descumprido',
-           coalesce(e.prazo_em, e.descumprido_em)
-    from public.estorno_automatico e
-    join public.solicitacao_aluguel s on s.idsolicitacao = e.idsolicitacao
-    where ((e.status = 'falhou' and e.prazo_em < now())
-           or (e.status = 'descumprido' and e.quitado_em is null))
-      and not s.eh_moderacao
-      and not (e.por_fora_oferecido_em is not null
-               and e.recebido_confirmado_em is null and e.recebimento_negado_em is null)
-  ) x
-  order by x.prazo, x.tipo, x.id
-  limit least(greatest(coalesce(p_limite, 20), 1), 100);
+  select * from privado.acordos_vencidos(p_limite, null);
 $$;
 
 -- Descumprimento, depois de acordos-executar consultar o Mercado Pago e não
 -- achar o pagamento/estorno. Confere de novo as condições de
--- acordos_vencidos_server; se não valem mais, não faz nada.
+-- acordos_vencidos_server (o prazo vencido e nenhum webhook do pagamento na
+-- fila; a folga de 1 h fica na lista); se não valem mais, não faz nada.
 create or replace function public.marcar_descumprido_server(p_tipo text, p_id bigint)
 returns void
 language plpgsql security definer
@@ -1926,6 +2117,7 @@ begin
     if v_sol.eh_moderacao
        or v_rec.prazo_pagamento_em is null
        or v_rec.prazo_pagamento_em >= now()
+       or privado.webhook_pendente_do_acordo('reclamacao', p_id)
        or (v_rec.por_fora_oferecido_em is not null
            and v_rec.recebido_confirmado_em is null and v_rec.recebimento_negado_em is null)
        or not ((v_rec.status = 'aguardando_pagamento' and v_rec.aberta_por = 'locador')
@@ -1953,6 +2145,7 @@ begin
   if v_sol.eh_moderacao
      or v_est.status <> 'falhou'
      or v_est.prazo_em >= now()
+     or privado.webhook_pendente_do_acordo('estorno_automatico', p_id)
      or (v_est.por_fora_oferecido_em is not null
          and v_est.recebido_confirmado_em is null and v_est.recebimento_negado_em is null) then
     return;
@@ -2048,7 +2241,8 @@ begin
     end if;
 
     update public.reclamacao
-       set quitacao_pedida_em = coalesce(quitacao_pedida_em, now())
+       set quitacao_pedida_em = coalesce(quitacao_pedida_em, now()),
+           processando_ate = null
      where idreclamacao = p_id;
     return;
   end if;
@@ -2065,7 +2259,8 @@ begin
     raise exception 'Você já informou o pagamento por fora. Aguarde a confirmação.' using errcode = '22023';
   end if;
   update public.estorno_automatico
-     set status = 'pendente'
+     set status = 'pendente',
+         processando_ate = null
    where id = p_id;
 end;
 $$;

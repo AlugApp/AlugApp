@@ -6,6 +6,9 @@
 --     do descumprimento, a restrição automática (privado.atualizar_restricao),
 --     o gatilho da disputa no Mercado Pago, a base do estorno do acordo
 --     (reclamacao.estorno_reembolsado_antes_centavos e o gatilho que a grava),
+--     a reserva das listas (reclamacao.processando_ate e as funções
+--     privado.acordos_para_executar, privado.acordos_vencidos e
+--     privado.webhook_pendente_do_acordo),
 --     os gatilhos da desistência em aberto (o aluguel não segue; reembolso
 --     pelo webhook quita) e as tabelas reclamacao_pagamento e
 --     estorno_automatico;
@@ -482,10 +485,13 @@ drop function if exists public.oferecer_pagamento_por_fora(text, bigint);
 drop function if exists public.tentar_estorno_de_novo(text, bigint);
 drop function if exists public.marcar_descumprido_server(text, bigint);
 drop function if exists public.acordos_vencidos_server(integer);
+drop function if exists privado.acordos_vencidos(integer, integer[]);
 drop function if exists public.liberar_por_fora_server(bigint);
 drop function if exists public.registrar_falha_estorno_server(integer, text, text, text);
 drop function if exists public.registrar_resultado_estorno_server(text, bigint, boolean, boolean, text);
 drop function if exists public.acordos_para_executar_server(integer);
+drop function if exists privado.acordos_para_executar(integer, integer[]);
+drop function if exists privado.webhook_pendente_do_acordo(text, bigint);
 drop function if exists public.mp_processar_indenizacao_server(text, text, text, bigint, text, boolean);
 
 drop trigger if exists trg_transacao_pausa_reclamacao on public.transacao_aluguel;
@@ -540,6 +546,7 @@ revoke all on function public.fn_pagamento_apos_cancelamento() from public, anon
 drop trigger if exists trg_reclamacao_reembolsado_antes on public.reclamacao;
 drop function if exists privado.fn_reclamacao_reembolsado_antes();
 alter table public.reclamacao drop column if exists estorno_reembolsado_antes_centavos;
+alter table public.reclamacao drop column if exists processando_ate;
 drop function if exists privado.notificar_partes(integer, text, text, text, bigint);
 drop function if exists privado.atualizar_restricao(bigint);
 
