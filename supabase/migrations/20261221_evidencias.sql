@@ -58,7 +58,11 @@
 -- Aluguéis encerrados antes desta migration ficam com encerrado_em nulo (não
 -- têm provas). Nenhum dado existente é alterado, exceto o modelo vigente.
 -- Depende de 20261215_termos_uso.sql e 20261217_contrato_aluguel.sql.
--- Pode rodar mais de uma vez.
+-- Pode rodar mais de uma vez ANTES da Entrega 3 (20261223 em diante). Depois
+-- dela, rodar de novo volta evidencia_iniciar_server e evidencias_para_apagar à
+-- versão daqui (a guarda de 1 ano dos arquivos de reclamação se perderia). O
+-- modelo de contrato e os Termos só mudam se o vigente for anterior ao desta
+-- migration.
 -- Desfazer: supabase/rollback/20261221_evidencias_rollback.sql
 -- =============================================================================
 begin;
@@ -320,7 +324,7 @@ begin
     into v_sol
   from public.solicitacao_aluguel s
   where s.idsolicitacao = p_idsolicitacao
-  for update;
+  for no key update;
 
   if not found
      or coalesce(v_sol.eh_moderacao, false)
@@ -731,13 +735,23 @@ end $$;
 -- -----------------------------------------------------------------------------
 -- 9. Termos de Uso 2026-12-v2 (seção "Provas do aluguel")
 -- -----------------------------------------------------------------------------
-create or replace function public.termos_versao_vigente()
-returns text
-language sql immutable
-set search_path = ''
-as $$
-  select '2026-12-v2'::text;
-$$;
+-- Só troca se a vigente é anterior a 2026-12-v2: rodar de novo depois dos
+-- Termos v3/v4 não volta para a v2.
+do $do$
+begin
+  if public.termos_versao_vigente() in ('2026-12-v1', '2026-12-v2') then
+    execute $f$
+      create or replace function public.termos_versao_vigente()
+      returns text
+      language sql immutable
+      set search_path = ''
+      as $body$
+        select '2026-12-v2'::text;
+      $body$
+    $f$;
+  end if;
+end
+$do$;
 revoke all on function public.termos_versao_vigente() from public, anon, authenticated;
 grant execute on function public.termos_versao_vigente() to anon, authenticated;
 

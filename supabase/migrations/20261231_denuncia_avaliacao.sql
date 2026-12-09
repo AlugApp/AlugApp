@@ -28,9 +28,10 @@
 -- anonimização (privado.anonimizar_usuario) de 20261218 não mudam: as chaves
 -- de avaliacao_denuncia são "on delete set null".
 --
--- Fica para a Entrega 3: o job job_apagar_registros_vencidos() ainda não
--- existe. Quando for criado, deve apagar também as denúncias decididas há mais
--- de 5 anos (as abertas ficam).
+-- Pendente: o job job_apagar_registros_vencidos() é criado pela Entrega 3, numa
+-- migration que roda ANTES desta. A limpeza das denúncias decididas há mais de
+-- 5 anos (as abertas ficam) entra numa migration POSTERIOR a esta, que redefine
+-- o job (ver docs/superpowers/plans/PROGRESSO.md).
 --
 -- Pode rodar mais de uma vez.
 -- Desfazer: supabase/rollback/20261231_denuncia_avaliacao_rollback.sql
@@ -74,8 +75,9 @@ create table if not exists public.avaliacao_denuncia (
   detalhe          text
                    constraint avaliacao_denuncia_detalhe_check
                    check (detalhe is null or char_length(detalhe) <= 500),
-  nota_copia       numeric not null,
+  nota_copia       numeric,
   comentario_copia text,
+  idsolicitacao    integer,
   idavaliador      bigint,
   idavaliado       bigint,
   status           text not null default 'aberta'
@@ -113,6 +115,8 @@ comment on column public.avaliacao_denuncia.nota_copia is
   'Cópia de avaliacao.nota no momento da denúncia.';
 comment on column public.avaliacao_denuncia.comentario_copia is
   'Cópia de avaliacao.comentario no momento da denúncia.';
+comment on column public.avaliacao_denuncia.idsolicitacao is
+  'Aluguel da avaliação denunciada (cópia): permite impedir uma nova avaliação do mesmo aluguel depois da remoção.';
 comment on column public.avaliacao_denuncia.status is
   'aberta, removida (a avaliação foi apagada) ou mantida (o Admin decidiu manter).';
 
@@ -188,10 +192,13 @@ begin
     raise exception 'Escolha o motivo da denúncia.' using errcode = '22023';
   end if;
 
-  select a.idavaliacao, a.nota, a.comentario, a.idavaliador, a.idavaliado
+  -- for key share: a avaliação não some entre esta leitura e o insert (uma
+  -- remoção em andamento espera ou já terminou, e então cai em "não encontrada").
+  select a.idavaliacao, a.nota, a.comentario, a.idavaliador, a.idavaliado, a.idsolicitacao
     into v_av
   from public.avaliacao a
-  where a.idavaliacao = p_idavaliacao;
+  where a.idavaliacao = p_idavaliacao
+  for key share;
 
   if not found then
     raise exception 'Avaliação não encontrada.' using errcode = 'P0002';
@@ -227,11 +234,16 @@ begin
     raise exception 'Você atingiu o limite de denúncias por hoje.' using errcode = '54000';
   end if;
 
-  insert into public.avaliacao_denuncia (idavaliacao, iddenunciante, motivo, detalhe,
-                                         nota_copia, comentario_copia, idavaliador, idavaliado)
-  values (v_av.idavaliacao, v_eu, p_motivo, v_detalhe,
-          v_av.nota, v_av.comentario, v_av.idavaliador, v_av.idavaliado)
-  returning id into v_id;
+  begin
+    insert into public.avaliacao_denuncia (idavaliacao, iddenunciante, motivo, detalhe,
+                                           nota_copia, comentario_copia, idsolicitacao,
+                                           idavaliador, idavaliado)
+    values (v_av.idavaliacao, v_eu, p_motivo, v_detalhe,
+            v_av.nota, v_av.comentario, v_av.idsolicitacao, v_av.idavaliador, v_av.idavaliado)
+    returning id into v_id;
+  exception when foreign_key_violation then
+    raise exception 'Avaliação não encontrada.' using errcode = 'P0002';
+  end;
 
   return v_id;
 end;

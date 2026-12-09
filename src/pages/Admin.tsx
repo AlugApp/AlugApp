@@ -147,6 +147,8 @@ export default function Admin({
   const [rentalsList, setRentalsList] = useState<RentalRecord[]>([]);
   const [reviewsList, setReviewsList] = useState<ReviewRecord[]>([]);
   const [denunciasAbertas, setDenunciasAbertas] = useState<DenunciaAvaliacao[]>([]);
+  // A leitura das denúncias falhou: avisa em vez de mostrar "Só denunciadas (0)".
+  const [erroDenuncias, setErroDenuncias] = useState(false);
   const [auditLogsList, setAuditLogsList] = useState<AdminAuditLog[]>([]);
   const [mpAlertas, setMpAlertas] = useState<any[]>([]);
   const [tarifasPagamento, setTarifasPagamento] = useState<TarifaPagamentoAdmin[]>([]);
@@ -211,6 +213,8 @@ export default function Admin({
     totalDenuncias: number;
   } | null>(null);
   const [motivoDecisao, setMotivoDecisao] = useState('');
+  // Erro da decisão: fica no modal, com o motivo digitado, até tentar de novo ou cancelar.
+  const [erroDecisao, setErroDecisao] = useState<string | null>(null);
 
   const [actionInProgress, setActionInProgress] = useState(false);
 
@@ -377,7 +381,8 @@ export default function Admin({
       setItemsList(formattedItems);
       setRentalsList(formattedRentals);
       setReviewsList(formattedReviews);
-      setDenunciasAbertas(denunciasServer);
+      setDenunciasAbertas(denunciasServer ?? []);
+      setErroDenuncias(denunciasServer === null);
       setAuditLogsList(logsServer);
       setTarifasPagamento(tarifasServer);
       setCategoriasVideo(categoriasServer);
@@ -615,12 +620,14 @@ export default function Admin({
   const abrirDecisaoAvaliacao = (rev: ReviewRecord, acao: 'remover' | 'manter') => {
     const grupo = denunciasPorAvaliacao.get(rev.idavaliacao);
     setMotivoDecisao('');
+    setErroDecisao(null);
     setReviewAction({ rev, acao, iddenuncia: grupo ? grupo.ids[0] : null, totalDenuncias: grupo ? grupo.total : 0 });
   };
 
   const fecharDecisaoAvaliacao = () => {
     setReviewAction(null);
     setMotivoDecisao('');
+    setErroDecisao(null);
   };
 
   // Com denúncia aberta, remover e manter passam pela decisão auditada (o
@@ -639,11 +646,14 @@ export default function Admin({
         ? await decidirDenunciaAvaliacao(iddenuncia, acao, motivoDecisao)
         : await deleteAvaliacao(rev.idavaliacao);
     setActionInProgress(false);
-    fecharDecisaoAvaliacao();
-    setFeedback({ type: res.success ? 'success' : 'error', text: res.message });
     if (res.success) {
-      loadData();
+      fecharDecisaoAvaliacao();
+      setFeedback({ type: 'success', text: res.message });
+    } else {
+      // Ex.: outro admin já decidiu. O modal fica com o motivo e a lista recarrega.
+      setErroDecisao(res.message);
     }
+    loadData();
   };
 
   // ─── Filtros de Listagem ─────────────────────────────────────────────────────
@@ -1514,6 +1524,12 @@ export default function Admin({
               </button>
             </div>
 
+            {erroDenuncias && (
+              <p role="alert" className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl px-3 py-2">
+                Não foi possível carregar as denúncias. Atualize a lista para tentar de novo.
+              </p>
+            )}
+
             {loading ? (
               <div className="p-12 text-center text-gray-500">
                 <RefreshCw size={24} className="animate-spin mx-auto mb-2 text-blue-600" />
@@ -1845,6 +1861,16 @@ export default function Admin({
               </div>
             )}
 
+            {erroDecisao && (
+              <p
+                id="decisao-avaliacao-erro"
+                role="alert"
+                className="mt-4 text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl px-3 py-2 text-center"
+              >
+                {erroDecisao}
+              </p>
+            )}
+
             <div className="flex gap-2 mt-6">
               <button
                 type="button"
@@ -1857,6 +1883,7 @@ export default function Admin({
               <button
                 type="button"
                 disabled={actionInProgress || (reviewAction.iddenuncia !== null && !motivoDecisao.trim())}
+                aria-describedby={erroDecisao ? 'decisao-avaliacao-erro' : undefined}
                 onClick={handleConfirmReviewAction}
                 className={`flex-1 py-2.5 rounded-xl text-white text-xs font-semibold transition flex items-center justify-center gap-1.5 shadow-sm disabled:opacity-50 disabled:cursor-not-allowed ${
                   reviewAction.acao === 'remover' ? 'bg-red-600 hover:bg-red-700' : 'bg-green-600 hover:bg-green-700'

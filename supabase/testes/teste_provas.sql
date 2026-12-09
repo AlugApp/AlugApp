@@ -1528,6 +1528,18 @@ begin
     v_id := pg_temp.teste_prova(b_id, v_sol, 'entrega', 'foto');
     perform public.evidencia_iniciar_server(b_id, v_sol, 'livre', 'foto');
 
+    -- Um arquivo de teste no bucket (desfeito no fim da seção, como o resto):
+    -- sem ele, "0 arquivos visíveis" passaria mesmo com uma política aberta.
+    begin
+      insert into storage.objects (bucket_id, name)
+      values ('evidencias', v_sol || '/' || gen_random_uuid() || '.jpg');
+      select count(*) into v_n from storage.objects o
+      where o.bucket_id = 'evidencias' and o.name like v_sol || '/%';
+      r := r || array['servidor', 'Arquivo de teste no bucket evidencias (visto pelo servidor)', '1', v_n::text];
+    exception when others then
+      r := r || array['servidor', 'Arquivo de teste no bucket evidencias (visto pelo servidor)', '1', 'erro: ' || sqlerrm];
+    end;
+
     -- -------------------------------------------------------------- usuário A
     perform pg_temp.teste_jwt(a_auth, a_email);
     set role authenticated;

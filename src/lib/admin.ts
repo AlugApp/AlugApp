@@ -424,9 +424,10 @@ export interface DenunciaAvaliacao {
 
 /**
  * Denúncias ainda sem decisão, das mais antigas para as mais novas. Só o Admin
- * lê a tabela (RLS); quem denunciou não vem na lista.
+ * lê a tabela (RLS); quem denunciou não vem na lista. Devolve null quando a
+ * leitura falha, para a tela avisar em vez de mostrar "nenhuma denúncia".
  */
-export async function listarDenunciasAbertas(): Promise<DenunciaAvaliacao[]> {
+export async function listarDenunciasAbertas(): Promise<DenunciaAvaliacao[] | null> {
   try {
     const { data, error } = await supabase
       .from('avaliacao_denuncia')
@@ -435,7 +436,7 @@ export async function listarDenunciasAbertas(): Promise<DenunciaAvaliacao[]> {
       .order('criada_em', { ascending: true });
 
     if (error || !Array.isArray(data)) {
-      return [];
+      return null;
     }
 
     return data.map((row: any) => ({
@@ -446,7 +447,7 @@ export async function listarDenunciasAbertas(): Promise<DenunciaAvaliacao[]> {
       criada_em: String(row.criada_em ?? ''),
     }));
   } catch {
-    return [];
+    return null;
   }
 }
 

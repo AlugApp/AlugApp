@@ -3489,6 +3489,14 @@
             "RF055"
           ],
           "file": "src/lib/__tests__/admin.test.ts"
+        },
+        {
+          "key": "AUT-244",
+          "title": "listarDenunciasAbertas devolve null quando a leitura falha (a tela avisa) e a lista quando dá certo",
+          "rf": [
+            "RF055"
+          ],
+          "file": "src/lib/__tests__/admin.test.ts"
         }
       ]
     }

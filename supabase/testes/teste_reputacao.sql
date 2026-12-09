@@ -267,7 +267,7 @@ begin
              || ' / ' || d.motivo
              || ' / ' || case when d.detalhe is null then 'sem detalhe' else 'detalhe: ' || d.detalhe end
              || ' / ' || case when d.nota_copia = v_nota1 and d.comentario_copia is not distinct from v_coment1
-                                   and v_coment1 is not null
+                                   and v_coment1 is not null and d.idsolicitacao = v_sol
                               then 'cópia igual à avaliação' else 'cópia diferente' end
              || ' / ' || case when d.idavaliador = b_id then 'autor B' else 'autor errado' end
              || ' / ' || case when d.idavaliado = a_id then 'avaliado A' else 'avaliado errado' end

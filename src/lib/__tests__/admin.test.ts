@@ -21,6 +21,7 @@ import {
   isAdmin,
   isUserBanned,
   listarAdminsServidor,
+  listarDenunciasAbertas,
   listarLogsAuditoriaAdmin,
   listarTarifasPagamento,
   promoteToAdmin,
@@ -359,5 +360,26 @@ describe('Denúncias de avaliação no Admin (RF055)', () => {
       { id: 3, idavaliacao: null, motivo: 'outro', detalhe: 'Avaliação já apagada', criada_em: '2026-12-08T12:00:00Z' },
     ]);
     expect(grupos).toEqual(new Map([[8, { total: 2, motivos: ['ofensiva', 'falsa'], ids: [1, 2] }]]));
+  });
+
+  test('[AUT-244] listarDenunciasAbertas devolve null quando a leitura falha (a tela avisa) e a lista quando dá certo', async () => {
+    const consulta = (resposta: any) => {
+      const c: any = {};
+      ['select', 'eq'].forEach((m) => { c[m] = jest.fn(() => c); });
+      c.order = jest.fn(() => Promise.resolve(resposta));
+      return c;
+    };
+
+    (supabase.from as jest.Mock).mockReturnValueOnce(consulta({ data: null, error: { message: 'permission denied' } }));
+    expect(await listarDenunciasAbertas()).toBeNull();
+
+    (supabase.from as jest.Mock).mockReturnValueOnce(consulta({
+      data: [{ id: '3', idavaliacao: '8', motivo: 'falsa', detalhe: null, criada_em: '2026-12-08T10:00:00Z' }],
+      error: null,
+    }));
+    expect(await listarDenunciasAbertas()).toEqual([
+      { id: 3, idavaliacao: 8, motivo: 'falsa', detalhe: null, criada_em: '2026-12-08T10:00:00Z' },
+    ]);
+    expect(supabase.from).toHaveBeenLastCalledWith('avaliacao_denuncia');
   });
 });

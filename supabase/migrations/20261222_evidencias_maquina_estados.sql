@@ -20,7 +20,8 @@
 --
 -- Depende de 20261217_contrato_aluguel.sql (versao_contrato_aluguel) e de
 -- 20261221_evidencias.sql (evidencias_completas): para com erro sem elas.
--- Pode rodar mais de uma vez.
+-- Pode rodar mais de uma vez ANTES da Entrega 3 (20261223 em diante): depois
+-- dela, rodar de novo volta as funções daqui à versão desta migration.
 -- Desfazer: supabase/rollback/20261222_evidencias_maquina_estados_rollback.sql
 -- =============================================================================
 begin;

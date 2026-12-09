@@ -42,13 +42,40 @@ Os planos foram escritos antes da Entrega 1 e da taxa entrarem; valem com estes 
 - **Taxa paga pelo locador** (`20261220`): quem aluga paga o valor do aluguel mais a tarifa do meio de pagamento; a taxa do AlugApp sai do valor do locador. Textos de contrato e regras de reembolso/indenização das Entregas 2 e 3 partem desta regra, não da antiga.
 - Commits sem `Co-Authored-By` (regra do dono, vale acima do trailer escrito nos planos). Quem aplica as migrations é o dono (os planos citam o Lucas).
 - As três entregas são feitas em sequência no código, sem pausa entre elas; nada é aplicado em banco até o dono decidir a janela.
-- **Funções redefinidas partem da versão mais recente**, não da citada no plano: procurar a última definição em todas as migrations (`grep -ln "function public.<nome>" supabase/migrations/*.sql`). Em especial `mp_processar_pagamento_server` (última: `20261220_taxa_paga_pelo_locador.sql`), `fn_solicitacao_protege_colunas` e o CHECK de status de `solicitacao_aluguel` (conferir `20261215_entrega_retirada.sql`).
+- **Funções redefinidas partem da versão mais recente**, não da citada no plano: procurar a última definição em todas as migrations (`grep -ln "function public.<nome>" supabase/migrations/*.sql`). Em especial `mp_processar_pagamento_server` (última: `20261220_z_pix_pago_com_saldo.sql`, já em produção), `fn_solicitacao_protege_colunas` e o CHECK de status de `solicitacao_aluguel` (conferir `20261215_entrega_retirada.sql`).
 - **Entrega 3 com a taxa paga pelo locador:**
   - Teto do locatário = `valor_aluguel_centavos`. Quem aluga não paga a taxa do AlugApp na regra nova, então não existe acréscimo da taxa no teto nem a chave `devolver_taxa_alugapp` (nem a tabela `config_protecao`, se ela só servia para isso).
   - Indenização: `calcularSplitServerCentavos(valor, 0, aliquota_gateway_bps, tarifa_fixa_centavos)` (mesma ordem de parâmetros em `_shared/split.ts`): quem paga a indenização paga o valor mais a tarifa do meio de pagamento, e o locador recebe o valor, sem taxa do AlugApp.
   - Receita líquida do locador (Dashboard/insights) parte do valor líquido que ele recebe (já descontada a taxa do AlugApp, como em `src/lib/historico.ts`), menos o reembolsado, mais a indenização recebida.
   - Item 1 do checklist de sandbox: num estorno parcial de pagamento com `marketplace_fee`, quanto sai do saldo do locador e se o MP devolve a ele a parte proporcional da taxa do AlugApp. Registrar o resultado como limitação conhecida se não devolver.
   - Funções que mexem em dinheiro (`mp-webhook-worker`, `mp-reconcile`, `mp-estornar-pagamento` e as novas) sobem com a pasta `_shared` inteira (`mp.ts`, `split.ts` e os módulos novos). Antes de publicar, conferir no painel se o código em produção é o da main.
+- AUT-243 (modal "Solicitar Aluguel") e AUT-244 (denúncias que não carregam no Admin) ficaram fora das faixas acima; o próximo número livre é AUT-245.
+
+### Entrega 2 — Provas (estado em 09/12/2026)
+
+Pronta na integração, junto com a denúncia de avaliação da Entrega 4 (Task 3), para publicar antes do resto.
+
+- Banco: `20261221_evidencias`, `20261222_evidencias_maquina_estados` (+ rollbacks; desfazer 20261222 antes de 20261221) e `supabase/testes/teste_provas.sql`. Denúncia: `20261231_denuncia_avaliacao` (+ rollback) e a seção 2 de `supabase/testes/teste_reputacao.sql` (a seção 1, da reputação, só entra com a Entrega 3).
+- Edge Functions novas: `evidencia-iniciar`, `evidencia-registrar`, `evidencia-url`, `evidencias-manutencao` (interna, `x-internal-secret`), com `_shared/auth.ts`, `evidencia_regras.ts`, `evidencia_servidor.ts`. Agendamentos de `evidencias-manutencao` no bloco comentado de `supabase/functions/README.md`, rodados pelo dono depois da publicação.
+- App: provas no Chat (contrato v2+), verificação das provas, Termos `2026-12-v2` e Política. Contrato v1 e pedidos sem contrato continuam com a foto de antes.
+- Revisões independentes das Edge Functions, do banco e da denúncia; achados corrigidos:
+  - Funções: tipo pelo conteúdo do arquivo, arquivo apagado só na recusa do registro, corrida e 404 do Storage.
+  - Banco: Termos e modelo só trocam se o vigente for anterior; cabeçalho avisa que rodar de novo só vale antes da Entrega 3; trava `for no key update` ao iniciar; o teste do bucket grava um arquivo de teste (desfeito) antes de conferir que ninguém o vê.
+  - Denúncia: `for key share` + FK tratada ("Avaliação não encontrada."); `nota_copia` sem NOT NULL; a cópia guarda `idsolicitacao`; no Admin, o erro da decisão fica no modal com o motivo e a lista recarrega, e aparece aviso quando as denúncias não carregam (AUT-244).
+- Decisões:
+  - O registro da prova não confere de novo a etapa nem o bloqueio da conta depois de iniciada. Um cancelamento ou banimento dentro dos 15 minutos só deixa uma prova a mais, sem mudar status nem completar etapa.
+  - O job de 5 anos das denúncias decididas fica para uma migration **posterior a 20261231**, que redefine `job_apagar_registros_vencidos()` da Entrega 3, junto com o teste "decidida há 5 anos e 1 dia some no job".
+- Depois da 20261221, `teste_base_legal.sql` seção 1 falha de propósito (os Termos vigentes passam a ser v2).
+- Ordem de publicação:
+  1. SQL: 20261221 → 20261222 → 20261231.
+  2. `teste_provas.sql` e `teste_reputacao.sql` (seção 2) OK.
+  3. Edge Functions.
+  4. Merge.
+  5. Agendamentos.
+
+### Entrega 4 — reputação (Tasks 1 e 2)
+
+Na branch `e4/denuncia` (375b463, 8a923db), fora da publicação da Entrega 2. `20261230_reputacao_factual` depende das colunas da Entrega 3 (`reclamacao.idsolicitacao`, `aberta_por`, `status`, `quitado_em`, `solicitacao_aluguel.recebido_em`) e para com erro se faltarem. Conferir os nomes quando a Entrega 3 estiver pronta.
 
 As Tasks 4, 5 e 6 foram feitas em paralelo, cada uma numa branch própria (`feat/protecao-t4`, `-t5`, `-t6`) a partir de `ef9de65`, revisadas e depois mescladas aqui.
 
