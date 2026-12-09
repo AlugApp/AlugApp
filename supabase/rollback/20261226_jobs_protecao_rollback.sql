@@ -2,7 +2,9 @@
 -- Desfaz 20261226_jobs_protecao.sql.
 --   * desliga os agendamentos dos jobs (se existirem em cron.job);
 --   * remove os jobs, as funções internas deles e public.reclamacao_aviso
---     (só o controle dos avisos já enviados);
+--     (só o controle dos avisos já enviados); com privado.lembrar_prazos saem
+--     também os avisos provas_serao_apagadas (30 dias antes de apagar os
+--     arquivos pela regra de 1 ano);
 --   * evidencias_para_apagar volta à versão de 20261221_evidencias.sql (sem
 --     reclamação: 90 dias depois do fim do aluguel, para todos);
 --   * privado.fn_users_cpf_aceite volta à versão de 20261218_guarda_exclusao.sql

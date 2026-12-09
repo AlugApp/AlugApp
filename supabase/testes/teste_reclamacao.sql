@@ -50,7 +50,8 @@
 --      duplicado (20261225_reclamacao_dinheiro)
 --   4. Prazos e guarda: confirmação e conclusão automáticas, devolução não
 --      contestada, propostas vencidas, lembretes, nenhum job marca
---      descumprimento, guarda dos arquivos e de 5 anos, cpf_hash
+--      descumprimento, guarda dos arquivos, aviso 30 dias antes de apagar
+--      as provas, guarda de 5 anos, cpf_hash
 --      (20261226_jobs_protecao)
 -- =============================================================================
 
@@ -1917,6 +1918,7 @@ declare
   v_n1 integer; v_n2 integer;
   v_p1 integer; v_p2 integer; v_p3 integer;
   v_g1 integer; v_g2 integer; v_g3 integer;
+  v_q1 integer; v_q2 integer; v_rq1 bigint; v_rq2 bigint;
   v_r  bigint; v_r2 bigint; v_r3 bigint; v_r4 bigint; v_r5 bigint; v_r6 bigint;
   v_r7 bigint; v_r8 bigint; v_r9 bigint; v_rg1 bigint; v_rg2 bigint; v_rg3 bigint; v_ry bigint;
   v_p  bigint;
@@ -2202,6 +2204,39 @@ begin
                  from (values (1, v_p1), (2, v_p2), (3, v_p3)) as t(o, sol));
     r := r || array['servidor', 'Arquivos para apagar: sem reclamação / sem acordo / acordo cumprido (89, 91 e 91 dias | 91, 366 e 91 dias)',
                     'não / não / sim | sim / sim / sim', v_txt];
+
+    -- ----------------------- aviso antes de apagar as provas (regra de 1 ano)
+    -- q1: faltam 30 dias para os arquivos serem apagados; q2: faltam 31.
+    v_rq1 := pg_temp.teste_reclamacao_sem_acordo(b_auth, b_id, b_email, a_auth, a_id, a_email);
+    select rc.idsolicitacao into v_q1 from public.reclamacao rc where rc.idreclamacao = v_rq1;
+    v_rq2 := pg_temp.teste_reclamacao_sem_acordo(b_auth, b_id, b_email, a_auth, a_id, a_email);
+    select rc.idsolicitacao into v_q2 from public.reclamacao rc where rc.idreclamacao = v_rq2;
+    -- Viagem no tempo: fim do aluguel e da reclamação há 335 e há 334 dias.
+    update public.solicitacao_aluguel set encerrado_em = now() - interval '335 days' where idsolicitacao = v_q1;
+    update public.reclamacao set encerrada_em = now() - interval '335 days' where idreclamacao = v_rq1;
+    update public.solicitacao_aluguel set encerrado_em = now() - interval '334 days' where idsolicitacao = v_q2;
+    update public.reclamacao set encerrada_em = now() - interval '334 days' where idreclamacao = v_rq2;
+    v_n := privado.lembrar_prazos(array[v_q1, v_q2]);
+    r := r || array['servidor (job)',
+                    'Provas apagadas daqui a 30 dias | 31 dias (enviados | locador / locatário | locador / locatário)',
+                    '2 | 1 / 1 | 0 / 0',
+                    v_n || ' | ' || pg_temp.teste_avisos(b_id, v_q1, 'provas_serao_apagadas')
+                    || ' / ' || pg_temp.teste_avisos(a_id, v_q1, 'provas_serao_apagadas')
+                    || ' | ' || pg_temp.teste_avisos(b_id, v_q2, 'provas_serao_apagadas')
+                    || ' / ' || pg_temp.teste_avisos(a_id, v_q2, 'provas_serao_apagadas')];
+    v_n := privado.lembrar_prazos(array[v_q1, v_q2]);
+    r := r || array['servidor (job)', 'Provas apagadas daqui a 30 dias, de novo (enviados / locador / locatário)',
+                    '0 / 1 / 1',
+                    v_n || ' / ' || pg_temp.teste_avisos(b_id, v_q1, 'provas_serao_apagadas')
+                    || ' / ' || pg_temp.teste_avisos(a_id, v_q1, 'provas_serao_apagadas')];
+    -- q2 com os arquivos já apagados, faltando 30 dias.
+    update public.evidencia set arquivo_apagado_em = now() where idsolicitacao = v_q2;
+    update public.solicitacao_aluguel set encerrado_em = now() - interval '335 days' where idsolicitacao = v_q2;
+    update public.reclamacao set encerrada_em = now() - interval '335 days' where idreclamacao = v_rq2;
+    v_n := privado.lembrar_prazos(array[v_q2]);
+    r := r || array['servidor (job)', 'Faltando 30 dias com os arquivos já apagados (enviados / avisos)', '0 / 0',
+                    v_n || ' / ' || (select count(*) from public.notificacoes_app n
+                                     where n.idsolicitacao = v_q2 and n.tipo = 'provas_serao_apagadas')::text];
 
     -- ----------------------------------------------- guarda de 5 anos
     -- g1: 5 anos e 1 dia; g2: 4 anos; g3: 5 anos e 1 dia com o arquivo ainda

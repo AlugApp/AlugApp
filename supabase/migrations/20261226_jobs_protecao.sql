@@ -35,7 +35,13 @@
 --                                     contestar a devolução registrada;
 --         prazo_reclamacao_vencido    prazo do acordo vencido com o pagamento
 --                                     por fora informado e sem resposta: pede
---                                     a quem recebe que confirme ou negue.
+--                                     a quem recebe que confirme ou negue;
+--         provas_serao_apagadas       30 dias antes de os arquivos das provas
+--                                     serem apagados pela regra de 1 ano
+--                                     (reclamação sem acordo ou com acordo
+--                                     descumprido; ver evidencias_para_apagar):
+--                                     as duas partes, uma vez por aluguel, só
+--                                     se ainda há arquivo no bucket.
 --       Prazo renovado (disputa no Mercado Pago encerrada, por fora liberado
 --       ou oferecido) ganha aviso novo: a hora do prazo faz parte do tipo
 --       gravado em reclamacao_aviso.
@@ -68,7 +74,8 @@
 --     depois de encerrado_em (como antes); com reclamação, só depois que todas
 --     terminaram: 90 dias depois da última encerrada_em se todas terminaram em
 --     acordo_cumprido ou resolvida_no_mp; 365 dias se alguma terminou em
---     sem_acordo ou acordo_descumprido.
+--     sem_acordo ou acordo_descumprido (as partes recebem o aviso
+--     provas_serao_apagadas 30 dias antes, por job_lembrar_prazos).
 --   * privado.fn_users_cpf_aceite (versão de 20261218_guarda_exclusao.sql)
 --     ganha um desvio: em conta anonimizada, cpf_hash pode ficar nulo quando
 --     quem grava é o job de guarda (alugapp.limpar_cpf_hash = 'on' na
@@ -568,6 +575,39 @@ begin
         and e.recebimento_negado_em is null
         and (p_somente is null or s.idsolicitacao = any (p_somente))
         and e.prazo_em <= now()
+
+      union all
+      -- Provas apagadas em até 30 dias pela regra de 1 ano (reclamação sem
+      -- acordo ou com acordo descumprido; mesma conta de
+      -- evidencias_para_apagar): as duas partes, uma vez por aluguel, se
+      -- ainda há arquivo de prova no bucket.
+      select 'solicitacao', s.idsolicitacao::bigint,
+             'provas_serao_apagadas:' || pt.papel,
+             'provas_serao_apagadas',
+             case when pt.papel = 'locador' then s.idlocador else s.idlocatario end, s.idsolicitacao,
+             'Provas serão apagadas: "' || privado.nome_item_aluguel(s.idsolicitacao) || '"',
+             'As fotos e os vídeos de prova deste aluguel serão apagados a partir de '
+               || to_char(g.apaga_em at time zone 'America/Sao_Paulo', 'DD/MM/YYYY')
+               || ', 1 ano depois do fim da reclamação. Se precisar deles, baixe os arquivos pelo Chat antes dessa data.',
+             null::bigint
+      from public.solicitacao_aluguel s
+      cross join lateral (
+        select greatest(s.encerrado_em, max(r.encerrada_em)) + interval '365 days' as apaga_em
+        from public.reclamacao r
+        where r.idsolicitacao = s.idsolicitacao
+        having count(*) > 0
+           and count(*) filter (where r.encerrada_em is null) = 0
+           and coalesce(bool_or(r.status in ('sem_acordo', 'acordo_descumprido')), false)
+      ) g
+      cross join (values ('locador'), ('locatario')) as pt(papel)
+      where s.encerrado_em is not null
+        and (p_somente is null or s.idsolicitacao = any (p_somente))
+        and now() >= g.apaga_em - interval '30 days'
+        and now() < g.apaga_em
+        and exists (select 1 from public.evidencia e
+                    where e.idsolicitacao = s.idsolicitacao
+                      and e.registrado_em is not null
+                      and e.arquivo_apagado_em is null)
     ) a
     order by a.idsolicitacao, a.ref_tipo, a.ref_id, a.chave
   loop
