@@ -1,9 +1,12 @@
 import {
   DadosJanela,
   diasAtraso,
+  formatarPrazo,
   motivosDisponiveis,
   provaObrigatoria,
+  reaisTextoParaCentavos,
   rodadaPermiteContraproposta,
+  tempoRestante,
   tetoCentavos,
   validarValorProposta,
 } from '../reclamacaoRegras';
@@ -104,5 +107,27 @@ describe('Regras da reclamação na interface (RF051)', () => {
     expect(rodadaPermiteContraproposta(1)).toBe(true);
     expect(rodadaPermiteContraproposta(2)).toBe(true);
     expect(rodadaPermiteContraproposta(3)).toBe(false);
+  });
+
+  test('valor digitado em reais, prazo e tempo restante em Brasília', () => {
+    expect(reaisTextoParaCentavos('600')).toBe(60000);
+    expect(reaisTextoParaCentavos('600,00')).toBe(60000);
+    expect(reaisTextoParaCentavos('R$ 10,5')).toBe(1050);
+    expect(reaisTextoParaCentavos('1.234,56')).toBe(123456);
+    expect(reaisTextoParaCentavos('1.234')).toBe(123400);
+    expect(reaisTextoParaCentavos('10.5')).toBe(1050);
+    expect(Number.isInteger(reaisTextoParaCentavos('10,555'))).toBe(false);
+    expect(reaisTextoParaCentavos('dez reais')).toBeNaN();
+    expect(reaisTextoParaCentavos('')).toBeNaN();
+
+    expect(formatarPrazo('2027-01-17T13:00:00Z')).toBe('17/01/2027 às 10:00');
+    expect(formatarPrazo('2027-01-18T02:30:00Z')).toBe('17/01/2027 às 23:30');
+
+    const agora = new Date('2027-01-14T10:00:00-03:00');
+    expect(tempoRestante('2027-01-16T13:00:00-03:00', agora)).toBe('faltam 2 dias e 3 h');
+    expect(tempoRestante('2027-01-15T10:00:00-03:00', agora)).toBe('faltam 1 dia');
+    expect(tempoRestante('2027-01-14T15:00:00-03:00', agora)).toBe('faltam 5 h');
+    expect(tempoRestante('2027-01-14T10:20:00-03:00', agora)).toBe('faltam 20 min');
+    expect(tempoRestante('2027-01-14T09:00:00-03:00', agora)).toBe('prazo encerrado');
   });
 });

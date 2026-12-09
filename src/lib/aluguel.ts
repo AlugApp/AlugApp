@@ -46,6 +46,8 @@ export const STATUS_CHAT_ATIVO = new Set<string>([
   'aguardando_entrega',
   'em_andamento',
   'aguardando_devolucao',
+  // Durante a reclamação as partes negociam pelo Chat (RF051).
+  'em_reclamacao',
   'moderacao',
 ]);
 

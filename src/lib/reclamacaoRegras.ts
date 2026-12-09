@@ -153,3 +153,38 @@ export function validarValorProposta(valorCentavos: number, teto: number): strin
 export function rodadaPermiteContraproposta(rodada: number): boolean {
   return rodada < MAXIMO_RODADAS;
 }
+
+/**
+ * Valor digitado em reais ("600", "600,00", "1.234,56", "1.234", "R$ 10,5")
+ * em centavos. Mais de duas casas decimais dão um número quebrado, que
+ * validarValorProposta recusa; texto que não é número dá NaN.
+ */
+export function reaisTextoParaCentavos(texto: string): number {
+  let t = texto.replace(/R\$/gi, '').replace(/\s/g, '');
+  // Vírgula é a casa decimal; sem vírgula, "1.234" é milhar e "10.5" é decimal.
+  if (t.includes(',')) t = t.replace(/\./g, '').replace(',', '.');
+  else if (/^\d{1,3}(\.\d{3})+$/.test(t)) t = t.replace(/\./g, '');
+  const m = /^(\d+)(?:\.(\d+))?$/.exec(t);
+  if (!m) return Number.NaN;
+  const decimais = m[2] ?? '';
+  return Number(m[1]) * 100 + Number(`${decimais.slice(0, 2).padEnd(2, '0')}.${decimais.slice(2) || '0'}`);
+}
+
+/** "17/01/2027 às 10:00", sempre no horário de Brasília. */
+export function formatarPrazo(iso: string): string {
+  const ms = Date.parse(iso);
+  if (Number.isNaN(ms)) return '';
+  const t = new Date(ms - OFFSET_BRASILIA_MS).toISOString();
+  return `${t.slice(8, 10)}/${t.slice(5, 7)}/${t.slice(0, 4)} às ${t.slice(11, 16)}`;
+}
+
+/** "faltam 2 dias e 3 h", "faltam 5 h", "faltam 20 min" ou "prazo encerrado". */
+export function tempoRestante(prazoIso: string, agora: Date): string {
+  const falta = Date.parse(prazoIso) - agora.getTime();
+  if (!Number.isFinite(falta) || falta <= 0) return 'prazo encerrado';
+  const dias = Math.floor(falta / DIA_MS);
+  const horas = Math.floor((falta % DIA_MS) / HORA_MS);
+  if (dias > 0) return `faltam ${dias} ${dias === 1 ? 'dia' : 'dias'}${horas > 0 ? ` e ${horas} h` : ''}`;
+  if (horas > 0) return `faltam ${horas} h`;
+  return `faltam ${Math.max(1, Math.ceil(falta / 60_000))} min`;
+}

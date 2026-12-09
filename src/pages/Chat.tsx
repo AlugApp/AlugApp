@@ -101,6 +101,7 @@ import Cabecalho from '../components/Cabecalho';
 import PerfilPublico from '../components/PerfilPublico';
 import { LIMITES_TEXTO } from '../lib/limites';
 import { validarImagem } from '../lib/validacoes';
+import ReclamacoesDoAluguel from '../components/reclamacao/ReclamacoesDoAluguel';
 
 interface Solicitacao {
   idsolicitacao: number;
@@ -120,6 +121,9 @@ interface Solicitacao {
   foto_devolucao_url?: string | null;
   /** Hash do contrato aceito no pedido (RF049); nulo em pedido antigo, sem contrato. */
   hash_contrato_visto?: string | null;
+  /** Marcos gravados pelo servidor (contrato v3): entrega registrada e devolução informada. */
+  entrega_registrada_em?: string | null;
+  devolucao_informada_em?: string | null;
   item?: {
     nome: string;
     foto_url?: string;
@@ -1821,7 +1825,7 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
                           </button>
                           <p className="text-xs text-gray-500 text-center">
                             Se o item não for entregue, peça ao locador para cancelar. Nesta etapa o
-                            estorno é feito pelo locador ou pela equipe do AlugApp.
+                            estorno é feito pelo locador.
                           </p>
                         </div>
                       )}
@@ -1923,6 +1927,11 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
                         </div>
                       )}
                     </div>
+                  )}
+
+                  {/* Reclamação (RF051, contrato v3 ou maior) e estornos automáticos */}
+                  {!sol.eh_moderacao && profile?.id && (
+                    <ReclamacoesDoAluguel aluguel={sol} meuId={profile.id} onAtualizarAluguel={() => load(true)} />
                   )}
 
                   {/* Avaliação pós-aluguel (M11) */}
