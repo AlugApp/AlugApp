@@ -16,7 +16,12 @@
 -- nenhum arquivo), reclamações, propostas e, nas seções de dinheiro,
 -- transação, pagamentos e alertas de teste dos próprios pedidos (ids de
 -- pagamento de 20 dígitos começando por 7000000; os do Mercado Pago têm bem
--- menos). Nenhuma linha que já existe é alterada. acordos_para_executar_server
+-- menos). Na seção 4, também dossiês e avisos de prazo dos próprios pedidos;
+-- as contas de teste são anonimizadas (privado.anonimizar_usuario) e os jobs
+-- rodam pelas funções internas com a lista dos próprios pedidos e contas; a
+-- guarda de 5 anos apaga só registros dos próprios pedidos (apagar prova e
+-- contrato exige o SQL Editor, conectado como postgres). Nenhuma linha que já
+-- existe é alterada. acordos_para_executar_server
 -- cria estornos automáticos a partir de alertas abertos: se houver alerta
 -- aberto de contrato v3 que não seja do teste, o script não a chama e as
 -- linhas que dependem dela dizem "não conferido". As "viagens no tempo" são
@@ -43,6 +48,10 @@
 --   3. Dinheiro: indenização, estorno do acordo, por fora, descumprimento,
 --      restrição e quitação, estorno automático, disputa no MP, pagamento
 --      duplicado (20261225_reclamacao_dinheiro)
+--   4. Prazos e guarda: confirmação e conclusão automáticas, devolução não
+--      contestada, propostas vencidas, lembretes, nenhum job marca
+--      descumprimento, guarda dos arquivos e de 5 anos, cpf_hash
+--      (20261226_jobs_protecao)
 -- =============================================================================
 
 create temp table if not exists resultado_reclamacao (
@@ -525,6 +534,60 @@ as $$
     (select s.codigo_referencia::text from public.solicitacao_aluguel s where s.idsolicitacao = p_sol),
     p_payment, p_status, null, p_amount, p_refunded, 'BRL', 'pix', 'bank_transfer', false,
     now(), null, null, null, null);
+$$;
+
+-- Reclamação do locador ("disse que devolveu, mas não recebi") recusada pelo
+-- locatário: sem_acordo e aluguel concluido, com uma prova registrada do
+-- locador no momento 'reclamacao' (sem arquivo). Devolve o id da reclamação.
+create or replace function pg_temp.teste_reclamacao_sem_acordo(
+  p_loc_auth uuid, p_loc_id bigint, p_loc_email text,
+  p_lt_auth uuid, p_lt_id bigint, p_lt_email text
+)
+returns bigint
+language plpgsql
+as $$
+declare
+  v_rec bigint;
+  v_sol integer;
+  v_txt text;
+begin
+  v_rec := pg_temp.teste_acordo_indenizacao(p_loc_auth, p_loc_id, p_loc_email,
+                                            p_lt_auth, p_lt_id, p_lt_email, 1000, false);
+  select r.idsolicitacao into v_sol from public.reclamacao r where r.idreclamacao = v_rec;
+  perform pg_temp.teste_prova(p_loc_id, v_sol, 'reclamacao', 'foto');
+  v_txt := pg_temp.teste_rpc(p_lt_auth, p_lt_email, format(
+    'select public.responder_proposta(%s, ''recusada'')', pg_temp.teste_proposta_aberta(v_rec)));
+  if v_txt <> 'ok' then
+    raise exception 'teste_reclamacao_sem_acordo (recusar): %', v_txt;
+  end if;
+  return v_rec;
+end;
+$$;
+
+-- Avisos de um tipo para uma pessoa num pedido.
+create or replace function pg_temp.teste_avisos(p_usuario bigint, p_sol integer, p_tipo text)
+returns text
+language sql
+as $$
+  select count(*)::text from public.notificacoes_app n
+  where n.idusuario = p_usuario and n.idsolicitacao = p_sol and n.tipo = p_tipo;
+$$;
+
+-- O que sobra dos registros de um pedido e da reclamação dele: contrato /
+-- provas / reclamações / propostas / avisos de prazo / dossiês / pedido.
+create or replace function pg_temp.teste_registros(p_sol integer, p_rec bigint)
+returns text
+language sql
+as $$
+  select (select count(*) from public.contrato_aluguel c where c.idsolicitacao = p_sol)
+         || ' / ' || (select count(*) from public.evidencia e where e.idsolicitacao = p_sol)
+         || ' / ' || (select count(*) from public.reclamacao r where r.idsolicitacao = p_sol)
+         || ' / ' || (select count(*) from public.reclamacao_proposta p where p.idreclamacao = p_rec)
+         || ' / ' || (select count(*) from public.reclamacao_aviso a
+                      where a.ref_tipo = 'reclamacao' and a.ref_id = p_rec)
+         || ' / ' || (select count(*) from public.dossie_gerado d where d.idreclamacao = p_rec)
+         || ' / ' || case when exists (select 1 from public.solicitacao_aluguel s where s.idsolicitacao = p_sol)
+                          then 'pedido fica' else 'pedido apagado' end;
 $$;
 
 -- ============================================================================
@@ -1837,6 +1900,422 @@ exception when others then
 end $$;
 
 -- ============================================================================
+-- 4. Prazos automáticos, lembretes e guarda
+-- ============================================================================
+-- Os jobs são chamados pelas funções internas com a lista dos pedidos (e
+-- contas) do próprio teste, para não mexer em linhas reais; public.job_* só
+-- passa nulo (todos) para elas.
+do $$
+declare
+  a_id bigint; a_auth uuid; a_email text; a_cpf text;   -- locatário
+  b_id bigint; b_auth uuid; b_email text; b_cpf text;   -- locador
+  x_id bigint; x_auth uuid; x_email text; x_cpf text;   -- conta anonimizada sem dívida
+  y_id bigint; y_auth uuid; y_email text; y_cpf text;   -- conta anonimizada com acordo descumprido
+  v_s1 integer; v_s2 integer; v_s3 integer; v_s4 integer;
+  v_sol integer; v_sol2 integer; v_sol3 integer;
+  v_l1 integer; v_l2 integer; v_l3 integer; v_l5 integer; v_l6 integer;
+  v_n1 integer; v_n2 integer;
+  v_p1 integer; v_p2 integer; v_p3 integer;
+  v_g1 integer; v_g2 integer; v_g3 integer;
+  v_r  bigint; v_r2 bigint; v_r3 bigint; v_r4 bigint; v_r5 bigint; v_r6 bigint;
+  v_r7 bigint; v_r8 bigint; v_r9 bigint; v_rg1 bigint; v_rg2 bigint; v_rg3 bigint; v_ry bigint;
+  v_p  bigint;
+  v_e  bigint;
+  v_ev uuid;
+  v_lista integer[];
+  v_n  integer;
+  v_j  jsonb;
+  v_txt text;
+  r text[] := '{}';
+begin
+  begin
+    -- -------------------------------------------------------------- preparação
+    reset role;
+    perform pg_temp.teste_jwt(null, null);
+
+    select * into a_id, a_auth, a_email, a_cpf from pg_temp.teste_criar_usuario('Ana Teste Prazos', true);
+    select * into b_id, b_auth, b_email, b_cpf from pg_temp.teste_criar_usuario('Bruno Teste Prazos', true);
+    select * into x_id, x_auth, x_email, x_cpf from pg_temp.teste_criar_usuario('Carla Teste Prazos', true);
+    select * into y_id, y_auth, y_email, y_cpf from pg_temp.teste_criar_usuario('Davi Teste Prazos', true);
+
+    -- ------------------------------------ confirmação automática do recebimento
+    -- s1: início há 3 dias, entrega registrada depois; s2: entrega registrada
+    -- há 3 dias e início hoje; s3: contrato v2; s4: pagamento em disputa.
+    v_s1 := pg_temp.teste_aluguel(b_auth, b_id, a_id, 'aguardando_entrega');
+    v_s2 := pg_temp.teste_aluguel(b_auth, b_id, a_id, 'aguardando_entrega');
+    v_s3 := pg_temp.teste_aluguel_v2(b_auth, b_id, a_id);
+    v_s4 := pg_temp.teste_aluguel(b_auth, b_id, a_id, 'aguardando_entrega');
+    perform pg_temp.teste_transacao(v_s4, 'em_disputa', pg_temp.teste_pid(v_s4, 1));
+    v_lista := array[v_s1, v_s2, v_s3, v_s4];
+
+    -- Viagem no tempo: datas e registro da entrega.
+    update public.solicitacao_aluguel
+       set data_inicio_prevista = public.hoje_brasilia() - 3,
+           data_fim_prevista = public.hoje_brasilia() + 2,
+           entrega_registrada_em = now() - interval '47 hours'
+     where idsolicitacao in (v_s1, v_s3, v_s4);
+    update public.solicitacao_aluguel
+       set data_inicio_prevista = public.hoje_brasilia(),
+           data_fim_prevista = public.hoje_brasilia() + 2,
+           entrega_registrada_em = now() - interval '72 hours'
+     where idsolicitacao = v_s2;
+
+    v_n := privado.confirmar_recebimentos_vencidos(v_lista);
+    r := r || array['servidor (job)', 'Recebimento sem ação há 47 h (confirmados / aluguel)', '0 / aguardando_entrega',
+                    v_n || ' / ' || (select s.status from public.solicitacao_aluguel s where s.idsolicitacao = v_s1)];
+
+    update public.solicitacao_aluguel
+       set entrega_registrada_em = now() - interval '48 hours 1 minute'
+     where idsolicitacao in (v_s1, v_s3, v_s4);
+    v_n := privado.confirmar_recebimentos_vencidos(v_lista);
+    r := r || array['servidor (job)', 'Recebimento sem ação há 48 h e 1 min (confirmados / aluguel / recebido_em)',
+                    '1 / em_andamento / gravado',
+                    v_n || ' / ' || (select s.status || ' / '
+                                            || case when s.recebido_em is null then 'nulo' else 'gravado' end
+                                     from public.solicitacao_aluguel s where s.idsolicitacao = v_s1)];
+    r := r || array['servidor (job)', 'Avisos (automático ao locatário / ao locador / genérico)', '1 / 1 / 0',
+                    pg_temp.teste_avisos(a_id, v_s1, 'recebimento_confirmado_automatico')
+                    || ' / ' || pg_temp.teste_avisos(b_id, v_s1, 'recebimento_confirmado_automatico')
+                    || ' / ' || (select count(*) from public.notificacoes_app n
+                                 where n.idsolicitacao = v_s1 and n.tipo = 'entrega_confirmada')::text];
+    r := r || array['servidor (job)', 'Início depois da entrega / contrato v2 / pagamento em disputa',
+                    'aguardando_entrega / aguardando_entrega / aguardando_entrega',
+                    (select string_agg(s.status, ' / ' order by array_position(array[v_s2, v_s3, v_s4], s.idsolicitacao))
+                     from public.solicitacao_aluguel s where s.idsolicitacao in (v_s2, v_s3, v_s4))];
+    r := r || array['servidor (job)', 'Confirmar recebimentos de novo', '0',
+                    privado.confirmar_recebimentos_vencidos(v_lista)::text];
+
+    -- --------------------------------- conclusão automática depois da devolução
+    v_sol := pg_temp.teste_aluguel(b_auth, b_id, a_id, 'aguardando_devolucao');
+    update public.solicitacao_aluguel
+       set devolucao_informada_em = now() - interval '47 hours'
+     where idsolicitacao = v_sol;
+    v_n := privado.concluir_devolucoes_vencidas(array[v_sol]);
+    r := r || array['servidor (job)', 'Devolução informada há 47 h (concluídos / aluguel)', '0 / aguardando_devolucao',
+                    v_n || ' / ' || (select s.status from public.solicitacao_aluguel s where s.idsolicitacao = v_sol)];
+    update public.solicitacao_aluguel
+       set devolucao_informada_em = now() - interval '48 hours 1 minute'
+     where idsolicitacao = v_sol;
+    v_n := privado.concluir_devolucoes_vencidas(array[v_sol]);
+    r := r || array['servidor (job)', 'Devolução informada há 48 h e 1 min (concluídos / aluguel / encerrado_em)',
+                    '1 / concluido / gravado',
+                    v_n || ' / ' || (select s.status || ' / '
+                                            || case when s.encerrado_em is null then 'nulo' else 'gravado' end
+                                     from public.solicitacao_aluguel s where s.idsolicitacao = v_sol)];
+    r := r || array['servidor (job)', 'Avisos (automático ao locatário / ao locador / genérico)', '1 / 1 / 0',
+                    pg_temp.teste_avisos(a_id, v_sol, 'aluguel_concluido_automatico')
+                    || ' / ' || pg_temp.teste_avisos(b_id, v_sol, 'aluguel_concluido_automatico')
+                    || ' / ' || (select count(*) from public.notificacoes_app n
+                                 where n.idsolicitacao = v_sol and n.tipo = 'aluguel_concluido')::text];
+
+    -- ------------------------------ devolução registrada na reclamação (48 h)
+    v_r := pg_temp.teste_acordo_indenizacao(b_auth, b_id, b_email, a_auth, a_id, a_email, 3000, false);
+    select rc.idsolicitacao into v_sol from public.reclamacao rc where rc.idreclamacao = v_r;
+    v_ev := pg_temp.teste_prova(a_id, v_sol, 'devolucao_reclamacao', 'foto');
+    r := r || array['locatário A', 'Registrar a devolução na reclamação', 'ok',
+      pg_temp.teste_rpc(a_auth, a_email, format(
+        'select public.registrar_devolucao_reclamacao(%s, array[%L]::uuid[])', v_r, v_ev))];
+
+    -- Viagem no tempo: devolução registrada há 25 h (lembrete) e há 47 h.
+    update public.reclamacao set item_devolvido_em = now() - interval '25 hours' where idreclamacao = v_r;
+    v_n := privado.lembrar_prazos(array[v_sol]);
+    r := r || array['servidor (job)', 'Lembrete de contestar a devolução (enviados / ao locador)', '1 / 1',
+                    v_n || ' / ' || pg_temp.teste_avisos(b_id, v_sol, 'prazo_reclamacao_24h')];
+
+    update public.reclamacao set item_devolvido_em = now() - interval '47 hours' where idreclamacao = v_r;
+    v_n := privado.validar_devolucoes_reclamacao(array[v_sol]);
+    r := r || array['servidor (job)', 'Devolução registrada há 47 h (validadas / reclamação)', '0 / não validada',
+                    v_n || ' / ' || (select case when rc.devolucao_validada_em is null then 'não validada' else 'validada' end
+                                     from public.reclamacao rc where rc.idreclamacao = v_r)];
+    update public.reclamacao set item_devolvido_em = now() - interval '48 hours 1 minute' where idreclamacao = v_r;
+    v_n := privado.validar_devolucoes_reclamacao(array[v_sol]);
+    r := r || array['servidor (job)', 'Devolução registrada há 48 h e 1 min (validadas / reclamação / status)',
+                    '1 / validada / aberta',
+                    v_n || ' / ' || (select case when rc.devolucao_validada_em is null then 'não validada' else 'validada' end
+                                            || ' / ' || rc.status
+                                     from public.reclamacao rc where rc.idreclamacao = v_r)];
+
+    -- Reclamação pausada por disputa no Mercado Pago.
+    v_r2 := pg_temp.teste_acordo_indenizacao(b_auth, b_id, b_email, a_auth, a_id, a_email, 3000, false);
+    select rc.idsolicitacao into v_sol2 from public.reclamacao rc where rc.idreclamacao = v_r2;
+    v_j := pg_temp.teste_webhook(v_sol2, pg_temp.teste_pid(v_sol2, 1), 'in_mediation', 7500, 0);
+    v_ev := pg_temp.teste_prova(a_id, v_sol2, 'devolucao_reclamacao', 'foto');
+    r := r || array['locatário A', 'Registrar a devolução na reclamação pausada', 'ok',
+      pg_temp.teste_rpc(a_auth, a_email, format(
+        'select public.registrar_devolucao_reclamacao(%s, array[%L]::uuid[])', v_r2, v_ev))];
+    update public.reclamacao set item_devolvido_em = now() - interval '49 hours' where idreclamacao = v_r2;
+    v_n := privado.validar_devolucoes_reclamacao(array[v_sol2]);
+    r := r || array['servidor (job)', 'Reclamação pausada com devolução de 49 h (validadas / reclamação)',
+                    '0 / pausada_mp / não validada',
+                    v_n || ' / ' || (select rc.status || ' / '
+                                            || case when rc.devolucao_validada_em is null then 'não validada' else 'validada' end
+                                     from public.reclamacao rc where rc.idreclamacao = v_r2)];
+
+    -- ------------------------------------------------- propostas vencidas
+    v_r3 := pg_temp.teste_acordo_estorno(b_auth, b_id, b_email, a_auth, a_id, a_email, 2000, false);
+    select rc.idsolicitacao into v_sol3 from public.reclamacao rc where rc.idreclamacao = v_r3;
+    v_p := pg_temp.teste_proposta_aberta(v_r3);
+    v_n := privado.expirar_propostas(array[v_sol3]);
+    r := r || array['servidor (job)', 'Proposta dentro do prazo (expiradas / reclamação)', '0 / aberta',
+                    v_n || ' / ' || (select rc.status from public.reclamacao rc where rc.idreclamacao = v_r3)];
+    -- Viagem no tempo: o prazo da proposta passou.
+    update public.reclamacao_proposta set prazo_em = now() - interval '1 minute' where idproposta = v_p;
+    v_n := privado.expirar_propostas(array[v_sol3]);
+    r := r || array['servidor (job)', 'Proposta vencida (expiradas / proposta / reclamação / aluguel)',
+                    '1 / expirada / sem_acordo / concluido',
+                    v_n || ' / ' || (select p.resposta from public.reclamacao_proposta p where p.idproposta = v_p)
+                    || ' / ' || (select rc.status || ' / ' || s.status
+                                 from public.reclamacao rc
+                                 join public.solicitacao_aluguel s on s.idsolicitacao = rc.idsolicitacao
+                                 where rc.idreclamacao = v_r3)];
+    r := r || array['servidor (job)', 'Aviso de reclamação sem acordo (locatário / locador)', '1 / 1',
+                    pg_temp.teste_avisos(a_id, v_sol3, 'reclamacao_sem_acordo')
+                    || ' / ' || pg_temp.teste_avisos(b_id, v_sol3, 'reclamacao_sem_acordo')];
+
+    v_p := pg_temp.teste_proposta_aberta(v_r2);
+    update public.reclamacao_proposta set prazo_em = now() - interval '1 minute' where idproposta = v_p;
+    v_n := privado.expirar_propostas(array[v_sol2]);
+    r := r || array['servidor (job)', 'Reclamação pausada com proposta vencida (expiradas / reclamação / proposta)',
+                    '0 / pausada_mp / sem resposta',
+                    v_n || ' / ' || (select rc.status from public.reclamacao rc where rc.idreclamacao = v_r2)
+                    || ' / ' || (select coalesce(p.resposta, 'sem resposta') from public.reclamacao_proposta p
+                                 where p.idproposta = v_p)];
+
+    -- ---------------------------------------------------------- lembretes
+    -- l1: confirmação automática do recebimento em 23 h; l2: conclusão
+    -- automática em 23 h; l3: proposta em 30 h; l5: indenização em 23 h; l6:
+    -- indenização vencida com pagamento por fora informado e sem resposta.
+    v_l1 := pg_temp.teste_aluguel(b_auth, b_id, a_id, 'aguardando_entrega');
+    update public.solicitacao_aluguel
+       set data_inicio_prevista = public.hoje_brasilia() - 3,
+           data_fim_prevista = public.hoje_brasilia() + 2,
+           entrega_registrada_em = now() - interval '25 hours'
+     where idsolicitacao = v_l1;
+    v_l2 := pg_temp.teste_aluguel(b_auth, b_id, a_id, 'aguardando_devolucao');
+    update public.solicitacao_aluguel
+       set devolucao_informada_em = now() - interval '25 hours'
+     where idsolicitacao = v_l2;
+    v_r4 := pg_temp.teste_acordo_estorno(b_auth, b_id, b_email, a_auth, a_id, a_email, 1500, false);
+    select rc.idsolicitacao into v_l3 from public.reclamacao rc where rc.idreclamacao = v_r4;
+    v_p := pg_temp.teste_proposta_aberta(v_r4);
+    update public.reclamacao_proposta set prazo_em = now() + interval '30 hours' where idproposta = v_p;
+    v_r5 := pg_temp.teste_acordo_indenizacao(b_auth, b_id, b_email, a_auth, a_id, a_email, 4000);
+    select rc.idsolicitacao into v_l5 from public.reclamacao rc where rc.idreclamacao = v_r5;
+    update public.reclamacao set prazo_pagamento_em = now() + interval '23 hours' where idreclamacao = v_r5;
+    v_r6 := pg_temp.teste_acordo_indenizacao(b_auth, b_id, b_email, a_auth, a_id, a_email, 3500);
+    select rc.idsolicitacao into v_l6 from public.reclamacao rc where rc.idreclamacao = v_r6;
+    perform public.liberar_por_fora_server(v_r6);
+    r := r || array['locatário A', 'Informar pagamento por fora da indenização', 'ok',
+      pg_temp.teste_rpc(a_auth, a_email, format('select public.oferecer_pagamento_por_fora(''reclamacao'', %s)', v_r6))];
+    update public.reclamacao set prazo_pagamento_em = now() - interval '1 minute' where idreclamacao = v_r6;
+    v_lista := array[v_l1, v_l2, v_l3, v_l5, v_l6];
+
+    v_n := privado.lembrar_prazos(v_lista);
+    r := r || array['servidor (job)', 'Lembretes enviados', '4', v_n::text];
+    r := r || array['servidor (job)',
+                    'Confirmação automática em 23 h (locatário) / conclusão automática em 23 h (locador)', '1 / 1',
+                    pg_temp.teste_avisos(a_id, v_l1, 'confirmacao_automatica_24h')
+                    || ' / ' || pg_temp.teste_avisos(b_id, v_l2, 'confirmacao_automatica_24h')];
+    r := r || array['servidor (job)', 'Proposta em 30 h (locador) / indenização em 23 h (locatário)', '0 / 1',
+                    pg_temp.teste_avisos(b_id, v_l3, 'prazo_reclamacao_24h')
+                    || ' / ' || pg_temp.teste_avisos(a_id, v_l5, 'prazo_reclamacao_24h')];
+    r := r || array['servidor (job)', 'Por fora sem resposta e prazo vencido (aviso a quem recebe / a quem pagou)', '1 / 0',
+                    pg_temp.teste_avisos(b_id, v_l6, 'prazo_reclamacao_vencido')
+                    || ' / ' || pg_temp.teste_avisos(a_id, v_l6, 'prazo_reclamacao_vencido')];
+    r := r || array['servidor (job)', 'Lembrar prazos de novo', '0', privado.lembrar_prazos(v_lista)::text];
+
+    update public.reclamacao_proposta set prazo_em = now() + interval '23 hours' where idproposta = v_p;
+    v_n := privado.lembrar_prazos(v_lista);
+    r := r || array['servidor (job)', 'Proposta em 23 h (enviados / de novo / avisos ao locador)', '1 / 0 / 1',
+                    v_n || ' / ' || privado.lembrar_prazos(v_lista)
+                    || ' / ' || pg_temp.teste_avisos(b_id, v_l3, 'prazo_reclamacao_24h')];
+    -- Prazo renovado (outra hora): aviso novo.
+    update public.reclamacao_proposta set prazo_em = now() + interval '22 hours' where idproposta = v_p;
+    v_n := privado.lembrar_prazos(v_lista);
+    r := r || array['servidor (job)', 'Prazo da proposta renovado (enviados / avisos ao locador)', '1 / 2',
+                    v_n || ' / ' || pg_temp.teste_avisos(b_id, v_l3, 'prazo_reclamacao_24h')];
+
+    -- ------------------------------------- nenhum job marca descumprimento
+    v_r7 := pg_temp.teste_acordo_indenizacao(b_auth, b_id, b_email, a_auth, a_id, a_email, 2500);
+    select rc.idsolicitacao into v_n1 from public.reclamacao rc where rc.idreclamacao = v_r7;
+    update public.reclamacao set prazo_pagamento_em = now() - interval '1 hour' where idreclamacao = v_r7;
+    v_n2 := pg_temp.teste_aluguel(b_auth, b_id, a_id, 'aprovado');
+    perform pg_temp.teste_transacao(v_n2, 'pago', pg_temp.teste_pid(v_n2, 1));
+    v_e := public.registrar_falha_estorno_server(v_n2, pg_temp.teste_pid(v_n2, 1), 'desistencia', 'conta_mp_revogada');
+    update public.estorno_automatico set prazo_em = now() - interval '1 hour' where id = v_e;
+    v_lista := array[v_n1, v_n2];
+    perform privado.confirmar_recebimentos_vencidos(v_lista);
+    perform privado.concluir_devolucoes_vencidas(v_lista);
+    perform privado.validar_devolucoes_reclamacao(v_lista);
+    perform privado.expirar_propostas(v_lista);
+    perform privado.lembrar_prazos(v_lista);
+    r := r || array['servidor (job)',
+                    'Prazos de pagamento vencidos depois de todos os jobs (indenização / estorno automático / contas)',
+                    'aguardando_pagamento / falhou / livre / livre',
+                    (select rc.status from public.reclamacao rc where rc.idreclamacao = v_r7)
+                    || ' / ' || coalesce((select e.status from public.estorno_automatico e where e.id = v_e), 'nenhum')
+                    || ' / ' || pg_temp.teste_restricao(a_id)
+                    || ' / ' || pg_temp.teste_restricao(b_id)];
+    r := r || array['servidor', 'Jobs e funções internas deles que citam descumprimento', '0',
+                    (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+                     where ((n.nspname = 'public'
+                             and p.proname in ('job_confirmar_recebimentos_vencidos', 'job_concluir_devolucoes_vencidas',
+                                               'job_validar_devolucoes_reclamacao', 'job_expirar_propostas',
+                                               'job_lembrar_prazos', 'job_apagar_registros_vencidos'))
+                            or (n.nspname = 'privado'
+                                and p.proname in ('confirmar_recebimentos_vencidos', 'concluir_devolucoes_vencidas',
+                                                  'validar_devolucoes_reclamacao', 'expirar_propostas',
+                                                  'lembrar_prazos')))
+                       and p.prosrc ~* 'descumprid')::text];
+
+    -- ------------------------------------------------ guarda dos arquivos
+    -- p1: sem reclamação; p2: sem acordo; p3: acordo cumprido.
+    v_p1 := pg_temp.teste_aluguel(b_auth, b_id, a_id, 'aguardando_entrega');
+    v_ev := pg_temp.teste_prova(b_id, v_p1, 'livre', 'foto');
+    update public.solicitacao_aluguel set status = 'em_andamento' where idsolicitacao = v_p1;
+    update public.solicitacao_aluguel set status = 'aguardando_devolucao' where idsolicitacao = v_p1;
+    update public.solicitacao_aluguel set status = 'concluido' where idsolicitacao = v_p1;
+    v_r8 := pg_temp.teste_reclamacao_sem_acordo(b_auth, b_id, b_email, a_auth, a_id, a_email);
+    select rc.idsolicitacao into v_p2 from public.reclamacao rc where rc.idreclamacao = v_r8;
+    v_r9 := pg_temp.teste_acordo_estorno(b_auth, b_id, b_email, a_auth, a_id, a_email, 1000);
+    select rc.idsolicitacao into v_p3 from public.reclamacao rc where rc.idreclamacao = v_r9;
+    perform pg_temp.teste_prova(a_id, v_p3, 'reclamacao', 'foto');
+    perform public.registrar_resultado_estorno_server('reclamacao', v_r9, true, false, null);
+
+    -- Viagem no tempo: fim do aluguel e da reclamação.
+    update public.solicitacao_aluguel set encerrado_em = now() - interval '89 days' where idsolicitacao = v_p1;
+    update public.solicitacao_aluguel set encerrado_em = now() - interval '91 days' where idsolicitacao in (v_p2, v_p3);
+    update public.reclamacao set encerrada_em = now() - interval '91 days' where idreclamacao in (v_r8, v_r9);
+    v_txt := (select string_agg(case when exists (select 1 from public.evidencias_para_apagar(1000) x
+                                                  join public.evidencia e on e.id = x.id
+                                                  where e.idsolicitacao = t.sol)
+                                     then 'sim' else 'não' end, ' / ' order by t.o)
+              from (values (1, v_p1), (2, v_p2), (3, v_p3)) as t(o, sol));
+    update public.solicitacao_aluguel set encerrado_em = now() - interval '91 days' where idsolicitacao = v_p1;
+    update public.solicitacao_aluguel set encerrado_em = now() - interval '366 days' where idsolicitacao = v_p2;
+    update public.reclamacao set encerrada_em = now() - interval '366 days' where idreclamacao = v_r8;
+    v_txt := v_txt || ' | '
+             || (select string_agg(case when exists (select 1 from public.evidencias_para_apagar(1000) x
+                                                     join public.evidencia e on e.id = x.id
+                                                     where e.idsolicitacao = t.sol)
+                                        then 'sim' else 'não' end, ' / ' order by t.o)
+                 from (values (1, v_p1), (2, v_p2), (3, v_p3)) as t(o, sol));
+    r := r || array['servidor', 'Arquivos para apagar: sem reclamação / sem acordo / acordo cumprido (89, 91 e 91 dias | 91, 366 e 91 dias)',
+                    'não / não / sim | sim / sim / sim', v_txt];
+
+    -- ----------------------------------------------- guarda de 5 anos
+    -- g1: 5 anos e 1 dia; g2: 4 anos; g3: 5 anos e 1 dia com o arquivo ainda
+    -- no bucket.
+    v_rg1 := pg_temp.teste_reclamacao_sem_acordo(b_auth, b_id, b_email, a_auth, a_id, a_email);
+    select rc.idsolicitacao into v_g1 from public.reclamacao rc where rc.idreclamacao = v_rg1;
+    v_rg2 := pg_temp.teste_reclamacao_sem_acordo(b_auth, b_id, b_email, a_auth, a_id, a_email);
+    select rc.idsolicitacao into v_g2 from public.reclamacao rc where rc.idreclamacao = v_rg2;
+    v_rg3 := pg_temp.teste_reclamacao_sem_acordo(b_auth, b_id, b_email, a_auth, a_id, a_email);
+    select rc.idsolicitacao into v_g3 from public.reclamacao rc where rc.idreclamacao = v_rg3;
+    insert into public.dossie_gerado (idreclamacao, idusuario, hash_sha256)
+    select x.rec, b_id, encode(sha256(convert_to(gen_random_uuid()::text, 'UTF8')), 'hex')
+    from unnest(array[v_rg1, v_rg2, v_rg3]) as x(rec);
+    insert into public.reclamacao_aviso (ref_tipo, ref_id, tipo)
+    select 'reclamacao', x.rec, 'teste'
+    from unnest(array[v_rg1, v_rg2, v_rg3]) as x(rec);
+    -- Viagem no tempo: arquivos apagados pela guarda dos arquivos (g1 e g2) e
+    -- fim do aluguel.
+    update public.evidencia set arquivo_apagado_em = now() where idsolicitacao in (v_g1, v_g2);
+    update public.solicitacao_aluguel set encerrado_em = now() - interval '5 years 1 day' where idsolicitacao in (v_g1, v_g3);
+    update public.solicitacao_aluguel set encerrado_em = now() - interval '4 years' where idsolicitacao = v_g2;
+
+    -- Contas: x anonimizada sem dívida; y anonimizada com acordo descumprido.
+    v_ry := pg_temp.teste_acordo_indenizacao(b_auth, b_id, b_email, y_auth, y_id, y_email, 1000);
+    update public.reclamacao set prazo_pagamento_em = now() - interval '1 minute' where idreclamacao = v_ry;
+    perform public.marcar_descumprido_server('reclamacao', v_ry);
+    begin
+      perform privado.anonimizar_usuario(x_id);
+      perform privado.anonimizar_usuario(y_id);
+      v_txt := 'ok';
+    exception when others then
+      v_txt := sqlerrm;
+    end;
+    r := r || array['servidor (postgres)', 'Anonimizar as contas de teste x e y', 'ok', v_txt];
+    update public.users set cpf_hash = null where id = x_id;
+    r := r || array['servidor (postgres)', 'Limpar cpf_hash de conta anonimizada fora do job', 'fica',
+                    (select case when u.cpf_hash is null then 'limpo' else 'fica' end from public.users u where u.id = x_id)];
+
+    begin
+      v_n := privado.apagar_registros_vencidos(array[v_g1, v_g2, v_g3], array[x_id, y_id, a_id]);
+      v_txt := v_n::text;
+    exception when others then
+      v_txt := sqlerrm;
+    end;
+    r := r || array['servidor (postgres)', 'Guarda de 5 anos (linhas apagadas ou limpas)', '7', v_txt];
+    r := r || array['servidor (postgres)', 'Aluguel encerrado há 5 anos e 1 dia', '0 / 0 / 0 / 0 / 0 / 0 / pedido fica',
+                    pg_temp.teste_registros(v_g1, v_rg1)];
+    r := r || array['servidor (postgres)', 'Aluguel encerrado há 4 anos', '1 / 1 / 1 / 1 / 1 / 1 / pedido fica',
+                    pg_temp.teste_registros(v_g2, v_rg2)];
+    r := r || array['servidor (postgres)', 'Aluguel de 5 anos e 1 dia com arquivo ainda no bucket', '1 / 1 / 1 / 1 / 1 / 1 / pedido fica',
+                    pg_temp.teste_registros(v_g3, v_rg3)];
+    r := r || array['servidor (postgres)', 'cpf_hash: anonimizada sem dívida / anonimizada com dívida / conta normal',
+                    'limpo / fica / fica',
+                    (select string_agg(case when u.cpf_hash is null then 'limpo' else 'fica' end, ' / '
+                                       order by array_position(array[x_id, y_id, a_id], u.id))
+                     from public.users u where u.id in (x_id, y_id, a_id))];
+
+    -- ------------------------------------------------------ permissões
+    r := r || array['servidor', 'Jobs que a service role executa',
+                    'true / true / true / true / true / false',
+                    (select string_agg(has_function_privilege('service_role', t.f, 'execute')::text, ' / ' order by t.o)
+                     from (values (1, 'public.job_confirmar_recebimentos_vencidos()'),
+                                  (2, 'public.job_concluir_devolucoes_vencidas()'),
+                                  (3, 'public.job_validar_devolucoes_reclamacao()'),
+                                  (4, 'public.job_expirar_propostas()'),
+                                  (5, 'public.job_lembrar_prazos()'),
+                                  (6, 'public.job_apagar_registros_vencidos()')) as t(o, f))];
+    r := r || array['servidor', 'Jobs que o app (authenticated) executa', '0',
+                    (select count(*) from (values ('public.job_confirmar_recebimentos_vencidos()'),
+                                                  ('public.job_concluir_devolucoes_vencidas()'),
+                                                  ('public.job_validar_devolucoes_reclamacao()'),
+                                                  ('public.job_expirar_propostas()'),
+                                                  ('public.job_lembrar_prazos()'),
+                                                  ('public.job_apagar_registros_vencidos()')) as t(f)
+                     where has_function_privilege('authenticated', t.f, 'execute'))::text];
+    r := r || array['servidor', 'Cada job chama a função interna para todos (nulo)', '6',
+                    (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+                     where n.nspname = 'public'
+                       and p.proname in ('job_confirmar_recebimentos_vencidos', 'job_concluir_devolucoes_vencidas',
+                                         'job_validar_devolucoes_reclamacao', 'job_expirar_propostas',
+                                         'job_lembrar_prazos', 'job_apagar_registros_vencidos')
+                       and p.prosrc ~ 'privado\.[a-z_]+\(null(, null)?\)')::text];
+    r := r || array['servidor', 'Avisos de prazo enviados (app / service role leem)', 'false / false',
+                    has_table_privilege('authenticated', 'public.reclamacao_aviso', 'select')::text
+                    || ' / ' || has_table_privilege('service_role', 'public.reclamacao_aviso', 'select')::text];
+
+    r := r || array['script', 'Seção 4 executada até o fim', 'ok', 'ok'];
+    raise exception using errcode = 'P0001', message = 'fim';
+  exception
+    when sqlstate 'P0001' then
+      if sqlerrm <> 'fim' then
+        r := r || array['script', 'Seção 4 executada até o fim', 'ok', 'erro: ' || sqlerrm];
+      end if;
+    when others then
+      r := r || array['script', 'Seção 4 executada até o fim', 'ok', 'erro: ' || sqlstate || ': ' || sqlerrm];
+  end;
+
+  reset role;
+  perform set_config('request.jwt.claims', '', false);
+  perform set_config('request.jwt.claim.sub', '', false);
+
+  for i in 1 .. coalesce(array_length(r, 1), 0) / 4 loop
+    insert into resultado_reclamacao values (
+      400 + i, '4. Prazos e guarda',
+      r[(i - 1) * 4 + 1], r[(i - 1) * 4 + 2], r[(i - 1) * 4 + 3], r[(i - 1) * 4 + 4],
+      case when r[(i - 1) * 4 + 3] = r[(i - 1) * 4 + 4] then 'OK' else 'FALHOU' end
+    );
+  end loop;
+exception when others then
+  reset role;
+  raise;
+end $$;
+
+-- ============================================================================
 -- resultado
 -- ============================================================================
 reset role;
@@ -1844,7 +2323,7 @@ reset role;
 -- Seção que não chegou a gravar a linha final aparece como ausente.
 insert into resultado_reclamacao
 select s.n * 100 + 99, s.secao, 'script', 'Seção ' || s.n || ' executada até o fim', 'ok', 'ausente', 'FALHOU'
-from (values (1, '1. Base da reclamação'), (2, '2. Rito da reclamação'), (3, '3. Dinheiro do acordo')) as s(n, secao)
+from (values (1, '1. Base da reclamação'), (2, '2. Rito da reclamação'), (3, '3. Dinheiro do acordo'), (4, '4. Prazos e guarda')) as s(n, secao)
 where not exists (
   select 1 from resultado_reclamacao x
   where x.secao = s.secao and x.teste = 'Seção ' || s.n || ' executada até o fim'
