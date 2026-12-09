@@ -100,7 +100,8 @@ Integração nesta branch, por cherry-pick sobre a main com a Entrega 2:
 - Checagens na integração completa: `tsc` OK, 76 suítes e 268 testes, pgcheck OK em todas as migrations, rollbacks e testes. Nas Edge Functions só ficam os 2 erros antigos de `mp.ts` e os do pdf-lib, cujos tipos não são baixados no verificador offline.
 
 Decisões:
-- A remoção da restrição pelo Admin vale contra as dívidas que já existiam na hora da remoção. Um descumprimento novo restringe de novo.
+- A remoção da restrição pelo Admin marca as dívidas daquele momento como dispensadas (`restricao_dispensada_em`), sem comparar relógios. Um descumprimento novo restringe de novo.
+- Reembolso do aluguel no MP: só as reclamações do locatário viram `resolvida_no_mp`. A de dano do locador retoma com 72 h novas.
 - A limpeza de 5 anos das denúncias decididas ficou na `20261226`, com `to_regclass` e SQL dinâmico. Em produção a `20261231` já existe, e numa instalação nova a tabela é procurada só na hora do job.
 
 Limitações conhecidas (do agente do banco, a confirmar com o dono):
@@ -117,6 +118,36 @@ Notas de aplicação:
 - O rollback da `20261225` recusa rodar com a `20261226` aplicada.
 - A guarda de 5 anos no teste só confere conectado como postgres (SQL Editor).
 - Depois da `20261223`, a seção 1 do `teste_provas.sql` mostra o contrato v3, como esperado.
+
+#### Ponto de parada (09/12/2026, pedido do dono)
+
+Três revisões independentes (banco do dinheiro, Edge Functions do dinheiro, restrição) acharam problemas reais. Nada da Entrega 3 foi aplicado em produção nem publicado.
+
+Feito:
+- **Restrição:** os 8 achados estão corrigidos e já integrados nesta branch: `f79175c`, `dff7627`, `16fd244` e `959dc16` (visual do aviso `pedido_locador_indisponivel`).
+- **Dinheiro:** 4 commits na branch local `e3/fix-dinheiro` (worktree `wtFixDin`), **ainda não integrados aqui**: `f3c2340` (achados 1, 4, 13, 14 e 15), `9395d22` (2, 3 e 5), `95ea44c` (6, 8 e 10) e `ba3f1b7` (7 e 9). Cada commit passou na suíte, `tsc`, pgcheck e denotc.
+
+Falta (dinheiro):
+- **Achado 11 (indenização paga com saldo) e achado 12 (indenização paga pelo app com o por fora sem resposta):**
+  - O rascunho da nova `mp_processar_indenizacao_server` está só em `scratchpad/fixdin/e/ind.sql`, fora do repositório.
+  - Faltam:
+    - as colunas de meio pago e tarifa real em `reclamacao_pagamento`;
+    - o envio delas em `processPaymentViaRpc`;
+    - o rollback;
+    - os testes da seção 3;
+    - a documentação.
+- **Achado 16:** o rollback da `20261226` deve recusar rodar quando houver reclamação gravada.
+- **Achado 17:** incluir na seção 15.6 do DOCUMENTACAO o teste de sandbox "o token da plataforma lê um pagamento com split do vendedor?" e registrar a limitação do OAuth revogado na 15.7.
+- **Contrato v3 na `20261223` (perto da linha 968):** o texto "Se o Mercado Pago devolver o pagamento ao LOCATÁRIO, a reclamação termina" contradiz o achado 15 e precisa ser ajustado.
+- Achados menores para decidir:
+  - a folga de 1 h vale só na lista de vencidos; `marcar_descumprido_server` exige só o prazo vencido e nenhum webhook na fila;
+  - o desfecho `recebimento_negado` da desistência não trava o aluguel.
+
+Para retomar:
+1. Integrar `e3/fix-dinheiro` nesta branch por cherry-pick. Os possíveis conflitos estão no DOCUMENTACAO e nos Termos, que as duas rodadas mexeram.
+2. Terminar os achados 11, 12, 16 e 17 e o texto do contrato.
+3. Rodar as checagens completas.
+4. Abrir o PR e mandar ao dono o "pode rodar" das migrations `20261223` → `20261229` e dos 3 testes.
 
 ### Entrega 4 — reputação (Tasks 1 e 2)
 
