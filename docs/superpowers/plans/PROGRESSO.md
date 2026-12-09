@@ -63,6 +63,10 @@ Pronta na integração, junto com a denúncia de avaliação da Entrega 4 (Task 
   - Banco: Termos e modelo só trocam se o vigente for anterior; cabeçalho avisa que rodar de novo só vale antes da Entrega 3; trava `for no key update` ao iniciar; o teste do bucket grava um arquivo de teste (desfeito) antes de conferir que ninguém o vê.
   - Denúncia: `for key share` + FK tratada ("Avaliação não encontrada."); `nota_copia` sem NOT NULL; a cópia guarda `idsolicitacao`; no Admin, o erro da decisão fica no modal com o motivo e a lista recarrega, e aparece aviso quando as denúncias não carregam (AUT-244).
 - Decisões:
+- Os avisos `restricao_aplicada` e `restricao_removida` não têm categoria: aparecem sempre, como os avisos de prazo.
+- Quem está restrito ainda grava o aceite do contrato, mas o pedido não muda de status. O aceite repetido é idempotente, então depois de quitar a pessoa aceita normalmente.
+- Os anúncios que já existem continuam editáveis, mas não recebem pedidos enquanto a conta estiver restrita. O Admin não remove a restrição da própria conta.
+- `20261229` parte da `v_fato_solicitacoes` de `20261125_mercadopago_pagamentos`. O dono confirmou em produção, em 09/12/2026, que ela filtra moderação e tem `aguardando_devolucao`.
   - O registro da prova não confere de novo a etapa nem o bloqueio da conta depois de iniciada. Um cancelamento ou banimento dentro dos 15 minutos só deixa uma prova a mais, sem mudar status nem completar etapa.
   - O job de 5 anos das denúncias decididas fica para uma migration **posterior a 20261231**, que redefine `job_apagar_registros_vencidos()` da Entrega 3, junto com o teste "decidida há 5 anos e 1 dia some no job".
 - Depois da 20261221, `teste_base_legal.sql` seção 1 falha de propósito (os Termos vigentes passam a ser v2).
@@ -91,9 +95,9 @@ Integração nesta branch, por cherry-pick sobre a main com a Entrega 2:
 - Correção AUT-245: provas da reclamação são obrigatórias e só contam as ainda sem reclamação, como em `conferir_provas_reclamacao`.
 - Aviso `provas_serao_apagadas` às duas partes 30 dias antes da regra de 1 ano, prometido na Política da Entrega 2 (`privado.lembrar_prazos`, de hora em hora, uma vez por aluguel e parte).
 
-Em andamento:
-- Task 7, restrição (`20261227`, AUT-212/213).
-- Task 10, avisos, Admin em leitura, receita líquida e Termos v3 (`20261229`, AUT-228 a 232).
+- Task 7: restrição (`20261227`, AUT-212/213).
+- Task 10: avisos (23 tipos), Admin em leitura, receita líquida e Termos v3 (`20261229`, AUT-228 a 232).
+- Checagens na integração completa: `tsc` OK, 76 suítes e 268 testes, pgcheck OK em todas as migrations, rollbacks e testes. Nas Edge Functions só ficam os 2 erros antigos de `mp.ts` e os do pdf-lib, cujos tipos não são baixados no verificador offline.
 
 Decisões:
 - A remoção da restrição pelo Admin vale contra as dívidas que já existiam na hora da remoção. Um descumprimento novo restringe de novo.
