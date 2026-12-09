@@ -33,7 +33,8 @@ export const CATEGORIAS_NOTIFICACAO: Array<{ id: CategoriaNotificacao; titulo: s
   {
     id: 'pagamentos',
     titulo: 'Pagamentos',
-    descricao: 'Pagamento confirmado, estorno, prazo de pagamento vencido, disputa e o dinheiro dos acordos. Os avisos de prazo da reclamação aparecem sempre.',
+    descricao: 'Pagamento confirmado, estorno, prazo de pagamento vencido, disputa e o dinheiro dos acordos. Os avisos de prazo da reclamação e os de restrição da conta aparecem sempre.',
+
   },
   {
     id: 'mensagens',
@@ -53,7 +54,7 @@ const TIPOS_PAGAMENTO = new Set([
   'pagamento_aprovado', 'estorno_confirmado', 'estorno_parcial', 'pagamento_em_disputa', 'pagamento_expirado',
   // Reclamação (Entrega 3): dinheiro do acordo, estorno automático e restrição por dívida.
   'acordo_pagamento_pendente', 'acordo_cumprido', 'acordo_descumprido', 'por_fora_oferecido', 'por_fora_negado',
-  'estorno_automatico_falhou', 'restricao_aplicada', 'restricao_removida', 'reclamacao_resolvida_mp',
+  'estorno_automatico_falhou', 'reclamacao_resolvida_mp',
 ]);
 const TIPOS_PEDIDO = new Set([
   'solicitacao_nova', 'solicitacao_aceita', 'solicitacao_recusada', 'entrega_pronta', 'entrega_confirmada',
@@ -73,11 +74,24 @@ export const TIPOS_AVISO_PRAZO: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * Avisos de restrição da conta: também sem categoria. Quem desliga
+ * "Pagamentos" não pode deixar de saber que a conta ficou (ou deixou de
+ * ficar) restrita.
+ */
+export const TIPOS_AVISO_RESTRICAO: ReadonlySet<string> = new Set(['restricao_aplicada', 'restricao_removida']);
+
+/** Tipos que aparecem sempre, mesmo com todas as categorias desligadas. */
+export const TIPOS_SEMPRE_AVISAM: ReadonlySet<string> = new Set([
+  ...Array.from(TIPOS_AVISO_PRAZO), ...Array.from(TIPOS_AVISO_RESTRICAO),
+]);
+
+/**
  * Tipo de cada linha de public.notificacoes_app. Tipo desconhecido (criado
- * depois desta versão) e aviso de prazo devolvem null e sempre avisam.
+ * depois desta versão), aviso de prazo e aviso de restrição devolvem null e
+ * sempre avisam.
  */
 export function categoriaDoTipo(tipo: string): CategoriaNotificacao | null {
-  if (TIPOS_AVISO_PRAZO.has(tipo)) return null;
+  if (TIPOS_SEMPRE_AVISAM.has(tipo)) return null;
   if (TIPOS_PAGAMENTO.has(tipo)) return 'pagamentos';
   if (TIPOS_PEDIDO.has(tipo)) return 'pedidos';
   if (tipo === 'conversa_nova') return 'mensagens';

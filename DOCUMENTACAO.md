@@ -905,7 +905,8 @@ Desenho: seções 2, 5.0, 5.3, 5.5, 6, 7, 9 e 10 de `docs/superpowers/specs/2026
 | `20261224_reclamacao_rito.sql` | RPCs `abrir_reclamacao`, `responder_proposta`, `acrescentar_dano`, `registrar_devolucao_reclamacao`, `contestar_devolucao`; `privado.reclamacao_encerrar` (conclui o aluguel quando a última reclamação termina); tabela `dossie_gerado`; avisos `privado.notificar` |
 | `20261225_reclamacao_dinheiro.sql` | Tabelas `reclamacao_pagamento` (indenização e estorno do acordo) e `estorno_automatico` (desistência que falhou, pagamento após cancelamento, pagamento duplicado; `valor_centavos` e `descumprido_em`); `privado.atualizar_restricao`; webhook da indenização (`mp_processar_indenizacao_server`, referência `ind-<id>`); `mp_processar_pagamento_server` a partir da versão de `20261220_z`; pagamento por fora; pausa da reclamação com o pagamento em disputa no Mercado Pago |
 | `20261226_jobs_protecao.sql` | Jobs de confirmação automática (recebimento e devolução, 48 h), validação da devolução registrada, propostas vencidas, lembretes de prazo (24 h antes) e guarda de 5 anos; `evidencias_para_apagar` com a guarda de 1 ano em reclamação sem acordo ou com acordo descumprido; aviso `provas_serao_apagadas` 30 dias antes de apagar os arquivos pela regra de 1 ano |
-| `20261227_restricao_conta.sql` | Restrição da conta por acordo ou estorno descumprido (Task 7, feita em paralelo; ver o cabeçalho da migration) |
+| `20261227_restricao_conta.sql` | Restrição da conta por acordo ou estorno descumprido (Task 7, feita em paralelo; ver o cabeçalho da migration). O Admin pode remover uma restrição com `admin_remover_restricao(p_idusuario, p_motivo)`, auditada como `remove_restricao`; a remoção vale contra as dívidas que existiam na hora, e um novo acordo descumprido restringe de novo |
+
 | `20261228_dossie.sql` | `dados_dossie_server` e `registrar_dossie_server` (só `service_role`): dados do PDF com o anexo **mascarado**, sem IP dos aceites, até 10 dossiês por pessoa e reclamação por hora |
 | `20261229_receita_liquida.sql` | `insights.v_receita_aluguel` (valor do locador − estornado ao locatário + indenização aprovada no Mercado Pago, em centavos); `insights.v_fato_solicitacoes` e `insights.v_fato_itens` com `em_reclamacao` ("Em reclamação") entre os aceitos e as colunas novas `reembolsado`, `indenizacao` e `receita_liquida` (nos itens, só `receita_liquida`) no fim; as colunas antigas não mudam |
 
@@ -916,8 +917,8 @@ Cada migration tem o rollback em `supabase/rollback/<mesmo nome>_rollback.sql` (
 | Categoria | Tipos |
 |---|---|
 | Pedidos e aluguéis (rito) | `reclamacao_aberta`, `reclamacao_proposta`, `reclamacao_acordo`, `reclamacao_sem_acordo`, `reclamacao_devolucao_registrada`, `reclamacao_devolucao_contestada`, `reclamacao_pausada`, `reclamacao_retomada`, `recebimento_confirmado_automatico`, `aluguel_concluido_automatico` |
-| Pagamentos (dinheiro) | `acordo_pagamento_pendente`, `acordo_cumprido`, `acordo_descumprido`, `por_fora_oferecido`, `por_fora_negado`, `estorno_automatico_falhou`, `restricao_aplicada`, `restricao_removida`, `reclamacao_resolvida_mp` |
-| Sem categoria (aparecem sempre) | `prazo_reclamacao_24h`, `prazo_reclamacao_vencido`, `confirmacao_automatica_24h`, `provas_serao_apagadas` |
+| Pagamentos (dinheiro) | `acordo_pagamento_pendente`, `acordo_cumprido`, `acordo_descumprido`, `por_fora_oferecido`, `por_fora_negado`, `estorno_automatico_falhou`, `reclamacao_resolvida_mp` |
+| Sem categoria (aparecem sempre, mesmo com tudo desligado no Perfil) | Avisos de prazo (`TIPOS_AVISO_PRAZO`): `prazo_reclamacao_24h`, `prazo_reclamacao_vencido`, `confirmacao_automatica_24h`, `provas_serao_apagadas`. Avisos de restrição (`TIPOS_AVISO_RESTRICAO`): `restricao_aplicada`, `restricao_removida`, para que quem desliga Pagamentos não deixe de saber que a conta ficou restrita |
 
 ### 15.3 Edge Functions
 

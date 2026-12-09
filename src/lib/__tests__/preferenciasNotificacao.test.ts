@@ -5,6 +5,7 @@ import {
   PREFERENCIAS_PADRAO, carregarPreferenciasNotificacao, categoriaDoStatus, categoriaDoTipo, contarDesligadas,
   deveAvisarMensagemConversa, desligarNavegador, ligarNavegador, lerPreferenciasLocais, mostrarNotificacaoNavegador,
   navegadorLigado, notificacaoPermitida, salvarPreferenciasNotificacao, suporteNavegador, TIPOS_AVISO_PRAZO,
+  TIPOS_SEMPRE_AVISAM,
 } from '../preferenciasNotificacao';
 
 jest.mock('../supabaseClient', () => ({
@@ -35,9 +36,10 @@ describe('Configuração das notificações (#202)', () => {
   });
 
   test('[AUT-127] cada aviso pertence a um tipo da configuração, e tipo desligado não mostra aviso', () => {
-    // Todo tipo de notificação conhecido no sino tem um liga/desliga, menos os avisos de prazo (AUT-228).
+    // Todo tipo de notificação conhecido no sino tem um liga/desliga, menos os avisos de prazo e de restrição (AUT-228).
+
     Object.keys(NOTIFICACAO_VISUAL_CONFIG)
-      .filter((tipo) => !TIPOS_AVISO_PRAZO.has(tipo))
+      .filter((tipo) => !TIPOS_SEMPRE_AVISAM.has(tipo))
       .forEach((tipo) => {
         expect(categoriaDoTipo(tipo)).not.toBeNull();
       });
@@ -74,6 +76,13 @@ describe('Configuração das notificações (#202)', () => {
     expect(notificacaoPermitida(tudoDesligado, categoriaDoTipo('prazo_reclamacao_24h'))).toBe(true);
     expect(notificacaoPermitida(tudoDesligado, categoriaDoTipo('provas_serao_apagadas'))).toBe(true);
 
+    // Restrição da conta também aparece sempre, mesmo com "Pagamentos" desligado.
+    ['restricao_aplicada', 'restricao_removida'].forEach((tipo) => {
+      expect(TIPOS_SEMPRE_AVISAM.has(tipo)).toBe(true);
+      expect(categoriaDoTipo(tipo)).toBeNull();
+      expect(notificacaoPermitida(tudoDesligado, categoriaDoTipo(tipo))).toBe(true);
+    });
+
     // Rito em "Pedidos e aluguéis"; dinheiro do acordo em "Pagamentos".
     ['reclamacao_aberta', 'reclamacao_proposta', 'reclamacao_acordo', 'reclamacao_sem_acordo',
       'reclamacao_devolucao_registrada', 'reclamacao_devolucao_contestada', 'reclamacao_pausada', 'reclamacao_retomada',
@@ -81,7 +90,8 @@ describe('Configuração das notificações (#202)', () => {
       expect(categoriaDoTipo(tipo)).toBe('pedidos');
     });
     ['acordo_pagamento_pendente', 'acordo_cumprido', 'acordo_descumprido', 'por_fora_oferecido', 'por_fora_negado',
-      'estorno_automatico_falhou', 'restricao_aplicada', 'restricao_removida', 'reclamacao_resolvida_mp'].forEach((tipo) => {
+      'estorno_automatico_falhou', 'reclamacao_resolvida_mp'].forEach((tipo) => {
+
       expect(categoriaDoTipo(tipo)).toBe('pagamentos');
     });
     expect(notificacaoPermitida(tudoDesligado, categoriaDoTipo('reclamacao_aberta'))).toBe(false);
