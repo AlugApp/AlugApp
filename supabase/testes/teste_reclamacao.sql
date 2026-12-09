@@ -14,11 +14,15 @@
 -- users, e-mail @exemplo.invalid, CPF válido gerado aqui), anúncios, pedidos
 -- (com o contrato do modelo vigente), provas (só linhas de public.evidencia,
 -- nenhum arquivo), reclamações, propostas e, nas seções de dinheiro,
--- transação, pagamentos e alertas de teste dos próprios pedidos. Nenhuma
--- linha que já existe é alterada. As "viagens no tempo" são updates de datas
--- das próprias linhas. Cada seção roda dentro de um sub-bloco que termina com
--- errcode 'P0001' e é desfeito, então nada fica gravado, mesmo que algo
--- falhe. Pode rodar em produção.
+-- transação, pagamentos e alertas de teste dos próprios pedidos (ids de
+-- pagamento de 20 dígitos começando por 7000000; os do Mercado Pago têm bem
+-- menos). Nenhuma linha que já existe é alterada. acordos_para_executar_server
+-- cria estornos automáticos a partir de alertas abertos: se houver alerta
+-- aberto de contrato v3 que não seja do teste, o script não a chama e as
+-- linhas que dependem dela dizem "não conferido". As "viagens no tempo" são
+-- updates de datas das próprias linhas. Cada seção roda dentro de um
+-- sub-bloco que termina com errcode 'P0001' e é desfeito, então nada fica
+-- gravado, mesmo que algo falhe. Pode rodar em produção.
 -- Resultado: tabela com uma linha por teste (OK / FALHOU), na ordem das seções.
 -- Cada seção termina com a linha "Seção N executada até o fim" (esperado ok).
 -- Se a seção parou no meio, essa linha traz o erro; se a linha nem existir, o
@@ -36,6 +40,9 @@
 --      (20261223_reclamacao_base)
 --   2. Rito: abrir, propor, aceitar, recusar, devolução contestável,
 --      acrescentar dano, pausa (20261224_reclamacao_rito)
+--   3. Dinheiro: indenização, estorno do acordo, por fora, descumprimento,
+--      restrição e quitação, estorno automático, disputa no MP, pagamento
+--      duplicado (20261225_reclamacao_dinheiro)
 -- =============================================================================
 
 create temp table if not exists resultado_reclamacao (
@@ -289,6 +296,235 @@ language sql
 as $$
   select p.idproposta from public.reclamacao_proposta p
   where p.idreclamacao = p_rec and p.resposta is null;
+$$;
+
+-- Id de pagamento do Mercado Pago de teste: 20 dígitos começando por 7000000
+-- (os reais têm bem menos dígitos), p_n-ésimo pagamento do pedido p_sol.
+create or replace function pg_temp.teste_pid(p_sol integer, p_n integer)
+returns text
+language sql
+as $$
+  select '7000000' || lpad(p_sol::text, 9, '0') || lpad(p_n::text, 4, '0');
+$$;
+
+-- Executa SQL como as Edge Functions (service_role com JWT de service_role) e
+-- devolve 'ok' ou a mensagem de erro. Chamar como postgres; volta a postgres
+-- sem JWT.
+create or replace function pg_temp.teste_servidor(p_sql text)
+returns text
+language plpgsql
+as $$
+begin
+  perform pg_temp.teste_jwt_servidor();
+  begin
+    set role service_role;
+    execute p_sql;
+    reset role;
+  exception when others then
+    reset role;
+    perform pg_temp.teste_jwt(null, null);
+    return sqlerrm;
+  end;
+  perform pg_temp.teste_jwt(null, null);
+  return 'ok';
+end;
+$$;
+
+-- '72 h' quando o prazo é daqui a 72 horas (com 2 minutos de folga).
+create or replace function pg_temp.teste_72h(p_prazo timestamptz)
+returns text
+language sql
+as $$
+  select case
+    when p_prazo is null then 'sem prazo'
+    when abs(extract(epoch from (p_prazo - now())) - 259200) < 120 then '72 h'
+    else 'prazo diferente'
+  end;
+$$;
+
+-- Aluguel com contrato v2 (gravado à mão, como os anteriores à v3), levado
+-- até aguardando_entrega. Devolve o id do pedido.
+create or replace function pg_temp.teste_aluguel_v2(p_dono uuid, p_locador bigint, p_locatario bigint)
+returns integer
+language plpgsql
+as $$
+declare
+  v_hoje date := public.hoje_brasilia();
+  v_sol  integer;
+  v_item integer;
+  v_txt  text;
+begin
+  insert into public.solicitacao_aluguel (iditem, idlocador, idlocatario, data_inicio_prevista,
+                                          data_fim_prevista, valor_total_previsto, status)
+  values (pg_temp.teste_item(p_dono, false), p_locador, p_locatario, v_hoje + 10, v_hoje + 13, 75, 'pendente')
+  returning idsolicitacao, iditem into v_sol, v_item;
+  v_txt := privado.montar_texto_contrato('v2', v_item, v_hoje + 10, v_hoje + 13, p_locatario);
+  insert into public.contrato_aluguel (idsolicitacao, versao_modelo, versao_numero, texto, hash_sha256,
+                                       valor_aluguel_centavos, valor_reposicao_centavos,
+                                       diaria_atraso_centavos, exige_video, aceite_locatario_em)
+  values (v_sol, 'v2', 2, v_txt, privado.hash_texto(v_txt), 7500, 150000, 2500, false, now());
+  update public.solicitacao_aluguel set status = 'aprovado' where idsolicitacao = v_sol;
+  update public.solicitacao_aluguel set status = 'aguardando_entrega' where idsolicitacao = v_sol;
+  return v_sol;
+end;
+$$;
+
+-- Acordo de reclamação aberta pelo locatário ("não entregue", entrega
+-- registrada há 1 h), com a transação paga pelo pagamento
+-- teste_pid(pedido, 1). p_aceitar: o locador aceita (aguardando_estorno no
+-- valor p_valor); senão a reclamação fica aberta. Devolve o id da reclamação.
+create or replace function pg_temp.teste_acordo_estorno(
+  p_loc_auth uuid, p_loc_id bigint, p_loc_email text,
+  p_lt_auth uuid, p_lt_id bigint, p_lt_email text,
+  p_valor bigint, p_aceitar boolean default true
+)
+returns bigint
+language plpgsql
+as $$
+declare
+  v_sol integer;
+  v_txt text;
+  v_rec bigint;
+begin
+  v_sol := pg_temp.teste_aluguel(p_loc_auth, p_loc_id, p_lt_id, 'aguardando_entrega');
+  update public.solicitacao_aluguel
+     set data_inicio_prevista = public.hoje_brasilia() - 1,
+         data_fim_prevista = public.hoje_brasilia() + 2,
+         entrega_registrada_em = now() - interval '1 hour'
+   where idsolicitacao = v_sol;
+  perform pg_temp.teste_transacao(v_sol, 'pago', pg_temp.teste_pid(v_sol, 1));
+
+  v_txt := pg_temp.teste_rpc(p_lt_auth, p_lt_email, format(
+    'select public.abrir_reclamacao(%s, array[''nao_entregue''], ''Não recebi'', %s, null)', v_sol, p_valor));
+  if v_txt !~ '^[0-9]+$' then
+    raise exception 'teste_acordo_estorno (abrir): %', v_txt;
+  end if;
+  v_rec := v_txt::bigint;
+
+  if p_aceitar then
+    v_txt := pg_temp.teste_rpc(p_loc_auth, p_loc_email, format(
+      'select public.responder_proposta(%s, ''aceita'')', pg_temp.teste_proposta_aberta(v_rec)));
+    if v_txt <> 'ok' then
+      raise exception 'teste_acordo_estorno (aceitar): %', v_txt;
+    end if;
+  end if;
+  return v_rec;
+end;
+$$;
+
+-- Acordo de reclamação aberta pelo locador ("disse que devolveu, mas não
+-- recebi", logo depois da devolução informada), com a transação paga pelo
+-- pagamento teste_pid(pedido, 1). p_aceitar: o locatário aceita
+-- (aguardando_pagamento no valor p_valor). Devolve o id da reclamação.
+create or replace function pg_temp.teste_acordo_indenizacao(
+  p_loc_auth uuid, p_loc_id bigint, p_loc_email text,
+  p_lt_auth uuid, p_lt_id bigint, p_lt_email text,
+  p_valor bigint, p_aceitar boolean default true
+)
+returns bigint
+language plpgsql
+as $$
+declare
+  v_sol integer;
+  v_txt text;
+  v_rec bigint;
+begin
+  v_sol := pg_temp.teste_aluguel(p_loc_auth, p_loc_id, p_lt_id, 'aguardando_devolucao');
+  perform pg_temp.teste_transacao(v_sol, 'pago', pg_temp.teste_pid(v_sol, 1));
+
+  v_txt := pg_temp.teste_rpc(p_loc_auth, p_loc_email, format(
+    'select public.abrir_reclamacao(%s, array[''nao_devolvido''], ''Disse que devolveu, mas não recebi'', %s, null)',
+    v_sol, p_valor));
+  if v_txt !~ '^[0-9]+$' then
+    raise exception 'teste_acordo_indenizacao (abrir): %', v_txt;
+  end if;
+  v_rec := v_txt::bigint;
+
+  if p_aceitar then
+    v_txt := pg_temp.teste_rpc(p_lt_auth, p_lt_email, format(
+      'select public.responder_proposta(%s, ''aceita'')', pg_temp.teste_proposta_aberta(v_rec)));
+    if v_txt <> 'ok' then
+      raise exception 'teste_acordo_indenizacao (aceitar): %', v_txt;
+    end if;
+  end if;
+  return v_rec;
+end;
+$$;
+
+-- Se acordos_para_executar_server lista a reclamação ou o estorno
+-- (p_tipo, p_id) de um pedido do locador de teste: 'listado, valor V,
+-- tentativas T' ou 'não listado' (p_id nulo: só chama e devolve 'ok').
+-- A função cria estornos automáticos a partir de alertas abertos de contratos
+-- v3. Se houver algum alerta assim que não seja do teste, ela não é chamada
+-- (o script não cria linhas a partir de dados reais) e o resultado diz isso.
+create or replace function pg_temp.teste_para_executar(p_locador bigint, p_tipo text, p_id bigint)
+returns text
+language plpgsql
+as $$
+declare
+  v_reais bigint;
+  v       text;
+begin
+  select count(*) into v_reais
+  from public.mp_alertas a
+  join public.contrato_aluguel c on c.idsolicitacao = a.idsolicitacao
+  join public.solicitacao_aluguel s on s.idsolicitacao = a.idsolicitacao
+  where a.tipo in ('pagamento_apos_cancelamento', 'pagamento_duplicado')
+    and not a.resolvido
+    and c.versao_numero >= 3
+    and s.idlocador <> p_locador
+    and not exists (select 1 from public.estorno_automatico e where e.mp_payment_id = a.mp_payment_id);
+  if v_reais > 0 then
+    return 'não conferido: há ' || v_reais || ' alertas reais abertos de contrato v3';
+  end if;
+
+  if p_id is null then
+    perform 1 from public.acordos_para_executar_server(100);
+    return 'ok';
+  end if;
+
+  select 'listado, valor ' || x.valor_centavos || ', tentativas ' || x.tentativas
+    into v
+  from public.acordos_para_executar_server(100) x
+  where x.idlocador = p_locador
+    and x.tipo = p_tipo
+    and x.id = p_id;
+  return coalesce(v, 'não listado');
+end;
+$$;
+
+-- Se acordos_vencidos_server lista (p_tipo, p_id): 'listado, valor V' ou
+-- 'não listado'. Só leitura.
+create or replace function pg_temp.teste_vencidos(p_tipo text, p_id bigint)
+returns text
+language sql
+as $$
+  select coalesce(
+    (select 'listado, valor ' || x.valor_centavos
+     from public.acordos_vencidos_server(100) x
+     where x.tipo = p_tipo and x.id = p_id),
+    'não listado');
+$$;
+
+-- Restrição da conta: 'livre' ou 'restrita'.
+create or replace function pg_temp.teste_restricao(p_id bigint)
+returns text
+language sql
+as $$
+  select case when u.restrito_por_acordo_desde is null then 'livre' else 'restrita' end
+  from public.users u where u.id = p_id;
+$$;
+
+-- Webhook do pagamento do aluguel como o mp-webhook-worker chama (Pix).
+create or replace function pg_temp.teste_webhook(p_sol integer, p_payment text, p_status text,
+                                                 p_amount bigint, p_refunded bigint)
+returns jsonb
+language sql
+as $$
+  select public.mp_processar_pagamento_server(
+    (select s.codigo_referencia::text from public.solicitacao_aluguel s where s.idsolicitacao = p_sol),
+    p_payment, p_status, null, p_amount, p_refunded, 'BRL', 'pix', 'bank_transfer', false,
+    now(), null, null, null, null);
 $$;
 
 -- ============================================================================
@@ -1113,6 +1349,494 @@ exception when others then
 end $$;
 
 -- ============================================================================
+-- 3. Dinheiro do acordo: indenização, estornos, por fora, pausa no MP
+-- ============================================================================
+do $$
+declare
+  a_id bigint; a_auth uuid; a_email text; a_cpf text;   -- locatário
+  b_id bigint; b_auth uuid; b_email text; b_cpf text;   -- locador
+  c_id bigint; c_auth uuid; c_email text; c_cpf text;   -- terceira
+  v_r1 bigint; v_r2 bigint; v_r3 bigint; v_r4 bigint; v_r5 bigint;
+  v_r6 bigint; v_r7 bigint; v_r8 bigint; v_r9 bigint; v_r10 bigint;
+  v_sol integer;
+  v_e   bigint;
+  v_e2  bigint;
+  v_p   bigint;
+  v_j   jsonb;
+  v_txt text;
+  v_ts  timestamptz;
+  r text[] := '{}';
+  m_ind_inconsistente constant text := 'Registro de indenização inconsistente.';
+  m_est_inconsistente constant text := 'Registro de estorno do acordo inconsistente.';
+  m_so_locador_tentar constant text := 'Só o locador pode tentar o estorno de novo.';
+  m_so_quem_paga constant text := 'Só quem paga pode informar o pagamento por fora.';
+  m_ja_informou constant text := 'Você já informou o pagamento por fora. Aguarde a confirmação.';
+  m_so_quem_recebe constant text := 'Só quem recebe pode responder ao pagamento por fora.';
+  m_rec_nf constant text := 'Reclamação não encontrada.';
+  m_tipo constant text := 'Tipo inválido.';
+  m_ja_app constant text := 'O estorno já está sendo feito pelo app.';
+begin
+  begin
+    -- -------------------------------------------------------------- preparação
+    reset role;
+    perform pg_temp.teste_jwt(null, null);
+
+    select * into a_id, a_auth, a_email, a_cpf from pg_temp.teste_criar_usuario('Ana Teste Dinheiro', true);
+    select * into b_id, b_auth, b_email, b_cpf from pg_temp.teste_criar_usuario('Bruno Teste Dinheiro', true);
+    select * into c_id, c_auth, c_email, c_cpf from pg_temp.teste_criar_usuario('Carla Teste Dinheiro', true);
+
+    -- ------------------------------------------ indenização (locador abriu)
+    v_r1 := pg_temp.teste_acordo_indenizacao(b_auth, b_id, b_email, a_auth, a_id, a_email, 10000);
+    select rc.idsolicitacao into v_sol from public.reclamacao rc where rc.idreclamacao = v_r1;
+
+    r := r || array['servidor (service_role)', 'Registrar checkout da indenização abaixo do acordo', m_ind_inconsistente,
+      pg_temp.teste_servidor(format(
+        'insert into public.reclamacao_pagamento (idreclamacao, tipo, mp_preference_id, valor_centavos, status) '
+        || 'values (%s, ''indenizacao'', ''teste-pref-%s'', 9999, ''pendente'')', v_r1, v_r1))];
+    r := r || array['servidor (service_role)', 'Registrar checkout da indenização (acordo + tarifa)', 'ok',
+      pg_temp.teste_servidor(format(
+        'insert into public.reclamacao_pagamento (idreclamacao, tipo, mp_preference_id, valor_centavos, status) '
+        || 'values (%s, ''indenizacao'', ''teste-pref-%s'', 10100, ''pendente'')', v_r1, v_r1))];
+    r := r || array['servidor (service_role)', 'Registrar estorno do acordo numa indenização', m_est_inconsistente,
+      pg_temp.teste_servidor(format(
+        'insert into public.reclamacao_pagamento (idreclamacao, tipo, mp_payment_id, valor_centavos, '
+        || 'reembolsado_antes_centavos, status) values (%s, ''estorno_acordo'', %L, 10000, 0, ''pendente'')',
+        v_r1, pg_temp.teste_pid(v_sol, 1)))];
+
+    v_j := public.mp_processar_indenizacao_server('ind-' || v_r1, pg_temp.teste_pid(v_sol, 11), 'approved', 10099, 'BRL', false);
+    r := r || array['servidor', 'Indenização aprovada com valor diferente (resultado / reclamação / alerta)',
+                    'bloqueado / aguardando_pagamento / divergencia_valor',
+                    case when (v_j ->> 'bloqueado') = 'true' then 'bloqueado' else coalesce(v_j::text, 'nulo') end
+                    || ' / ' || (select rc.status from public.reclamacao rc where rc.idreclamacao = v_r1)
+                    || ' / ' || coalesce((select string_agg(a.tipo, ', ') from public.mp_alertas a
+                                          where a.mp_payment_id = pg_temp.teste_pid(v_sol, 11)), 'sem alerta')];
+
+    v_j := public.mp_processar_indenizacao_server('ind-' || v_r1, pg_temp.teste_pid(v_sol, 12), 'approved', 10100, 'BRL', false);
+    r := r || array['servidor', 'Indenização aprovada com o valor do checkout (reclamação / aluguel / checkout)',
+                    'acordo_cumprido / concluido / approved',
+                    coalesce((select rc.status || ' / ' || s.status
+                              from public.reclamacao rc
+                              join public.solicitacao_aluguel s on s.idsolicitacao = rc.idsolicitacao
+                              where rc.idreclamacao = v_r1), '(sem reclamação)')
+                    || ' / ' || coalesce((select p.status from public.reclamacao_pagamento p
+                                          where p.mp_payment_id = pg_temp.teste_pid(v_sol, 12)), 'sem pagamento')];
+    r := r || array['servidor', 'Aviso de acordo cumprido para as duas partes', '2',
+                    (select count(*) from public.notificacoes_app n
+                     where n.idsolicitacao = v_sol and n.tipo = 'acordo_cumprido')::text];
+
+    v_j := public.mp_processar_indenizacao_server('ind-' || v_r1, pg_temp.teste_pid(v_sol, 12), 'approved', 10100, 'BRL', false);
+    r := r || array['servidor', 'Mesmo pagamento e mesmo status de novo', 'true',
+                    coalesce(v_j ->> 'idempotent_noop', coalesce(v_j::text, 'nulo'))];
+
+    v_j := public.mp_processar_indenizacao_server('ind-' || v_r1, pg_temp.teste_pid(v_sol, 13), 'approved', 10100, 'BRL', false);
+    r := r || array['servidor', 'Mesmo checkout pago de novo depois do acordo (resultado / alerta / registros)',
+                    'duplicado / pagamento_duplicado / 2',
+                    case when (v_j ->> 'duplicado') = 'true' then 'duplicado' else coalesce(v_j::text, 'nulo') end
+                    || ' / ' || coalesce((select string_agg(a.tipo, ', ') from public.mp_alertas a
+                                          where a.mp_payment_id = pg_temp.teste_pid(v_sol, 13)), 'sem alerta')
+                    || ' / ' || (select count(*) from public.reclamacao_pagamento p where p.idreclamacao = v_r1)::text];
+
+    v_txt := pg_temp.teste_para_executar(b_id, null, null);
+    r := r || array['servidor', 'Estorno automático do pagamento a mais (origem / valor / status)',
+                    'pagamento_duplicado / 10100 / pendente',
+                    case when v_txt <> 'ok' then v_txt
+                         else coalesce((select e.origem || ' / ' || e.valor_centavos || ' / ' || e.status
+                                        from public.estorno_automatico e
+                                        where e.mp_payment_id = pg_temp.teste_pid(v_sol, 13)), 'nenhum') end];
+
+    -- ---------------------------------------- estorno do acordo (locatário abriu)
+    v_r2 := pg_temp.teste_acordo_estorno(b_auth, b_id, b_email, a_auth, a_id, a_email, 5000);
+    select rc.idsolicitacao into v_sol from public.reclamacao rc where rc.idreclamacao = v_r2;
+
+    r := r || array['servidor', 'Estorno do acordo listado para executar', 'listado, valor 5000, tentativas 0',
+                    pg_temp.teste_para_executar(b_id, 'reclamacao', v_r2)];
+    r := r || array['servidor (service_role)', 'Registrar estorno do acordo com valor diferente do acordado', m_est_inconsistente,
+      pg_temp.teste_servidor(format(
+        'insert into public.reclamacao_pagamento (idreclamacao, tipo, mp_payment_id, valor_centavos, '
+        || 'reembolsado_antes_centavos, status) values (%s, ''estorno_acordo'', %L, 4000, 0, ''pendente'')',
+        v_r2, pg_temp.teste_pid(v_sol, 1)))];
+    r := r || array['servidor (service_role)', 'Registrar estorno do acordo', 'ok',
+      pg_temp.teste_servidor(format(
+        'insert into public.reclamacao_pagamento (idreclamacao, tipo, mp_payment_id, valor_centavos, '
+        || 'reembolsado_antes_centavos, status) values (%s, ''estorno_acordo'', %L, 5000, 0, ''pendente'')',
+        v_r2, pg_temp.teste_pid(v_sol, 1)))];
+
+    perform public.registrar_resultado_estorno_server('reclamacao', v_r2, false, false, 'erro 1');
+    perform public.registrar_resultado_estorno_server('reclamacao', v_r2, false, false, 'erro 2');
+    r := r || array['servidor', 'Duas falhas comuns (tentativas / por fora / lista)',
+                    '2 / false / listado, valor 5000, tentativas 2',
+                    (select rc.estorno_tentativas || ' / ' || rc.por_fora_disponivel
+                     from public.reclamacao rc where rc.idreclamacao = v_r2)
+                    || ' / ' || pg_temp.teste_para_executar(b_id, 'reclamacao', v_r2)];
+    r := r || array['locador B', 'Tentar de novo enquanto o app ainda tenta', m_ja_app,
+      pg_temp.teste_rpc(b_auth, b_email, format('select public.tentar_estorno_de_novo(''reclamacao'', %s)', v_r2))];
+
+    perform public.registrar_resultado_estorno_server('reclamacao', v_r2, false, false, 'erro 3');
+    r := r || array['servidor', 'Terceira falha comum (tentativas / por fora / prazo / lista)',
+                    '3 / true / 72 h / não listado',
+                    (select rc.estorno_tentativas || ' / ' || rc.por_fora_disponivel || ' / '
+                            || pg_temp.teste_72h(rc.prazo_pagamento_em)
+                     from public.reclamacao rc where rc.idreclamacao = v_r2)
+                    || ' / ' || pg_temp.teste_para_executar(b_id, 'reclamacao', v_r2)];
+    r := r || array['servidor', 'Aviso de estorno que não saiu para o locador', '1',
+                    (select count(*) from public.notificacoes_app n
+                     where n.idusuario = b_id and n.idsolicitacao = v_sol and n.tipo = 'estorno_automatico_falhou')::text];
+
+    r := r || array['locatário A', 'Tentar o estorno de novo', m_so_locador_tentar,
+      pg_temp.teste_rpc(a_auth, a_email, format('select public.tentar_estorno_de_novo(''reclamacao'', %s)', v_r2))];
+    r := r || array['locador B', 'Tentar o estorno de novo', 'ok',
+      pg_temp.teste_rpc(b_auth, b_email, format('select public.tentar_estorno_de_novo(''reclamacao'', %s)', v_r2))];
+    r := r || array['servidor', 'Depois de "Tentar de novo" volta à lista', 'listado, valor 5000, tentativas 3',
+                    pg_temp.teste_para_executar(b_id, 'reclamacao', v_r2)];
+
+    select rc.prazo_pagamento_em into v_ts from public.reclamacao rc where rc.idreclamacao = v_r2;
+    perform public.registrar_resultado_estorno_server('reclamacao', v_r2, false, false, 'erro 4');
+    r := r || array['servidor', 'Nova tentativa que falha (tentativas / pedido / prazo / lista)',
+                    '4 / limpo / mesmo prazo / não listado',
+                    (select rc.estorno_tentativas
+                            || ' / ' || case when rc.quitacao_pedida_em is null then 'limpo' else 'pendente' end
+                            || ' / ' || case when rc.prazo_pagamento_em = v_ts then 'mesmo prazo' else 'prazo mudou' end
+                     from public.reclamacao rc where rc.idreclamacao = v_r2)
+                    || ' / ' || pg_temp.teste_para_executar(b_id, 'reclamacao', v_r2)];
+
+    r := r || array['locatário A', 'Informar pagamento por fora sendo quem recebe', m_so_quem_paga,
+      pg_temp.teste_rpc(a_auth, a_email, format('select public.oferecer_pagamento_por_fora(''reclamacao'', %s)', v_r2))];
+    r := r || array['locador B', 'Informar pagamento por fora', 'ok',
+      pg_temp.teste_rpc(b_auth, b_email, format('select public.oferecer_pagamento_por_fora(''reclamacao'', %s)', v_r2))];
+    r := r || array['locador B', 'Informar pagamento por fora de novo', m_ja_informou,
+      pg_temp.teste_rpc(b_auth, b_email, format('select public.oferecer_pagamento_por_fora(''reclamacao'', %s)', v_r2))];
+    r := r || array['locador B', 'Tentar de novo com o pagamento por fora informado', m_ja_informou,
+      pg_temp.teste_rpc(b_auth, b_email, format('select public.tentar_estorno_de_novo(''reclamacao'', %s)', v_r2))];
+    r := r || array['locador B', 'Confirmar o próprio pagamento por fora', m_so_quem_recebe,
+      pg_temp.teste_rpc(b_auth, b_email, format('select public.confirmar_recebimento_por_fora(''reclamacao'', %s)', v_r2))];
+    r := r || array['terceira C', 'Negar recebimento em aluguel alheio', m_rec_nf,
+      pg_temp.teste_rpc(c_auth, c_email, format('select public.negar_recebimento_por_fora(''reclamacao'', %s)', v_r2))];
+    r := r || array['locatário A', 'Negar o recebimento por fora', 'ok',
+      pg_temp.teste_rpc(a_auth, a_email, format('select public.negar_recebimento_por_fora(''reclamacao'', %s)', v_r2))];
+    r := r || array['servidor', 'Recebimento negado (reclamação / conta do locador / avisos)', 'sem_acordo / livre / 2',
+                    (select rc.status from public.reclamacao rc where rc.idreclamacao = v_r2)
+                    || ' / ' || pg_temp.teste_restricao(b_id)
+                    || ' / ' || (select count(*) from public.notificacoes_app n
+                                 where n.idsolicitacao = v_sol and n.tipo = 'por_fora_negado')::text];
+
+    -- ------------------------------------- falha por causa técnica e por fora
+    v_r3 := pg_temp.teste_acordo_estorno(b_auth, b_id, b_email, a_auth, a_id, a_email, 3000);
+    perform public.registrar_resultado_estorno_server('reclamacao', v_r3, false, true, 'token revogado');
+    r := r || array['servidor', 'Primeira falha por causa técnica (tentativas / por fora / prazo)', '1 / true / 72 h',
+                    (select rc.estorno_tentativas || ' / ' || rc.por_fora_disponivel || ' / '
+                            || pg_temp.teste_72h(rc.prazo_pagamento_em)
+                     from public.reclamacao rc where rc.idreclamacao = v_r3)];
+    perform pg_temp.teste_rpc(b_auth, b_email, format('select public.oferecer_pagamento_por_fora(''reclamacao'', %s)', v_r3));
+    r := r || array['locatário A', 'Confirmar o recebimento por fora', 'ok',
+      pg_temp.teste_rpc(a_auth, a_email, format('select public.confirmar_recebimento_por_fora(''reclamacao'', %s)', v_r3))];
+    r := r || array['servidor', 'Por fora confirmado (reclamação / aluguel)', 'acordo_cumprido / concluido',
+                    (select rc.status || ' / ' || s.status
+                     from public.reclamacao rc
+                     join public.solicitacao_aluguel s on s.idsolicitacao = rc.idsolicitacao
+                     where rc.idreclamacao = v_r3)];
+
+    -- ------------------------------------------ descumprimento e quitação
+    v_r4 := pg_temp.teste_acordo_estorno(b_auth, b_id, b_email, a_auth, a_id, a_email, 2000);
+    perform public.registrar_resultado_estorno_server('reclamacao', v_r4, false, true, 'conta desconectada');
+    perform public.marcar_descumprido_server('reclamacao', v_r4);
+    r := r || array['servidor', 'Dentro do prazo (vencidos / depois de marcar descumprido)', 'não listado / aguardando_estorno',
+                    pg_temp.teste_vencidos('reclamacao', v_r4)
+                    || ' / ' || (select rc.status from public.reclamacao rc where rc.idreclamacao = v_r4)];
+
+    -- Viagem no tempo: o prazo de 72 h venceu.
+    update public.reclamacao set prazo_pagamento_em = now() - interval '1 minute' where idreclamacao = v_r4;
+    r := r || array['servidor', 'Prazo vencido sem estorno (vencidos)', 'listado, valor 2000',
+                    pg_temp.teste_vencidos('reclamacao', v_r4)];
+    perform public.marcar_descumprido_server('reclamacao', v_r4);
+    r := r || array['servidor', 'Descumprido (reclamação / aluguel / conta do locador)', 'acordo_descumprido / concluido / restrita',
+                    (select rc.status || ' / ' || s.status
+                     from public.reclamacao rc
+                     join public.solicitacao_aluguel s on s.idsolicitacao = rc.idsolicitacao
+                     where rc.idreclamacao = v_r4)
+                    || ' / ' || pg_temp.teste_restricao(b_id)];
+    r := r || array['servidor', 'Aviso de restrição para o locador', '1',
+                    (select count(*) from public.notificacoes_app n
+                     where n.idusuario = b_id and n.tipo = 'restricao_aplicada')::text];
+    r := r || array['locador B', 'Quitar: tentar o estorno de novo', 'ok',
+      pg_temp.teste_rpc(b_auth, b_email, format('select public.tentar_estorno_de_novo(''reclamacao'', %s)', v_r4))];
+    r := r || array['servidor', 'Quitação listada para executar', 'listado, valor 2000, tentativas 1',
+                    pg_temp.teste_para_executar(b_id, 'reclamacao', v_r4)];
+    perform public.registrar_resultado_estorno_server('reclamacao', v_r4, true, false, null);
+    r := r || array['servidor', 'Estorno da quitação feito (quitação / conta do locador / aviso)', 'quitado / livre / 1',
+                    (select case when rc.quitado_em is null then 'sem quitação' else 'quitado' end
+                     from public.reclamacao rc where rc.idreclamacao = v_r4)
+                    || ' / ' || pg_temp.teste_restricao(b_id)
+                    || ' / ' || (select count(*) from public.notificacoes_app n
+                                 where n.idusuario = b_id and n.tipo = 'restricao_removida')::text];
+
+    -- ------------------------------- indenização descumprida e paga depois
+    v_r5 := pg_temp.teste_acordo_indenizacao(b_auth, b_id, b_email, a_auth, a_id, a_email, 8000);
+    select rc.idsolicitacao into v_sol from public.reclamacao rc where rc.idreclamacao = v_r5;
+    update public.reclamacao set prazo_pagamento_em = now() - interval '1 minute' where idreclamacao = v_r5;
+    r := r || array['servidor', 'Indenização vencida (vencidos)', 'listado, valor 8000',
+                    pg_temp.teste_vencidos('reclamacao', v_r5)];
+    perform public.marcar_descumprido_server('reclamacao', v_r5);
+    r := r || array['servidor', 'Indenização descumprida (reclamação / conta do locatário)', 'acordo_descumprido / restrita',
+                    (select rc.status from public.reclamacao rc where rc.idreclamacao = v_r5)
+                    || ' / ' || pg_temp.teste_restricao(a_id)];
+    r := r || array['servidor (service_role)', 'Registrar checkout para quitar a indenização', 'ok',
+      pg_temp.teste_servidor(format(
+        'insert into public.reclamacao_pagamento (idreclamacao, tipo, mp_preference_id, valor_centavos, status) '
+        || 'values (%s, ''indenizacao'', ''teste-pref-%s'', 8080, ''pendente'')', v_r5, v_r5))];
+    v_j := public.mp_processar_indenizacao_server('ind-' || v_r5, pg_temp.teste_pid(v_sol, 11), 'approved', 8080, 'BRL', false);
+    r := r || array['servidor', 'Quitação paga pelo app (resultado / quitação / conta do locatário)', 'quitado / quitado / livre',
+                    case when (v_j ->> 'quitado') = 'true' then 'quitado' else coalesce(v_j::text, 'nulo') end
+                    || ' / ' || (select case when rc.quitado_em is null then 'sem quitação' else 'quitado' end
+                                 from public.reclamacao rc where rc.idreclamacao = v_r5)
+                    || ' / ' || pg_temp.teste_restricao(a_id)];
+
+    -- ------------------------- indenização sem a conta MP do locador (por fora)
+    v_r6 := pg_temp.teste_acordo_indenizacao(b_auth, b_id, b_email, a_auth, a_id, a_email, 6000);
+    select rc.idsolicitacao into v_sol from public.reclamacao rc where rc.idreclamacao = v_r6;
+    perform public.liberar_por_fora_server(v_r6);
+    select rc.prazo_pagamento_em into v_ts from public.reclamacao rc where rc.idreclamacao = v_r6;
+    perform public.liberar_por_fora_server(v_r6);
+    r := r || array['servidor', 'Liberar o por fora duas vezes (por fora / prazo / mesmo prazo / avisos)',
+                    'true / 72 h / mesmo prazo / 2',
+                    (select rc.por_fora_disponivel || ' / ' || pg_temp.teste_72h(v_ts)
+                            || ' / ' || case when rc.prazo_pagamento_em = v_ts then 'mesmo prazo' else 'prazo mudou' end
+                     from public.reclamacao rc where rc.idreclamacao = v_r6)
+                    || ' / ' || (select count(*) from public.notificacoes_app n
+                                 where n.idsolicitacao = v_sol and n.tipo = 'acordo_pagamento_pendente'
+                                   and n.titulo like 'Pagamento por fora:%')::text];
+    begin
+      perform public.liberar_por_fora_server(-1);
+      r := r || array['servidor', 'Liberar o por fora de reclamação inexistente', m_rec_nf, 'executou'];
+    exception when others then
+      r := r || array['servidor', 'Liberar o por fora de reclamação inexistente', m_rec_nf, sqlerrm];
+    end;
+
+    r := r || array['locatário A', 'Informar pagamento por fora da indenização', 'ok',
+      pg_temp.teste_rpc(a_auth, a_email, format('select public.oferecer_pagamento_por_fora(''reclamacao'', %s)', v_r6))];
+    update public.reclamacao set prazo_pagamento_em = now() - interval '1 minute' where idreclamacao = v_r6;
+    perform public.marcar_descumprido_server('reclamacao', v_r6);
+    r := r || array['servidor', 'Por fora informado e prazo vencido (vencidos / depois de marcar descumprido)',
+                    'não listado / aguardando_pagamento',
+                    pg_temp.teste_vencidos('reclamacao', v_r6)
+                    || ' / ' || (select rc.status from public.reclamacao rc where rc.idreclamacao = v_r6)];
+    r := r || array['locador B', 'Confirmar o recebimento por fora da indenização', 'ok',
+      pg_temp.teste_rpc(b_auth, b_email, format('select public.confirmar_recebimento_por_fora(''reclamacao'', %s)', v_r6))];
+    r := r || array['servidor', 'Indenização paga por fora (reclamação / conta do locatário)', 'acordo_cumprido / livre',
+                    (select rc.status from public.reclamacao rc where rc.idreclamacao = v_r6)
+                    || ' / ' || pg_temp.teste_restricao(a_id)];
+
+    -- ------------------------------------- desistência cujo estorno falhou
+    v_sol := pg_temp.teste_aluguel(b_auth, b_id, a_id, 'aprovado');
+    perform pg_temp.teste_transacao(v_sol, 'pago', pg_temp.teste_pid(v_sol, 1));
+    v_e := public.registrar_falha_estorno_server(v_sol, pg_temp.teste_pid(v_sol, 1), 'desistencia', 'conta_mp_revogada');
+    r := r || array['servidor', 'Desistência que falhou (status / tentativas / prazo / por fora / valor)',
+                    'falhou / 1 / 72 h / true / 7500',
+                    coalesce((select e.status || ' / ' || e.tentativas || ' / ' || pg_temp.teste_72h(e.prazo_em)
+                                     || ' / ' || e.por_fora_disponivel || ' / ' || e.valor_centavos
+                              from public.estorno_automatico e where e.id = v_e), 'nenhum estorno')];
+    r := r || array['servidor', 'Aviso de estorno que não saiu para o locador', '1',
+                    (select count(*) from public.notificacoes_app n
+                     where n.idusuario = b_id and n.idsolicitacao = v_sol and n.tipo = 'estorno_automatico_falhou')::text];
+    select e.prazo_em into v_ts from public.estorno_automatico e where e.id = v_e;
+    v_e2 := public.registrar_falha_estorno_server(v_sol, pg_temp.teste_pid(v_sol, 1), 'desistencia', 'conta_mp_revogada');
+    r := r || array['servidor', 'Desistência que falhou de novo (mesmo estorno / tentativas / prazo)', 'mesmo / 2 / mesmo prazo',
+                    case when v_e2 = v_e then 'mesmo' else coalesce(v_e2::text, 'nulo') end
+                    || ' / ' || (select e.tentativas || ' / ' || case when e.prazo_em = v_ts then 'mesmo prazo' else 'prazo mudou' end
+                                 from public.estorno_automatico e where e.id = v_e)];
+    r := r || array['servidor', 'Falha de pagamento que não é o do aluguel', 'nulo',
+                    coalesce(public.registrar_falha_estorno_server(v_sol, pg_temp.teste_pid(v_sol, 2), 'desistencia', 'x')::text, 'nulo')];
+
+    r := r || array['locatário A', 'Tentar o estorno automático de novo', m_so_locador_tentar,
+      pg_temp.teste_rpc(a_auth, a_email, format('select public.tentar_estorno_de_novo(''estorno_automatico'', %s)', v_e))];
+    r := r || array['locador B', 'Tentar o estorno automático de novo', 'ok',
+      pg_temp.teste_rpc(b_auth, b_email, format('select public.tentar_estorno_de_novo(''estorno_automatico'', %s)', v_e))];
+    r := r || array['servidor', 'Estorno automático listado para executar', 'listado, valor 7500, tentativas 2',
+                    pg_temp.teste_para_executar(b_id, 'estorno_automatico', v_e)];
+    perform public.registrar_resultado_estorno_server('estorno_automatico', v_e, false, false, 'erro');
+    r := r || array['servidor', 'Nova tentativa que falha (status / tentativas / prazo)', 'falhou / 3 / mesmo prazo',
+                    (select e.status || ' / ' || e.tentativas || ' / '
+                            || case when e.prazo_em = v_ts then 'mesmo prazo' else 'prazo mudou' end
+                     from public.estorno_automatico e where e.id = v_e)];
+
+    update public.estorno_automatico set prazo_em = now() - interval '1 minute' where id = v_e;
+    r := r || array['servidor', 'Prazo do estorno vencido (vencidos)', 'listado, valor 7500',
+                    pg_temp.teste_vencidos('estorno_automatico', v_e)];
+    perform public.marcar_descumprido_server('estorno_automatico', v_e);
+    r := r || array['servidor', 'Estorno descumprido (status / conta do locador)', 'descumprido / restrita',
+                    (select e.status from public.estorno_automatico e where e.id = v_e)
+                    || ' / ' || pg_temp.teste_restricao(b_id)];
+    perform pg_temp.teste_rpc(b_auth, b_email, format('select public.tentar_estorno_de_novo(''estorno_automatico'', %s)', v_e));
+    r := r || array['servidor', 'Nova tentativa depois do descumprimento (status / conta do locador)', 'pendente / restrita',
+                    (select e.status from public.estorno_automatico e where e.id = v_e)
+                    || ' / ' || pg_temp.teste_restricao(b_id)];
+    perform public.registrar_resultado_estorno_server('estorno_automatico', v_e, true, false, null);
+    r := r || array['servidor', 'Estorno feito (status / quitação / conta do locador)', 'feito / quitado / livre',
+                    (select e.status || ' / ' || case when e.quitado_em is null then 'sem quitação' else 'quitado' end
+                     from public.estorno_automatico e where e.id = v_e)
+                    || ' / ' || pg_temp.teste_restricao(b_id)];
+
+    -- ------------------------------------------ disputa no Mercado Pago
+    v_r7 := pg_temp.teste_acordo_estorno(b_auth, b_id, b_email, a_auth, a_id, a_email, 4000, false);
+    select rc.idsolicitacao into v_sol from public.reclamacao rc where rc.idreclamacao = v_r7;
+    v_j := pg_temp.teste_webhook(v_sol, pg_temp.teste_pid(v_sol, 1), 'in_mediation', 7500, 0);
+    r := r || array['servidor', 'Mediação aberta no MP (transação / reclamação / antes da pausa / avisos)',
+                    'em_disputa / pausada_mp / aberta / 2',
+                    (select t.status_pagamento from public.transacao_aluguel t where t.idsolicitacao = v_sol)
+                    || ' / ' || (select rc.status || ' / ' || coalesce(rc.status_antes_pausa, 'nulo')
+                                 from public.reclamacao rc where rc.idreclamacao = v_r7)
+                    || ' / ' || (select count(*) from public.notificacoes_app n
+                                 where n.idsolicitacao = v_sol and n.tipo = 'reclamacao_pausada')::text];
+    -- Viagem no tempo: a proposta venceria em 1 h.
+    v_p := pg_temp.teste_proposta_aberta(v_r7);
+    update public.reclamacao_proposta set prazo_em = now() + interval '1 hour' where idproposta = v_p;
+    v_j := pg_temp.teste_webhook(v_sol, pg_temp.teste_pid(v_sol, 1), 'approved', 7500, 0);
+    r := r || array['servidor', 'Mediação encerrada sem reembolso (transação / reclamação / prazo da proposta / avisos)',
+                    'pago / aberta / 72 h / 2',
+                    (select t.status_pagamento from public.transacao_aluguel t where t.idsolicitacao = v_sol)
+                    || ' / ' || (select rc.status from public.reclamacao rc where rc.idreclamacao = v_r7)
+                    || ' / ' || (select pg_temp.teste_72h(p.prazo_em) from public.reclamacao_proposta p where p.idproposta = v_p)
+                    || ' / ' || (select count(*) from public.notificacoes_app n
+                                 where n.idsolicitacao = v_sol and n.tipo = 'reclamacao_retomada')::text];
+
+    v_r8 := pg_temp.teste_acordo_indenizacao(b_auth, b_id, b_email, a_auth, a_id, a_email, 9000);
+    select rc.idsolicitacao into v_sol from public.reclamacao rc where rc.idreclamacao = v_r8;
+    v_j := pg_temp.teste_webhook(v_sol, pg_temp.teste_pid(v_sol, 1), 'in_mediation', 7500, 0);
+    r := r || array['servidor', 'Acordo aguardando pagamento pausado (reclamação / antes da pausa)', 'pausada_mp / aguardando_pagamento',
+                    (select rc.status || ' / ' || coalesce(rc.status_antes_pausa, 'nulo')
+                     from public.reclamacao rc where rc.idreclamacao = v_r8)];
+    v_j := pg_temp.teste_webhook(v_sol, pg_temp.teste_pid(v_sol, 1), 'refunded', 7500, 7500);
+    r := r || array['servidor', 'Disputa termina com reembolso (transação / reclamação / aluguel)',
+                    'reembolsado / resolvida_no_mp / concluido',
+                    (select t.status_pagamento from public.transacao_aluguel t where t.idsolicitacao = v_sol)
+                    || ' / ' || (select rc.status || ' / ' || s.status
+                                 from public.reclamacao rc
+                                 join public.solicitacao_aluguel s on s.idsolicitacao = rc.idsolicitacao
+                                 where rc.idreclamacao = v_r8)];
+
+    -- ------------------------------ webhook do estorno do acordo e reembolso
+    v_r9 := pg_temp.teste_acordo_estorno(b_auth, b_id, b_email, a_auth, a_id, a_email, 5000);
+    select rc.idsolicitacao into v_sol from public.reclamacao rc where rc.idreclamacao = v_r9;
+    perform pg_temp.teste_servidor(format(
+      'insert into public.reclamacao_pagamento (idreclamacao, tipo, mp_payment_id, valor_centavos, '
+      || 'reembolsado_antes_centavos, status) values (%s, ''estorno_acordo'', %L, 5000, 0, ''pendente'')',
+      v_r9, pg_temp.teste_pid(v_sol, 1)));
+    v_j := pg_temp.teste_webhook(v_sol, pg_temp.teste_pid(v_sol, 1), 'approved', 7500, 5000);
+    r := r || array['servidor', 'Estorno parcial do acordo no webhook (transação / aluguel / alerta de reembolso parcial)',
+                    'reembolsado_parcial / em_reclamacao / sem alerta',
+                    (select t.status_pagamento || ' / ' || s.status
+                     from public.transacao_aluguel t
+                     join public.solicitacao_aluguel s on s.idsolicitacao = t.idsolicitacao
+                     where t.idsolicitacao = v_sol)
+                    || ' / ' || case when exists (select 1 from public.mp_alertas a
+                                                  where a.idsolicitacao = v_sol and a.tipo = 'reembolso_parcial')
+                                     then 'com alerta' else 'sem alerta' end];
+    perform public.registrar_resultado_estorno_server('reclamacao', v_r9, true, false, null);
+    r := r || array['servidor', 'Estorno do acordo feito (reclamação / registro / aluguel)', 'acordo_cumprido / feito / concluido',
+                    (select rc.status || ' / ' || p.status || ' / ' || s.status
+                     from public.reclamacao rc
+                     join public.reclamacao_pagamento p on p.idreclamacao = rc.idreclamacao and p.tipo = 'estorno_acordo'
+                     join public.solicitacao_aluguel s on s.idsolicitacao = rc.idsolicitacao
+                     where rc.idreclamacao = v_r9)];
+
+    v_r10 := pg_temp.teste_acordo_estorno(b_auth, b_id, b_email, a_auth, a_id, a_email, 7500);
+    select rc.idsolicitacao into v_sol from public.reclamacao rc where rc.idreclamacao = v_r10;
+    v_j := pg_temp.teste_webhook(v_sol, pg_temp.teste_pid(v_sol, 1), 'refunded', 7500, 7500);
+    r := r || array['servidor', 'Reembolso total com o aluguel em reclamação (transação / aluguel / reclamação)',
+                    'reembolsado / em_reclamacao / aguardando_estorno',
+                    (select t.status_pagamento || ' / ' || s.status
+                     from public.transacao_aluguel t
+                     join public.solicitacao_aluguel s on s.idsolicitacao = t.idsolicitacao
+                     where t.idsolicitacao = v_sol)
+                    || ' / ' || (select rc.status from public.reclamacao rc where rc.idreclamacao = v_r10)];
+
+    -- --------------------------------- pagamento que não é o do aluguel
+    v_sol := pg_temp.teste_aluguel(b_auth, b_id, a_id, 'aguardando_entrega');
+    perform pg_temp.teste_transacao(v_sol, 'pago', pg_temp.teste_pid(v_sol, 1));
+    v_j := pg_temp.teste_webhook(v_sol, pg_temp.teste_pid(v_sol, 2), 'approved', 7500, 0);
+    r := r || array['servidor', 'Segundo pagamento aprovado (resultado / alerta)', 'duplicado / pagamento_duplicado',
+                    case when (v_j ->> 'duplicado') = 'true' then 'duplicado' else coalesce(v_j::text, 'nulo') end
+                    || ' / ' || coalesce((select string_agg(a.tipo, ', ') from public.mp_alertas a
+                                          where a.mp_payment_id = pg_temp.teste_pid(v_sol, 2)), 'sem alerta')];
+    v_j := pg_temp.teste_webhook(v_sol, pg_temp.teste_pid(v_sol, 2), 'refunded', 7500, 7500);
+    r := r || array['servidor', 'Pagamento duplicado estornado (resultado / transação / aluguel / reembolsado)',
+                    'outro_pagamento / pago / aguardando_entrega / 0',
+                    coalesce(v_j ->> 'motivo', coalesce(v_j::text, 'nulo'))
+                    || ' / ' || (select t.status_pagamento || ' / ' || s.status || ' / ' || t.valor_reembolsado_centavos
+                                 from public.transacao_aluguel t
+                                 join public.solicitacao_aluguel s on s.idsolicitacao = t.idsolicitacao
+                                 where t.idsolicitacao = v_sol)];
+    v_j := pg_temp.teste_webhook(v_sol, pg_temp.teste_pid(v_sol, 3), 'in_mediation', 7500, 0);
+    r := r || array['servidor', 'Mediação em outro pagamento (resultado / transação / alerta)', 'outro_pagamento / pago / in_mediation',
+                    coalesce(v_j ->> 'motivo', coalesce(v_j::text, 'nulo'))
+                    || ' / ' || (select t.status_pagamento from public.transacao_aluguel t where t.idsolicitacao = v_sol)
+                    || ' / ' || coalesce((select string_agg(a.tipo, ', ') from public.mp_alertas a
+                                          where a.mp_payment_id = pg_temp.teste_pid(v_sol, 3)), 'sem alerta')];
+    v_j := pg_temp.teste_webhook(v_sol, pg_temp.teste_pid(v_sol, 1), 'in_mediation', 7500, 0);
+    v_j := pg_temp.teste_webhook(v_sol, pg_temp.teste_pid(v_sol, 4), 'approved', 7500, 0);
+    r := r || array['servidor', 'Pagamento a mais com a transação em disputa (resultado / transação)', 'duplicado / em_disputa',
+                    case when (v_j ->> 'duplicado') = 'true' then 'duplicado' else coalesce(v_j::text, 'nulo') end
+                    || ' / ' || (select t.status_pagamento from public.transacao_aluguel t where t.idsolicitacao = v_sol)];
+    v_txt := pg_temp.teste_para_executar(b_id, null, null);
+    r := r || array['servidor', 'Estornos automáticos dos alertas (contrato v3; o estornado não entra)',
+                    'pagamento_duplicado 7500 pendente (4º pagamento)',
+                    case when v_txt <> 'ok' then v_txt
+                         else coalesce((select string_agg(e.origem || ' ' || e.valor_centavos || ' ' || e.status
+                                                          || case when e.mp_payment_id = pg_temp.teste_pid(v_sol, 4)
+                                                                  then ' (4º pagamento)' else ' (outro)' end, ', ')
+                                        from public.estorno_automatico e where e.idsolicitacao = v_sol), 'nenhum') end];
+
+    -- ------------------------------------------------------- contrato v2
+    v_sol := pg_temp.teste_aluguel_v2(b_auth, b_id, a_id);
+    perform pg_temp.teste_transacao(v_sol, 'pago', pg_temp.teste_pid(v_sol, 1));
+    v_j := pg_temp.teste_webhook(v_sol, pg_temp.teste_pid(v_sol, 2), 'approved', 7500, 0);
+    v_txt := pg_temp.teste_para_executar(b_id, null, null);
+    r := r || array['servidor', 'Pagamento duplicado com contrato v2 (alerta / estorno automático)', 'pagamento_duplicado / nenhum',
+                    coalesce((select string_agg(a.tipo, ', ') from public.mp_alertas a
+                              where a.mp_payment_id = pg_temp.teste_pid(v_sol, 2)), 'sem alerta')
+                    || ' / ' || case when v_txt <> 'ok' then v_txt
+                                     else coalesce((select string_agg(e.origem, ', ') from public.estorno_automatico e
+                                                    where e.idsolicitacao = v_sol), 'nenhum') end];
+    r := r || array['servidor', 'Desistência que falhou com contrato v2', 'nulo',
+                    coalesce(public.registrar_falha_estorno_server(v_sol, pg_temp.teste_pid(v_sol, 1), 'desistencia', 'x')::text, 'nulo')];
+
+    -- ------------------------------------------------------ permissões
+    r := r || array['locador B', 'Tipo desconhecido', m_tipo,
+      pg_temp.teste_rpc(b_auth, b_email, 'select public.tentar_estorno_de_novo(''outro'', 1)')];
+    r := r || array['locatário A', 'Marcar descumprido (função do servidor)',
+                    'permission denied for function marcar_descumprido_server',
+      pg_temp.teste_rpc(a_auth, a_email, format('select public.marcar_descumprido_server(''reclamacao'', %s)', v_r10))];
+    r := r || array['terceira C', 'Ler os estornos automáticos de aluguel alheio', '0',
+      pg_temp.teste_rpc(c_auth, c_email, format(
+        'select count(*)::text from public.estorno_automatico e where e.id = %s', v_e))];
+
+    r := r || array['script', 'Seção 3 executada até o fim', 'ok', 'ok'];
+    raise exception using errcode = 'P0001', message = 'fim';
+  exception
+    when sqlstate 'P0001' then
+      if sqlerrm <> 'fim' then
+        r := r || array['script', 'Seção 3 executada até o fim', 'ok', 'erro: ' || sqlerrm];
+      end if;
+    when others then
+      r := r || array['script', 'Seção 3 executada até o fim', 'ok', 'erro: ' || sqlstate || ': ' || sqlerrm];
+  end;
+
+  reset role;
+  perform set_config('request.jwt.claims', '', false);
+  perform set_config('request.jwt.claim.sub', '', false);
+
+  for i in 1 .. coalesce(array_length(r, 1), 0) / 4 loop
+    insert into resultado_reclamacao values (
+      300 + i, '3. Dinheiro do acordo',
+      r[(i - 1) * 4 + 1], r[(i - 1) * 4 + 2], r[(i - 1) * 4 + 3], r[(i - 1) * 4 + 4],
+      case when r[(i - 1) * 4 + 3] = r[(i - 1) * 4 + 4] then 'OK' else 'FALHOU' end
+    );
+  end loop;
+exception when others then
+  reset role;
+  raise;
+end $$;
+
+-- ============================================================================
 -- resultado
 -- ============================================================================
 reset role;
@@ -1120,7 +1844,7 @@ reset role;
 -- Seção que não chegou a gravar a linha final aparece como ausente.
 insert into resultado_reclamacao
 select s.n * 100 + 99, s.secao, 'script', 'Seção ' || s.n || ' executada até o fim', 'ok', 'ausente', 'FALHOU'
-from (values (1, '1. Base da reclamação'), (2, '2. Rito da reclamação')) as s(n, secao)
+from (values (1, '1. Base da reclamação'), (2, '2. Rito da reclamação'), (3, '3. Dinheiro do acordo')) as s(n, secao)
 where not exists (
   select 1 from resultado_reclamacao x
   where x.secao = s.secao and x.teste = 'Seção ' || s.n || ' executada até o fim'
