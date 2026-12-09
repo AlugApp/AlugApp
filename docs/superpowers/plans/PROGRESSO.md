@@ -81,6 +81,39 @@ Pronta na integração, junto com a denúncia de avaliação da Entrega 4 (Task 
   - Merge AlugApp/AlugApp#63 (f34f461), com a Vercel publicada; espelho CAMPUSCEUB/alugApp#231.
   - Agendamentos entregues ao dono para rodar no SQL Editor.
 
+### Entrega 3 — Reclamação (estado em 09/12/2026)
+
+Integração nesta branch, por cherry-pick sobre a main com a Entrega 2:
+- Task 1 e Task 8: app da reclamação no Chat.
+- Tasks 2 a 5: banco (`20261223` a `20261226`).
+- Task 6: Edge Functions do dinheiro.
+- Task 9: dossiê (`20261228`).
+- Correção AUT-245: provas da reclamação são obrigatórias e só contam as ainda sem reclamação, como em `conferir_provas_reclamacao`.
+
+Em andamento:
+- Task 7, restrição (`20261227`, AUT-212/213).
+- Task 10, avisos, Admin em leitura, receita líquida e Termos v3 (`20261229`, AUT-228 a 232).
+- Aviso `provas_serao_apagadas` 30 dias antes da regra de 1 ano, prometido na Política da Entrega 2 (em `20261226`).
+
+Decisões:
+- A remoção da restrição pelo Admin vale contra as dívidas que já existiam na hora da remoção. Um descumprimento novo restringe de novo.
+- A limpeza de 5 anos das denúncias decididas ficou na `20261226`, com `to_regclass` e SQL dinâmico. Em produção a `20261231` já existe, e numa instalação nova a tabela é procurada só na hora do job.
+
+Limitações conhecidas (do agente do banco, a confirmar com o dono):
+1. Pagamento por fora sem resposta de quem recebe: o caso fica parado, com um aviso só.
+2. Locador que nunca reconecta o Mercado Pago: a indenização nunca vira descumprida (`sem_consulta`).
+3. Chargeback final: a reclamação fica pausada.
+4. Indenização paga com valor diferente: continua na lista de vencidos.
+5. Disputa no pagamento da indenização: só gera alerta.
+6. Aluguel encerrado antes de `20261221`: `encerrado_em` nulo e fora da guarda automática. Sem efeito antes de 2031; corrigir com um preenchimento antes disso.
+7. Dívida em aberto com mais de 5 anos: o registro fica.
+
+Notas de aplicação:
+- Ordem: `20261223` → `20261229`.
+- O rollback da `20261225` recusa rodar com a `20261226` aplicada.
+- A guarda de 5 anos no teste só confere conectado como postgres (SQL Editor).
+- Depois da `20261223`, a seção 1 do `teste_provas.sql` mostra o contrato v3, como esperado.
+
 ### Entrega 4 — reputação (Tasks 1 e 2)
 
 Na branch `e4/denuncia` (375b463, 8a923db), fora da publicação da Entrega 2. `20261230_reputacao_factual` depende das colunas da Entrega 3 (`reclamacao.idsolicitacao`, `aberta_por`, `status`, `quitado_em`, `solicitacao_aluguel.recebido_em`) e para com erro se faltarem. Conferir os nomes quando a Entrega 3 estiver pronta.
