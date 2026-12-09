@@ -7,11 +7,11 @@
 --     o gatilho da disputa no Mercado Pago e as tabelas reclamacao_pagamento
 --     e estorno_automatico.
 --
--- Para com erro se 20261226_jobs_protecao ainda estiver aplicada (rode antes
--- o rollback dela), se já houver pagamento de reclamação ou estorno
--- automático gravado, reclamação esperando dinheiro ou pausada, ou conta
--- restrita por acordo: sem estas funções, esses casos ficariam parados. Pode
--- rodar mais de uma vez.
+-- Para com erro se 20261227_restricao_conta ou 20261226_jobs_protecao ainda
+-- estiverem aplicadas (rode antes os rollbacks delas, nessa ordem), se já
+-- houver pagamento de reclamação ou estorno automático gravado, reclamação
+-- esperando dinheiro ou pausada, ou conta restrita por acordo: sem estas
+-- funções, esses casos ficariam parados. Pode rodar mais de uma vez.
 -- =============================================================================
 begin;
 
@@ -19,6 +19,9 @@ do $$
 declare
   v_total bigint;
 begin
+  if to_regprocedure('privado.dividas_que_restringem(bigint)') is not null then
+    raise exception 'Rode antes o rollback de 20261227_restricao_conta.';
+  end if;
   if to_regclass('public.reclamacao_aviso') is not null then
     raise exception 'Rode antes o rollback de 20261226_jobs_protecao.';
   end if;

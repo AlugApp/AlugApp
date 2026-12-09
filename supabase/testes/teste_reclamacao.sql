@@ -53,6 +53,11 @@
 --      descumprimento, guarda dos arquivos, aviso 30 dias antes de apagar
 --      as provas, guarda de 5 anos, cpf_hash
 --      (20261226_jobs_protecao)
+--   5. Restrição da conta: quem está restrito não pede, não aceita, não
+--      anuncia e a prévia recusa; usa o Chat, paga por fora e tenta o estorno
+--      de novo; anúncio de dono restrito não recebe pedido; quitação; remoção
+--      pelo administrador (dívida de antes não restringe, descumprimento novo
+--      restringe) (20261227_restricao_conta)
 -- =============================================================================
 
 create temp table if not exists resultado_reclamacao (
@@ -2351,6 +2356,421 @@ exception when others then
 end $$;
 
 -- ============================================================================
+-- 5. Restrição da conta
+-- ============================================================================
+-- A deve uma indenização (B abriu a reclamação) e B deve o estorno de uma
+-- desistência; os dois descumprem e ficam restritos. C é uma terceira pessoa
+-- livre; o administrador é simulado pelo JWT dela.
+do $$
+declare
+  a_id bigint; a_auth uuid; a_email text; a_cpf text;   -- locatária restrita
+  b_id bigint; b_auth uuid; b_email text; b_cpf text;   -- locador restrito
+  c_id bigint; c_auth uuid; c_email text; c_cpf text;   -- terceira livre
+  v_cat     integer;
+  v_item_b  integer;
+  v_item_c  integer;
+  v_pend    integer;
+  v_ra      bigint;
+  v_sol_ra  integer;
+  v_sol     integer;
+  v_sol2    integer;
+  v_e       bigint;
+  v_e2      bigint;
+  v_ini     date := public.hoje_brasilia() + 10;
+  v_fim     date := public.hoje_brasilia() + 13;
+  v_versao  text;
+  v_hash_ac text;
+  v_hash_cb text;
+  v_prev    jsonb;
+  v_j       jsonb;
+  r text[] := '{}';
+  m_restrita     constant text := 'Sua conta está restrita até você quitar um acordo. Veja no Chat.';
+  m_anuncio      constant text := 'Este anúncio não está recebendo pedidos no momento.';
+  m_restricao    constant text := 'Não é permitido alterar a restrição da conta.';
+  m_admin        constant text := 'Acesso restrito a administradores';
+  m_motivo       constant text := 'Informe o motivo.';
+  m_motivo_longo constant text := 'O motivo pode ter até 500 caracteres.';
+  m_nao_restrita constant text := 'Esta conta não está restrita.';
+  m_propria      constant text := 'Você não pode tirar a restrição da própria conta.';
+  m_motivo_rem   constant text := 'Teste: dívida combinada fora do app';
+begin
+  begin
+    -- -------------------------------------------------------------- preparação
+    reset role;
+    perform pg_temp.teste_jwt(null, null);
+
+    select * into a_id, a_auth, a_email, a_cpf from pg_temp.teste_criar_usuario('Ana Teste Restrição', true);
+    select * into b_id, b_auth, b_email, b_cpf from pg_temp.teste_criar_usuario('Bruno Teste Restrição', true);
+    select * into c_id, c_auth, c_email, c_cpf from pg_temp.teste_criar_usuario('Carla Teste Restrição', true);
+
+    select c.idcategoria into v_cat from public.categoria c order by c.idcategoria limit 1;
+    v_item_b := pg_temp.teste_item(b_auth, false);
+    v_item_c := pg_temp.teste_item(c_auth, false);
+    -- Pedido de C no anúncio de B, feito antes da restrição.
+    v_pend := pg_temp.teste_pedido(v_item_b, b_id, c_id);
+    -- Hash do contrato que o app mandaria (o pedido não esbarra no hash).
+    select m.versao into v_versao from public.modelo_contrato m where m.vigente;
+    v_hash_ac := privado.hash_texto(privado.montar_texto_contrato(v_versao, v_item_c, v_ini, v_fim, a_id));
+    v_hash_cb := privado.hash_texto(privado.montar_texto_contrato(v_versao, v_item_b, v_ini, v_fim, c_id));
+
+    -- A: indenização com o por fora liberado, sem pagamento no prazo.
+    v_ra := pg_temp.teste_acordo_indenizacao(b_auth, b_id, b_email, a_auth, a_id, a_email, 5000);
+    select rc.idsolicitacao into v_sol_ra from public.reclamacao rc where rc.idreclamacao = v_ra;
+    perform public.liberar_por_fora_server(v_ra);
+    update public.reclamacao set prazo_pagamento_em = now() - interval '1 minute' where idreclamacao = v_ra;
+    perform public.marcar_descumprido_server('reclamacao', v_ra);
+
+    -- B: estorno da desistência que falhou, sem devolução no prazo.
+    v_sol := pg_temp.teste_aluguel(b_auth, b_id, a_id, 'aprovado');
+    perform pg_temp.teste_transacao(v_sol, 'pago', pg_temp.teste_pid(v_sol, 1));
+    v_e := public.registrar_falha_estorno_server(v_sol, pg_temp.teste_pid(v_sol, 1), 'desistencia', 'conta_mp_revogada');
+    update public.estorno_automatico set prazo_em = now() - interval '1 minute' where id = v_e;
+    perform public.marcar_descumprido_server('estorno_automatico', v_e);
+
+    r := r || array['servidor', 'Contas depois dos descumprimentos (A / B / C)', 'restrita / restrita / livre',
+                    pg_temp.teste_restricao(a_id) || ' / ' || pg_temp.teste_restricao(b_id)
+                    || ' / ' || pg_temp.teste_restricao(c_id)];
+
+    -- -------------------------------------------------------------- visitante
+    perform set_config('request.jwt.claims', '{"role":"anon"}', false);
+    perform set_config('request.jwt.claim.sub', '', false);
+    set role anon;
+
+    begin
+      r := r || array['anon', 'Anúncio recebe pedidos? (de B, restrito / de C)', 'false / true',
+                      public.anuncio_aceita_pedidos(v_item_b)::text || ' / ' || public.anuncio_aceita_pedidos(v_item_c)::text];
+    exception when others then
+      r := r || array['anon', 'Anúncio recebe pedidos? (de B, restrito / de C)', 'false / true', 'erro: ' || sqlerrm];
+    end;
+
+    begin
+      perform public.minha_restricao();
+      r := r || array['anon', 'Chamar minha_restricao', 'permission denied for function minha_restricao', 'chamou'];
+    exception when others then
+      r := r || array['anon', 'Chamar minha_restricao', 'permission denied for function minha_restricao', sqlerrm];
+    end;
+
+    reset role;
+
+    -- -------------------------------------------------------------- locatária A
+    perform pg_temp.teste_jwt(a_auth, a_email);
+    set role authenticated;
+
+    begin
+      v_j := public.minha_restricao();
+      r := r || array['locatária A', 'minha_restricao (restrito / reclamações / estornos / aluguéis / desde)',
+                      'true / a reclamação descumprida / nenhum / o aluguel dela / preenchido',
+                      (v_j ->> 'restrito')
+                      || ' / ' || case when v_j -> 'reclamacoes' = jsonb_build_array(v_ra)
+                                       then 'a reclamação descumprida' else (v_j -> 'reclamacoes')::text end
+                      || ' / ' || case when v_j -> 'estornos' = '[]'::jsonb then 'nenhum' else (v_j -> 'estornos')::text end
+                      || ' / ' || case when v_j -> 'alugueis' = jsonb_build_array(v_sol_ra)
+                                       then 'o aluguel dela' else (v_j -> 'alugueis')::text end
+                      || ' / ' || case when v_j ->> 'desde' is null then 'vazio' else 'preenchido' end];
+    exception when others then
+      r := r || array['locatária A', 'minha_restricao (restrito / reclamações / estornos / aluguéis / desde)',
+                      'true / a reclamação descumprida / nenhum / o aluguel dela / preenchido', 'erro: ' || sqlerrm];
+    end;
+
+    begin
+      v_prev := public.previa_contrato(v_item_c, v_ini, v_fim);
+      r := r || array['locatária A', 'Prévia do contrato no anúncio de C', m_restrita, 'mostrou o contrato'];
+    exception when others then
+      r := r || array['locatária A', 'Prévia do contrato no anúncio de C', m_restrita, sqlerrm];
+    end;
+
+    begin
+      insert into public.solicitacao_aluguel (iditem, idlocador, idlocatario, data_inicio_prevista,
+                                              data_fim_prevista, valor_total_previsto, status, hash_contrato_visto)
+      values (v_item_c, c_id, a_id, v_ini, v_fim, 75, 'pendente', v_hash_ac);
+      r := r || array['locatária A', 'Pedir aluguel no anúncio de C', m_restrita, 'pediu'];
+    exception when others then
+      r := r || array['locatária A', 'Pedir aluguel no anúncio de C', m_restrita, sqlerrm];
+    end;
+
+    begin
+      insert into public.item (nome, descricao, idcategoria, valor_aluguel_diario, idlocador, estado,
+                               valor_reposicao, aviso_sem_caucao_aceito_em, disponivel, exige_video)
+      values ('Anúncio teste restrição', 'teste', v_cat, 25, a_auth, 'Novo', 1500, now(), true, false);
+      r := r || array['locatária A', 'Anunciar', m_restrita, 'anunciou'];
+    exception when others then
+      r := r || array['locatária A', 'Anunciar', m_restrita, sqlerrm];
+    end;
+
+    begin
+      insert into public.mensagem (idsolicitacao, idremetente, conteudo)
+      values (v_sol_ra, a_id, 'Vou pagar por fora hoje.');
+      r := r || array['locatária A', 'Mandar mensagem no Chat do aluguel da dívida', 'enviou', 'enviou'];
+    exception when others then
+      r := r || array['locatária A', 'Mandar mensagem no Chat do aluguel da dívida', 'enviou', sqlerrm];
+    end;
+
+    reset role;
+
+    r := r || array['locatária A', 'Informar que pagou a indenização por fora, estando restrita', 'ok',
+      pg_temp.teste_rpc(a_auth, a_email, format('select public.oferecer_pagamento_por_fora(''reclamacao'', %s)', v_ra))];
+
+    -- -------------------------------------------------------------- terceira C
+    perform pg_temp.teste_jwt(c_auth, c_email);
+    set role authenticated;
+
+    begin
+      v_j := public.minha_restricao();
+      r := r || array['terceira C', 'minha_restricao (restrito / dívidas)', 'false / nenhuma',
+                      (v_j ->> 'restrito')
+                      || ' / ' || case when v_j -> 'reclamacoes' = '[]'::jsonb and v_j -> 'estornos' = '[]'::jsonb
+                                            and v_j -> 'alugueis' = '[]'::jsonb
+                                       then 'nenhuma' else v_j::text end];
+    exception when others then
+      r := r || array['terceira C', 'minha_restricao (restrito / dívidas)', 'false / nenhuma', 'erro: ' || sqlerrm];
+    end;
+
+    begin
+      r := r || array['terceira C', 'Anúncio recebe pedidos? (de B, restrito / de C)', 'false / true',
+                      public.anuncio_aceita_pedidos(v_item_b)::text || ' / ' || public.anuncio_aceita_pedidos(v_item_c)::text];
+    exception when others then
+      r := r || array['terceira C', 'Anúncio recebe pedidos? (de B, restrito / de C)', 'false / true', 'erro: ' || sqlerrm];
+    end;
+
+    begin
+      v_prev := public.previa_contrato(v_item_b, v_ini, v_fim);
+      r := r || array['terceira C', 'Prévia do contrato no anúncio de B', m_anuncio, 'mostrou o contrato'];
+    exception when others then
+      r := r || array['terceira C', 'Prévia do contrato no anúncio de B', m_anuncio, sqlerrm];
+    end;
+
+    begin
+      insert into public.solicitacao_aluguel (iditem, idlocador, idlocatario, data_inicio_prevista,
+                                              data_fim_prevista, valor_total_previsto, status, hash_contrato_visto)
+      values (v_item_b, b_id, c_id, v_ini, v_fim, 75, 'pendente', v_hash_cb);
+      r := r || array['terceira C', 'Pedir aluguel no anúncio de B', m_anuncio, 'pediu'];
+    exception when others then
+      r := r || array['terceira C', 'Pedir aluguel no anúncio de B', m_anuncio, sqlerrm];
+    end;
+
+    -- Controle: sem restrição, o gatilho deixa anunciar (desfeito).
+    begin
+      insert into public.item (nome, descricao, idcategoria, valor_aluguel_diario, idlocador, estado,
+                               valor_reposicao, aviso_sem_caucao_aceito_em, disponivel, exige_video)
+      values ('Anúncio teste restrição', 'teste', v_cat, 25, c_auth, 'Novo', 1500, now(), true, false);
+      raise exception using errcode = 'P0001', message = 'passou da restrição';
+    exception when others then
+      r := r || array['terceira C', 'Anunciar sem restrição (desfeito)', 'passou da restrição',
+                      case when sqlerrm = m_restrita then sqlerrm else 'passou da restrição' end];
+    end;
+
+    reset role;
+
+    -- -------------------------------------------------------------- locador B
+    perform pg_temp.teste_jwt(b_auth, b_email);
+    set role authenticated;
+
+    begin
+      v_j := public.minha_restricao();
+      r := r || array['locador B', 'minha_restricao (restrito / reclamações / estornos)', 'true / nenhuma / o estorno descumprido',
+                      (v_j ->> 'restrito')
+                      || ' / ' || case when v_j -> 'reclamacoes' = '[]'::jsonb then 'nenhuma' else (v_j -> 'reclamacoes')::text end
+                      || ' / ' || case when v_j -> 'estornos' = jsonb_build_array(v_e)
+                                       then 'o estorno descumprido' else (v_j -> 'estornos')::text end];
+    exception when others then
+      r := r || array['locador B', 'minha_restricao (restrito / reclamações / estornos)', 'true / nenhuma / o estorno descumprido',
+                      'erro: ' || sqlerrm];
+    end;
+
+    begin
+      update public.solicitacao_aluguel set status = 'aguardando_pagamento' where idsolicitacao = v_pend;
+      r := r || array['locador B', 'Aceitar o pedido de C', m_restrita, case when found then 'aceitou' else 'nada mudou' end];
+    exception when others then
+      r := r || array['locador B', 'Aceitar o pedido de C', m_restrita, sqlerrm];
+    end;
+
+    begin
+      update public.solicitacao_aluguel set status = 'rejeitado' where idsolicitacao = v_pend;
+      raise exception using errcode = 'P0001', message = case when found then 'rejeitou' else 'nada mudou' end;
+    exception when others then
+      r := r || array['locador B', 'Rejeitar o pedido de C (desfeito)', 'rejeitou', sqlerrm];
+    end;
+
+    begin
+      insert into public.item (nome, descricao, idcategoria, valor_aluguel_diario, idlocador, estado,
+                               valor_reposicao, aviso_sem_caucao_aceito_em, disponivel, exige_video)
+      values ('Anúncio teste restrição', 'teste', v_cat, 25, b_auth, 'Novo', 1500, now(), true, false);
+      r := r || array['locador B', 'Anunciar', m_restrita, 'anunciou'];
+    exception when others then
+      r := r || array['locador B', 'Anunciar', m_restrita, sqlerrm];
+    end;
+
+    begin
+      update public.users set restricao_removida_em = now() where id = b_id;
+      r := r || array['locador B', 'Gravar a própria restricao_removida_em', m_restricao, 'gravou'];
+    exception when others then
+      r := r || array['locador B', 'Gravar a própria restricao_removida_em', m_restricao, sqlerrm];
+    end;
+
+    reset role;
+
+    r := r || array['locador B', 'Tentar o estorno de novo, estando restrito', 'ok',
+      pg_temp.teste_rpc(b_auth, b_email, format('select public.tentar_estorno_de_novo(''estorno_automatico'', %s)', v_e))];
+    r := r || array['locador B', 'Confirmar o pagamento por fora de A, estando restrito', 'ok',
+      pg_temp.teste_rpc(b_auth, b_email, format('select public.confirmar_recebimento_por_fora(''reclamacao'', %s)', v_ra))];
+
+    -- -------------------------------------------------------------- quitação
+    r := r || array['servidor', 'Quitação por fora (reclamação / conta de A / aviso de restrição removida)',
+                    'quitada / livre / 1',
+                    (select case when rc.quitado_em is null then 'sem quitação' else 'quitada' end
+                     from public.reclamacao rc where rc.idreclamacao = v_ra)
+                    || ' / ' || pg_temp.teste_restricao(a_id)
+                    || ' / ' || (select count(*) from public.notificacoes_app n
+                                 where n.idusuario = a_id and n.tipo = 'restricao_removida')::text];
+    r := r || array['locatária A', 'Prévia do contrato no anúncio de C depois de quitar', 'mostrou o contrato',
+      pg_temp.teste_rpc(a_auth, a_email, format(
+        'select case when public.previa_contrato(%s, %L, %L) ? ''hash'' then ''mostrou o contrato'' else ''sem hash'' end',
+        v_item_c, v_ini, v_fim))];
+    r := r || array['servidor', 'Conta de B com o estorno ainda em aberto (conta / estorno)', 'restrita / pendente',
+                    pg_temp.teste_restricao(b_id)
+                    || ' / ' || (select e.status from public.estorno_automatico e where e.id = v_e)];
+
+    -- ------------------------------------------- remoção pelo administrador
+    r := r || array['terceira C (sem ser administradora)', 'Tirar a restrição de B', m_admin,
+      pg_temp.teste_rpc(c_auth, c_email, format('select public.admin_remover_restricao(%s, %L)', b_id, m_motivo_rem))];
+    r := r || array['anon', 'Pode chamar admin_remover_restricao', 'false',
+                    has_function_privilege('anon', 'public.admin_remover_restricao(bigint, text)', 'execute')::text];
+
+    perform pg_temp.teste_jwt(c_auth, c_email, true);
+    set role authenticated;
+
+    begin
+      perform public.admin_remover_restricao(b_id, '   ');
+      r := r || array['administrador (simulado em C)', 'Tirar a restrição sem motivo', m_motivo, 'tirou'];
+    exception when others then
+      r := r || array['administrador (simulado em C)', 'Tirar a restrição sem motivo', m_motivo, sqlerrm];
+    end;
+
+    begin
+      perform public.admin_remover_restricao(b_id, repeat('x', 501));
+      r := r || array['administrador (simulado em C)', 'Tirar a restrição com motivo de 501 caracteres', m_motivo_longo, 'tirou'];
+    exception when others then
+      r := r || array['administrador (simulado em C)', 'Tirar a restrição com motivo de 501 caracteres', m_motivo_longo, sqlerrm];
+    end;
+
+    begin
+      perform public.admin_remover_restricao(c_id, m_motivo_rem);
+      r := r || array['administrador (simulado em C)', 'Tirar a restrição da própria conta', m_propria, 'tirou'];
+    exception when others then
+      r := r || array['administrador (simulado em C)', 'Tirar a restrição da própria conta', m_propria, sqlerrm];
+    end;
+
+    begin
+      perform public.admin_remover_restricao(a_id, m_motivo_rem);
+      r := r || array['administrador (simulado em C)', 'Tirar a restrição de A, que já quitou', m_nao_restrita, 'tirou'];
+    exception when others then
+      r := r || array['administrador (simulado em C)', 'Tirar a restrição de A, que já quitou', m_nao_restrita, sqlerrm];
+    end;
+
+    begin
+      perform public.admin_remover_restricao(b_id, '  ' || m_motivo_rem || '  ');
+      r := r || array['administrador (simulado em C)', 'Tirar a restrição de B com motivo', 'ok', 'ok'];
+    exception when others then
+      r := r || array['administrador (simulado em C)', 'Tirar a restrição de B com motivo', 'ok', sqlerrm];
+    end;
+
+    reset role;
+    perform pg_temp.teste_jwt(null, null);
+
+    r := r || array['servidor', 'Depois da remoção (conta de B / hora da remoção / estorno / aviso / auditoria)',
+                    'livre / gravada / pendente sem quitação / 1 / 1',
+                    pg_temp.teste_restricao(b_id)
+                    || ' / ' || (select case when u.restricao_removida_em is null then 'sem hora' else 'gravada' end
+                                 from public.users u where u.id = b_id)
+                    || ' / ' || (select e.status || case when e.quitado_em is null then ' sem quitação' else ' quitado' end
+                                 from public.estorno_automatico e where e.id = v_e)
+                    || ' / ' || (select count(*) from public.notificacoes_app n
+                                 where n.idusuario = b_id and n.tipo = 'restricao_removida'
+                                   and n.mensagem like 'Um administrador tirou a restrição%')::text
+                    || ' / ' || (select count(*) from public.admin_audit_logs l
+                                 where l.acao = 'remove_restricao' and l.alvo = 'Usuário #' || b_id
+                                   and l.detalhes = m_motivo_rem)::text];
+
+    perform pg_temp.teste_jwt(b_auth, b_email);
+    set role authenticated;
+    begin
+      update public.solicitacao_aluguel set status = 'aguardando_pagamento' where idsolicitacao = v_pend;
+      raise exception using errcode = 'P0001', message = 'passou da restrição';
+    exception when others then
+      r := r || array['locador B', 'Aceitar o pedido de C depois da remoção (desfeito)', 'passou da restrição',
+                      case when sqlerrm = m_restrita then sqlerrm else 'passou da restrição' end];
+    end;
+    reset role;
+
+    r := r || array['terceira C', 'Depois da remoção: prévia no anúncio de B / anúncio recebe pedidos', 'mostrou o contrato / true',
+      pg_temp.teste_rpc(c_auth, c_email, format(
+        'select case when public.previa_contrato(%s, %L, %L) ? ''hash'' then ''mostrou o contrato'' else ''sem hash'' end'
+        || ' || '' / '' || public.anuncio_aceita_pedidos(%s)::text',
+        v_item_b, v_ini, v_fim, v_item_b))];
+
+    -- O estorno antigo falha de novo e a restrição é reavaliada: a dívida de
+    -- antes da remoção não restringe.
+    perform public.registrar_resultado_estorno_server('estorno_automatico', v_e, false, false, 'erro');
+    perform privado.atualizar_restricao(b_id);
+    r := r || array['servidor', 'Estorno antigo falha de novo e a restrição é reavaliada (estorno / conta de B)',
+                    'descumprido / livre',
+                    (select e.status from public.estorno_automatico e where e.id = v_e)
+                    || ' / ' || pg_temp.teste_restricao(b_id)];
+    r := r || array['locador B', 'minha_restricao depois da remoção (restrito / estornos)', 'false / nenhum',
+      pg_temp.teste_rpc(b_auth, b_email,
+        'select (public.minha_restricao() ->> ''restrito'') || '' / '' || case when public.minha_restricao() -> ''estornos'' = ''[]''::jsonb then ''nenhum'' else (public.minha_restricao() -> ''estornos'')::text end')];
+
+    -- Viagem no tempo (o script roda numa transação só, com now() fixo): a
+    -- remoção foi há 1 hora e o estorno antigo foi descumprido há 2.
+    update public.users set restricao_removida_em = now() - interval '1 hour' where id = b_id;
+    update public.estorno_automatico set descumprido_em = now() - interval '2 hours' where id = v_e;
+    perform privado.atualizar_restricao(b_id);
+    r := r || array['servidor', 'Dívida descumprida antes da remoção não restringe', 'livre',
+                    pg_temp.teste_restricao(b_id)];
+
+    -- Descumprimento novo, depois da remoção: restringe de novo.
+    v_sol2 := pg_temp.teste_aluguel(b_auth, b_id, a_id, 'aprovado');
+    perform pg_temp.teste_transacao(v_sol2, 'pago', pg_temp.teste_pid(v_sol2, 1));
+    v_e2 := public.registrar_falha_estorno_server(v_sol2, pg_temp.teste_pid(v_sol2, 1), 'desistencia', 'conta_mp_revogada');
+    update public.estorno_automatico set prazo_em = now() - interval '1 minute' where id = v_e2;
+    perform public.marcar_descumprido_server('estorno_automatico', v_e2);
+    r := r || array['servidor', 'Descumprimento depois da remoção (conta de B / dívidas que restringem / avisos de conta restrita)',
+                    'restrita / só o estorno novo / 2',
+                    pg_temp.teste_restricao(b_id)
+                    || ' / ' || coalesce((select case when array_agg(d.id order by d.id) = array[v_e2] then 'só o estorno novo'
+                                                       else array_agg(d.id order by d.id)::text end
+                                          from privado.dividas_que_restringem(b_id) d), 'nenhuma')
+                    || ' / ' || (select count(*) from public.notificacoes_app n
+                                 where n.idusuario = b_id and n.tipo = 'restricao_aplicada')::text];
+
+    r := r || array['script', 'Seção 5 executada até o fim', 'ok', 'ok'];
+    raise exception using errcode = 'P0001', message = 'fim';
+  exception
+    when sqlstate 'P0001' then
+      if sqlerrm <> 'fim' then
+        r := r || array['script', 'Seção 5 executada até o fim', 'ok', 'erro: ' || sqlerrm];
+      end if;
+    when others then
+      r := r || array['script', 'Seção 5 executada até o fim', 'ok', 'erro: ' || sqlstate || ': ' || sqlerrm];
+  end;
+
+  reset role;
+  perform set_config('request.jwt.claims', '', false);
+  perform set_config('request.jwt.claim.sub', '', false);
+
+  for i in 1 .. coalesce(array_length(r, 1), 0) / 4 loop
+    insert into resultado_reclamacao values (
+      500 + i, '5. Restrição da conta',
+      r[(i - 1) * 4 + 1], r[(i - 1) * 4 + 2], r[(i - 1) * 4 + 3], r[(i - 1) * 4 + 4],
+      case when r[(i - 1) * 4 + 3] = r[(i - 1) * 4 + 4] then 'OK' else 'FALHOU' end
+    );
+  end loop;
+exception when others then
+  reset role;
+  raise;
+end $$;
+
+-- ============================================================================
 -- resultado
 -- ============================================================================
 reset role;
@@ -2358,7 +2778,8 @@ reset role;
 -- Seção que não chegou a gravar a linha final aparece como ausente.
 insert into resultado_reclamacao
 select s.n * 100 + 99, s.secao, 'script', 'Seção ' || s.n || ' executada até o fim', 'ok', 'ausente', 'FALHOU'
-from (values (1, '1. Base da reclamação'), (2, '2. Rito da reclamação'), (3, '3. Dinheiro do acordo'), (4, '4. Prazos e guarda')) as s(n, secao)
+from (values (1, '1. Base da reclamação'), (2, '2. Rito da reclamação'), (3, '3. Dinheiro do acordo'), (4, '4. Prazos e guarda'),
+             (5, '5. Restrição da conta')) as s(n, secao)
 where not exists (
   select 1 from resultado_reclamacao x
   where x.secao = s.secao and x.teste = 'Seção ' || s.n || ' executada até o fim'
