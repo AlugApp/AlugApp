@@ -168,6 +168,7 @@ export const NOTIFICACAO_VISUAL_CONFIG: Record<string, NotificacaoVisualConfig> 
   estorno_automatico_falhou: visual('red', 'Estorno falhou', 'warning'),
   restricao_aplicada: visual('red', 'Conta restrita', 'warning'),
   restricao_removida: visual('green', 'Restrição removida', 'success'),
+  pedido_locador_indisponivel: visual('amber', 'Pedido parado', 'warning'),
   // ── Avisos de prazo (sem categoria: sempre aparecem) ──
   prazo_reclamacao_24h: visual('amber', 'Prazo', 'warning'),
   prazo_reclamacao_vencido: visual('red', 'Prazo vencido', 'warning'),

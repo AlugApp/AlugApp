@@ -63,6 +63,8 @@ const TIPOS_PEDIDO = new Set([
   'reclamacao_aberta', 'reclamacao_proposta', 'reclamacao_acordo', 'reclamacao_sem_acordo',
   'reclamacao_devolucao_registrada', 'reclamacao_devolucao_contestada', 'reclamacao_pausada', 'reclamacao_retomada',
   'recebimento_confirmado_automatico', 'aluguel_concluido_automatico',
+  // Restrição (Entrega 3): o locador do pedido pendente ficou restrito.
+  'pedido_locador_indisponivel',
 ]);
 
 /**

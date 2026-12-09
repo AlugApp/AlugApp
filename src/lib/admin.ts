@@ -509,8 +509,8 @@ export async function decidirDenunciaAvaliacao(
 
 /**
  * Tira a restrição pela RPC auditada admin_remover_restricao. As dívidas da
- * pessoa continuam abertas (quitáveis no Chat), mas as de antes da remoção não
- * restringem de novo; um descumprimento novo restringe.
+ * pessoa continuam abertas (quitáveis no Chat), mas as dívidas dispensadas na
+ * remoção não restringem de novo; um descumprimento novo restringe.
  */
 export async function removerRestricao(
   idusuario: number,
