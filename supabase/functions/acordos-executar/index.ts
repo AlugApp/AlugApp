@@ -10,9 +10,11 @@ import {
   processPaymentViaRpc,
 } from "../_shared/mp.ts";
 import {
+  classificarFalhaConta,
   decidirAcordoVencido,
   erroEstornoEhTecnico,
   estornoConfirmadoNoMp,
+  estornoHttpIndefinido,
 } from "../_shared/acordo_regras.ts";
 
 // Executa o dinheiro dos acordos e dos estornos automáticos (só o servidor; nenhum
@@ -27,8 +29,6 @@ import {
 
 const LIMITE_POR_EXECUCAO = 20;
 const MP_API = "https://api.mercadopago.com";
-// Conta do locador que o app não consegue usar (causa técnica, libera o "por fora").
-const MOTIVOS_SEM_CONTA = new Set(["locador_sem_mp", "token_revogado", "token_expirado"]);
 const STATUS_DISPUTA = new Set(["in_mediation", "charged_back"]);
 const STATUS_PENDENTE = new Set(["pending", "in_process", "authorized", "in_mediation"]);
 
@@ -131,7 +131,8 @@ async function pedirEstorno(
       10000,
     );
     if (res.ok) return { resultado: "ok" };
-    if (res.status >= 500) return { resultado: "indefinido" };
+    // 408, 409, 429 e 5xx não dizem se o estorno saiu: não são recusa.
+    if (estornoHttpIndefinido(res.status)) return { resultado: "indefinido" };
     const errBody = (await res.json().catch(() => ({}))) as Record<string, unknown>;
     return { resultado: "recusado", httpStatus: res.status, mensagem: resumoErroMp(errBody, res.status) };
   } catch {
@@ -296,10 +297,22 @@ async function executarEstornos(service: SupabaseClient) {
 
       const cred = await obterAccessTokenLocador(service, Number(l.idlocador));
       if (!cred.ok || !cred.accessToken) {
-        const semConta = MOTIVOS_SEM_CONTA.has(String(cred.motivo ?? ""));
+        const falhaConta = classificarFalhaConta(cred.motivo);
+        if (falhaConta === "indefinido") {
+          // Erro ao ler a conta no banco: nada é registrado; a próxima execução tenta.
+          c.indefinidos++;
+          continue;
+        }
         // Conta desconectada/revogada: causa técnica (por fora já). Falha ao renovar o
         // token no Mercado Pago: conta como tentativa comum.
-        await registrarResultado(service, tipo, id, false, semConta, `conta_mp_${cred.motivo ?? "indisponivel"}`);
+        await registrarResultado(
+          service,
+          tipo,
+          id,
+          false,
+          falhaConta === "sem_conta",
+          `conta_mp_${cred.motivo ?? "indisponivel"}`,
+        );
         c.falhas++;
         continue;
       }
@@ -456,9 +469,9 @@ async function verificarIndenizacao(
 ): Promise<"cumprido" | "aguardar" | "descumprido" | "sem_consulta"> {
   const cred = await obterAccessTokenLocador(service, Number(l.idlocador));
   if (!cred.ok || !cred.accessToken) {
-    if (MOTIVOS_SEM_CONTA.has(String(cred.motivo ?? ""))) {
+    if (classificarFalhaConta(cred.motivo) === "sem_conta") {
       // Sem a conta do locador o app não consulta nem recebe: libera o "por fora".
-      // Ninguém fica restrito por limite técnico.
+      // Ninguém fica restrito por limite técnico. Erro ao ler o banco não libera.
       const { error } = await service.rpc("liberar_por_fora_server", { p_idreclamacao: l.id });
       if (error) console.error("acordos-executar: liberar_por_fora_server falhou", l.id, error.code);
     }

@@ -9,6 +9,7 @@ import {
   obterAccessTokenLocador,
 } from "../_shared/mp.ts";
 import { usuarioDaRequisicao } from "../_shared/auth.ts";
+import { classificarFalhaConta } from "../_shared/acordo_regras.ts";
 
 // Pagamento do acordo de uma reclamação aberta pelo locador: o locatário paga o valor
 // acordado mais a tarifa do meio de pagamento, direto na conta Mercado Pago do locador
@@ -16,8 +17,6 @@ import { usuarioDaRequisicao } from "../_shared/auth.ts";
 // quitação de um acordo descumprido ("Quitar agora"). O valor nunca vem do cliente.
 
 const METODOS_ACEITOS = new Set(["pix", "cartao_credito"]);
-// Conta do locador que o app não consegue usar: o "pagar por fora" é liberado.
-const MOTIVOS_SEM_CONTA = new Set(["locador_sem_mp", "token_revogado", "token_expirado"]);
 
 /** Mesmo critério das outras funções: erro de regra do banco volta com a mensagem dele. */
 function ehErroDeRegra(code: string | undefined): boolean {
@@ -123,8 +122,9 @@ Deno.serve(async (req) => {
     // O dinheiro cai direto na conta do locador: precisa do token OAuth dele.
     const credLocador = await obterAccessTokenLocador(service, Number(sol.idlocador));
     if (!credLocador.ok || !credLocador.accessToken) {
-      if (!MOTIVOS_SEM_CONTA.has(String(credLocador.motivo ?? ""))) {
-        // Falha passageira ao renovar o token no Mercado Pago: não libera o "por fora".
+      if (classificarFalhaConta(credLocador.motivo) !== "sem_conta") {
+        // Falha passageira ao renovar o token no Mercado Pago ou ao ler a conta no banco
+        // (erro_leitura): não libera o "por fora".
         return jsonResponse(
           { error: "Não foi possível falar com o Mercado Pago agora. Tente de novo em alguns minutos." },
           503,

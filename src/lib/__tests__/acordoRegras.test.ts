@@ -1,9 +1,11 @@
 // Módulo puro das Edge Functions do acordo (sem imports do Deno): é a regra que move dinheiro.
 import {
+  classificarFalhaConta,
   decidirAcordoVencido,
   ehReferenciaIndenizacao,
   erroEstornoEhTecnico,
   estornoConfirmadoNoMp,
+  estornoHttpIndefinido,
   idReclamacaoDaReferencia,
 } from '../../../supabase/functions/_shared/acordo_regras';
 
@@ -39,6 +41,15 @@ describe('Regras do dinheiro do acordo nas Edge Functions', () => {
     // Valor inválido nunca confirma estorno.
     expect(estornoConfirmadoNoMp(5000, 1000, 0)).toBe(false);
     expect(estornoConfirmadoNoMp(Number.NaN, 0, 4000)).toBe(false);
+
+    // Resposta que não diz se o estorno saiu: não é recusa (nada é registrado como falha).
+    for (const s of [0, 408, 409, 429, 500, 502, 503]) {
+      expect(estornoHttpIndefinido(s)).toBe(true);
+    }
+    for (const s of [400, 401, 403, 404, 422]) {
+      expect(estornoHttpIndefinido(s)).toBe(false);
+    }
+    expect(estornoHttpIndefinido(Number.NaN)).toBe(true);
   });
 
   test('[AUT-211] acordo vencido só é descumprido sem pagamento no MP', () => {
@@ -54,5 +65,13 @@ describe('Regras do dinheiro do acordo nas Edge Functions', () => {
     expect(decidirAcordoVencido({ pagamentoAprovadoEncontrado: false, pagamentoPendenteEncontrado: false })).toBe(
       'descumprido'
     );
+
+    // Erro ao ler a conta do locador no banco não é "locador sem conta": não libera o por fora.
+    expect(classificarFalhaConta('erro_leitura')).toBe('indefinido');
+    for (const m of ['locador_sem_mp', 'token_revogado', 'token_expirado']) {
+      expect(classificarFalhaConta(m)).toBe('sem_conta');
+    }
+    expect(classificarFalhaConta('falha_refresh_oauth')).toBe('tentativa');
+    expect(classificarFalhaConta(undefined)).toBe('tentativa');
   });
 });

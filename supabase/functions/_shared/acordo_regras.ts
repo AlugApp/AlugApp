@@ -33,6 +33,37 @@ export function erroEstornoEhTecnico(httpStatus: number, mensagem: string): bool
   return m.includes("expired") || m.includes("deadline") || m.includes("not allowed");
 }
 
+/**
+ * Resposta do Mercado Pago a um pedido de estorno que não diz se ele saiu: sem
+ * resposta (0), 408 (tempo esgotado), 409 (conflito, como outro estorno do mesmo
+ * pagamento ainda em processamento), 429 (limite de requisições) e 5xx. Não é
+ * recusa: nada é registrado como falha e a próxima execução confere e repete com a
+ * mesma chave de idempotência.
+ */
+export function estornoHttpIndefinido(httpStatus: number): boolean {
+  const s = Number(httpStatus);
+  if (!Number.isFinite(s)) return true;
+  return s === 0 || s === 408 || s === 409 || s === 429 || s >= 500;
+}
+
+export type FalhaContaLocador = "sem_conta" | "indefinido" | "tentativa";
+
+/**
+ * Por que o token do locador não veio (motivo de `obterAccessTokenLocador`):
+ * - sem_conta: conta desconectada, revogada ou com o token vencido (causa técnica:
+ *   o "pagar por fora" é liberado);
+ * - indefinido: erro ao ler a credencial no banco (`erro_leitura`): nada é
+ *   registrado, nem falha nem por fora; a próxima execução tenta de novo;
+ * - tentativa: outra falha (renovar o token no Mercado Pago), que conta como uma
+ *   tentativa comum.
+ */
+export function classificarFalhaConta(motivo: string | null | undefined): FalhaContaLocador {
+  const m = String(motivo ?? "");
+  if (m === "locador_sem_mp" || m === "token_revogado" || m === "token_expirado") return "sem_conta";
+  if (m === "erro_leitura") return "indefinido";
+  return "tentativa";
+}
+
 export type DecisaoAcordoVencido = "cumprido" | "aguardar" | "descumprido";
 
 /**

@@ -92,9 +92,12 @@ Deno.serve(async (req) => {
     }
   }
 
-  const indenizacoes = await reconciliarIndenizacoes(supabase);
+  // Expira os pagamentos pendentes antes das indenizações: elas consultam o Mercado
+  // Pago uma a uma e podem demorar; a expiração não pode ficar para trás.
+  const { data: expirados, error: expErr } = await supabase.rpc("mp_expirar_pagamentos_pendentes");
+  if (expErr) console.error("mp-reconcile: mp_expirar_pagamentos_pendentes falhou", expErr.code);
 
-  const { data: expirados } = await supabase.rpc("mp_expirar_pagamentos_pendentes");
+  const indenizacoes = await reconciliarIndenizacoes(supabase);
 
   return jsonResponse({
     ok: true,
@@ -106,12 +109,17 @@ Deno.serve(async (req) => {
   });
 });
 
+// Indenizações conferidas por execução (cada uma é uma busca no Mercado Pago).
+const LIMITE_INDENIZACOES = 20;
+
 /**
  * Indenizações de acordo ainda não pagas (reclamação aberta pelo locador, aguardando
- * pagamento, pausada ou descumprida sem quitação) que já têm checkout criado: busca
- * `ind-<id>` no Mercado Pago com o token do locador e processa os achados pelo mesmo
- * caminho idempotente do webhook. Qualquer erro aqui (inclusive tabelas da reclamação
- * ainda não criadas) não atrapalha a reconciliação dos aluguéis.
+ * pagamento, pausada ou descumprida sem quitação) que já têm checkout criado e nenhum
+ * pagamento aprovado registrado: busca `ind-<id>` no Mercado Pago com o token do
+ * locador e processa os achados pelo mesmo caminho idempotente do webhook. Vão
+ * primeiro as de checkout mais recente, no máximo LIMITE_INDENIZACOES por execução.
+ * Qualquer erro aqui (inclusive tabelas da reclamação ainda não criadas) não atrapalha
+ * a reconciliação dos aluguéis.
  */
 async function reconciliarIndenizacoes(
   supabase: SupabaseClient,
@@ -125,7 +133,8 @@ async function reconciliarIndenizacoes(
       .eq("aberta_por", "locador")
       .in("status", ["aguardando_pagamento", "pausada_mp", "acordo_descumprido"])
       .is("quitado_em", null)
-      .limit(50);
+      .order("idreclamacao", { ascending: false })
+      .limit(500);
     if (recErr || !recs || recs.length === 0) {
       if (recErr) console.error("mp-reconcile: leitura das reclamações falhou", recErr.code);
       return { verificadas, reconciliadas };
@@ -134,15 +143,28 @@ async function reconciliarIndenizacoes(
     const ids = recs.map((r) => Number(r.idreclamacao));
     const { data: checkouts, error: pgErr } = await supabase
       .from("reclamacao_pagamento")
-      .select("idreclamacao")
+      .select("idreclamacao, status, criado_em")
       .eq("tipo", "indenizacao")
       .in("idreclamacao", ids);
     if (pgErr) {
       console.error("mp-reconcile: leitura das indenizações falhou", pgErr.code);
       return { verificadas, reconciliadas };
     }
-    const comCheckout = new Set((checkouts ?? []).map((p) => Number(p.idreclamacao)));
-    const alvo = recs.filter((r) => comCheckout.has(Number(r.idreclamacao)));
+    // Último checkout de cada reclamação; a que já tem pagamento aprovado registrado
+    // não é buscada de novo (o webhook já passou por ela).
+    const ultimoCheckout = new Map<number, number>();
+    const comAprovado = new Set<number>();
+    for (const p of checkouts ?? []) {
+      const idRec = Number(p.idreclamacao);
+      if (String(p.status ?? "").toLowerCase() === "approved") comAprovado.add(idRec);
+      const quando = new Date(String(p.criado_em ?? "")).getTime();
+      const t = Number.isFinite(quando) ? quando : 0;
+      if (!ultimoCheckout.has(idRec) || t > (ultimoCheckout.get(idRec) ?? 0)) ultimoCheckout.set(idRec, t);
+    }
+    const alvo = recs
+      .filter((r) => ultimoCheckout.has(Number(r.idreclamacao)) && !comAprovado.has(Number(r.idreclamacao)))
+      .sort((a, b) => (ultimoCheckout.get(Number(b.idreclamacao)) ?? 0) - (ultimoCheckout.get(Number(a.idreclamacao)) ?? 0))
+      .slice(0, LIMITE_INDENIZACOES);
     if (alvo.length === 0) return { verificadas, reconciliadas };
 
     const { data: sols, error: solErr } = await supabase

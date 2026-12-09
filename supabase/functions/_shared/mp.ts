@@ -309,7 +309,37 @@ export function resolveSafeOAuthReturnBase(requestedOrigin?: unknown): string {
   return base;
 }
 
-/** Obtém e renova automaticamente (via refresh_token) o token OAuth do locador no Vault. */
+type CredencialLocador = {
+  external_account_id: string;
+  access_token: string | null;
+  refresh_token: string | null;
+  token_expira_em: string | null;
+  status: string;
+};
+
+/** Lê a credencial do locador no Vault. `erro`: o banco não respondeu (não é "sem conta"). */
+async function lerCredencialLocador(
+  supabase: SupabaseClient,
+  idLocador: number,
+): Promise<{ erro: boolean; cred: CredencialLocador | null }> {
+  const { data: rows, error } = await supabase.rpc("mp_obter_credencial_recebedor_server", {
+    p_idusuario: idLocador,
+    p_gateway: "mercadopago",
+  });
+  if (error) {
+    console.error("obterAccessTokenLocador: leitura da credencial falhou", error.code);
+    return { erro: true, cred: null };
+  }
+  if (!Array.isArray(rows) || rows.length === 0) return { erro: false, cred: null };
+  return { erro: false, cred: rows[0] as CredencialLocador };
+}
+
+/**
+ * Obtém e renova automaticamente (via refresh_token) o token OAuth do locador no Vault.
+ * `motivo` quando não há token: `locador_sem_mp`, `token_revogado`, `token_expirado`
+ * (sem conta), `falha_refresh_oauth` (renovação falhou) ou `erro_leitura` (o banco não
+ * respondeu; quem chama trata como indefinido). Ver `classificarFalhaConta`.
+ */
 export async function obterAccessTokenLocador(
   supabase: SupabaseClient,
   idLocador: number,
@@ -319,22 +349,16 @@ export async function obterAccessTokenLocador(
   externalAccountId?: string;
   motivo?: string;
 }> {
-  const { data: rows, error } = await supabase.rpc("mp_obter_credencial_recebedor_server", {
-    p_idusuario: idLocador,
-    p_gateway: "mercadopago",
-  });
-
-  if (error || !Array.isArray(rows) || rows.length === 0) {
+  const lida = await lerCredencialLocador(supabase, idLocador);
+  if (lida.erro) {
+    // Erro ao ler o banco não é "locador sem conta": quem chama não libera o "por fora"
+    // nem registra falha (motivo erro_leitura); tenta de novo depois.
+    return { ok: false, motivo: "erro_leitura" };
+  }
+  const cred = lida.cred;
+  if (!cred) {
     return { ok: false, motivo: "locador_sem_mp" };
   }
-
-  const cred = rows[0] as {
-    external_account_id: string;
-    access_token: string | null;
-    refresh_token: string | null;
-    token_expira_em: string | null;
-    status: string;
-  };
 
   if (cred.status !== "ativa" || !cred.access_token) {
     return { ok: false, motivo: cred.status === "revogada" ? "token_revogado" : "locador_sem_mp" };
@@ -359,23 +383,46 @@ export async function obterAccessTokenLocador(
       : { ok: false, motivo: "token_expirado" };
   }
 
-  const refreshRes = await fetchWithTimeout(
-    "https://api.mercadopago.com/oauth/token",
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        client_id: clientId,
-        client_secret: clientSecret,
-        grant_type: "refresh_token",
-        refresh_token: cred.refresh_token,
-      }),
-    },
-    6000,
-  );
+  let refreshRes: Response;
+  try {
+    refreshRes = await fetchWithTimeout(
+      "https://api.mercadopago.com/oauth/token",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          client_id: clientId,
+          client_secret: clientSecret,
+          grant_type: "refresh_token",
+          refresh_token: cred.refresh_token,
+        }),
+      },
+      6000,
+    );
+  } catch {
+    // Sem resposta do Mercado Pago: segue com o token atual enquanto ele vale.
+    return expiraMs > Date.now()
+      ? { ok: true, accessToken: cred.access_token, externalAccountId: cred.external_account_id }
+      : { ok: false, motivo: "falha_refresh_oauth" };
+  }
 
   if (!refreshRes.ok) {
     if (refreshRes.status === 400 || refreshRes.status === 401) {
+      // Antes de marcar a conta como revogada, relê a credencial: outra execução pode
+      // ter renovado o token ao mesmo tempo (o refresh_token antigo deixa de valer) ou
+      // o locador pode ter reconectado a conta.
+      const relida = await lerCredencialLocador(supabase, idLocador);
+      if (relida.erro) return { ok: false, motivo: "erro_leitura" };
+      const atual = relida.cred;
+      if (!atual || atual.status !== "ativa" || !atual.access_token) {
+        return { ok: false, motivo: atual?.status === "revogada" ? "token_revogado" : "locador_sem_mp" };
+      }
+      if (atual.access_token !== cred.access_token || atual.refresh_token !== cred.refresh_token) {
+        const atualExpiraMs = atual.token_expira_em ? new Date(atual.token_expira_em).getTime() : Infinity;
+        return atualExpiraMs > Date.now()
+          ? { ok: true, accessToken: atual.access_token, externalAccountId: atual.external_account_id }
+          : { ok: false, motivo: "falha_refresh_oauth" };
+      }
       await supabase.rpc("mp_marcar_status_recebedor_server", {
         p_idusuario: idLocador,
         p_gateway: "mercadopago",

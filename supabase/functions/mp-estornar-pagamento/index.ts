@@ -8,6 +8,7 @@ import {
   processOrderViaRpc,
   processPaymentViaRpc,
 } from "../_shared/mp.ts";
+import { classificarFalhaConta, estornoHttpIndefinido } from "../_shared/acordo_regras.ts";
 
 // Desistência cujo estorno falhou na conta do locador: o cancelamento fica travado, o
 // Admin vê o alerta (só leitura; ele não estorna) e o estorno vira um estorno
@@ -248,6 +249,14 @@ Deno.serve(async (req) => {
     } else {
       // Pagamento Split Marketplace: exige token OAuth do locador para estornar direto da carteira dele + marketplace_fee
       const credLocador = await obterAccessTokenLocador(service, Number(sol.idlocador));
+      if (!credLocador.ok && classificarFalhaConta(credLocador.motivo) === "indefinido") {
+        // Erro ao ler a conta do locador no banco: não é falha do estorno (nada é
+        // registrado nem liberado); o pedido continua como estava.
+        return jsonResponse(
+          { error: "Não foi possível conferir a conta do locador agora. Tente de novo em alguns minutos." },
+          503,
+        );
+      }
       const tokenEstorno =
         credLocador.ok && credLocador.accessToken
           ? credLocador.accessToken
@@ -281,6 +290,14 @@ Deno.serve(async (req) => {
 
       if (!refundRes.ok) {
         console.error("mp-estornar-pagamento: estorno do payment falhou", refundRes.status);
+        if (estornoHttpIndefinido(refundRes.status)) {
+          // 408, 409, 429 e 5xx não dizem se o estorno saiu: não registra falha. Pedir de
+          // novo usa a mesma chave de idempotência (o Mercado Pago não estorna duas vezes).
+          return jsonResponse(
+            { error: "O Mercado Pago não confirmou o estorno agora. Tente de novo em alguns minutos." },
+            503,
+          );
+        }
         const errBody = (await refundRes.json().catch(() => ({}))) as Record<string, unknown>;
         // No alerta vão só os códigos do erro, nunca a resposta inteira do Mercado Pago.
         const codigosCausa = Array.isArray(errBody?.cause)
