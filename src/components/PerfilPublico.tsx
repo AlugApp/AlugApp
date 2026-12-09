@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, CalendarDays, Package, Star } from 'lucide-react';
 import Cabecalho from './Cabecalho';
+import SeloReputacao from './SeloReputacao';
 import {
   AnuncioPublico, PerfilPublico as Perfil, carregarAnunciosAtivos, carregarPerfilPublico, membroDesdeTexto, tempoNoAlugApp,
 } from '../lib/perfilPublico';
@@ -134,6 +135,7 @@ export default function PerfilPublico({
                     <span>Ainda sem avaliações</span>
                   )}
                 </p>
+                <SeloReputacao idUsuario={idUsuario} className="mt-2" />
               </div>
             </section>
 

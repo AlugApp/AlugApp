@@ -3709,6 +3709,38 @@
           "file": "src/lib/__tests__/termos.test.ts"
         },
         {
+          "key": "AUT-233",
+          "title": "buscarReputacao chama reputacao_factual e converte os campos",
+          "rf": [
+            "RF054"
+          ],
+          "file": "src/lib/__tests__/reputacao.test.ts"
+        },
+        {
+          "key": "AUT-234",
+          "title": "frases fixas do selo",
+          "rf": [
+            "RF054"
+          ],
+          "file": "src/lib/__tests__/reputacao.test.ts"
+        },
+        {
+          "key": "AUT-235",
+          "title": "mostra as frases e o rodapé; com null não mostra nada",
+          "rf": [
+            "RF054"
+          ],
+          "file": "src/components/__tests__/SeloReputacao.test.tsx"
+        },
+        {
+          "key": "AUT-236",
+          "title": "perfil público mostra o selo de reputação do usuário",
+          "rf": [
+            "RF054"
+          ],
+          "file": "src/components/__tests__/PerfilPublico.test.tsx"
+        },
+        {
           "key": "AUT-237",
           "title": "denunciarAvaliacao chama a RPC e devolve a mensagem do banco",
           "rf": [
