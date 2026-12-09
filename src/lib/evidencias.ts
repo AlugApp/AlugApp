@@ -24,6 +24,8 @@ export interface ProvaRegistrada {
   arquivo_apagado_em: string | null;
   /** Quando o servidor emitiu a prova (e o código, no vídeo). */
   desafio_emitido_em?: string;
+  /** Reclamação que já usou esta prova (Entrega 3); nulo enquanto está livre. */
+  idreclamacao?: number | null;
 }
 
 /** Igual nos Termos (seção "Provas do aluguel"), na tela de provas e no dossiê. */
@@ -43,7 +45,7 @@ export const MENSAGEM_ERRO_LISTAR = 'Não foi possível carregar as provas. Tent
 
 const BUCKET = 'evidencias';
 /** Colunas lidas pelo app, pelo nome (nunca o caminho no bucket nem o token do carimbo). */
-const COLUNAS_PROVA = 'id, momento, tipo, autor, sha256, desafio_emitido_em, registrado_em, tsa_em, arquivo_apagado_em';
+const COLUNAS_PROVA = 'id, momento, tipo, autor, sha256, desafio_emitido_em, registrado_em, tsa_em, arquivo_apagado_em, idreclamacao';
 
 /**
  * Provas iniciadas e ainda não registradas, por id: o caminho e o token da
@@ -229,7 +231,13 @@ export async function urlProva(id: string): Promise<string | null> {
 }
 
 /** Provas obrigatórias de cada momento: foto e, quando o contrato exige, vídeo. */
-const MOMENTOS_COM_EXIGENCIA: MomentoProva[] = ['entrega', 'recebimento', 'devolucao', 'devolucao_reclamacao'];
+const MOMENTOS_COM_EXIGENCIA: MomentoProva[] = ['entrega', 'recebimento', 'devolucao', 'reclamacao', 'devolucao_reclamacao'];
+
+/**
+ * Momentos da reclamação: o servidor (conferir_provas_reclamacao) só aceita
+ * provas ainda sem reclamação, então as já usadas não contam como feitas.
+ */
+const MOMENTOS_DA_RECLAMACAO: MomentoProva[] = ['reclamacao', 'devolucao_reclamacao'];
 
 /** O que ainda falta a este autor neste momento. Prova extra (livre) não tem obrigação. */
 export function provasPendentes(
@@ -240,7 +248,16 @@ export function provasPendentes(
 ): TipoProva[] {
   if (!MOMENTOS_COM_EXIGENCIA.includes(momento)) return [];
   const exigidas: TipoProva[] = exigeVideo ? ['foto', 'video'] : ['foto'];
+  const soLivres = MOMENTOS_DA_RECLAMACAO.includes(momento);
   return exigidas.filter(
-    (tipo) => !lista.some((p) => p.momento === momento && p.tipo === tipo && Number(p.autor) === autor && p.registrado_em),
+    (tipo) =>
+      !lista.some(
+        (p) =>
+          p.momento === momento &&
+          p.tipo === tipo &&
+          Number(p.autor) === autor &&
+          p.registrado_em &&
+          (!soLivres || p.idreclamacao == null),
+      ),
   );
 }

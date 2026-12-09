@@ -3400,6 +3400,14 @@
           "file": "src/lib/__tests__/evidencias.test.ts"
         },
         {
+          "key": "AUT-245",
+          "title": "provasPendentes na reclamação exige prova nova e ignora a já usada por outra reclamação",
+          "rf": [
+            "RF050"
+          ],
+          "file": "src/lib/__tests__/evidencias.test.ts"
+        },
+        {
           "key": "AUT-194",
           "title": "permissão negada mostra a mensagem e não captura",
           "rf": [
