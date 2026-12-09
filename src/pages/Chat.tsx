@@ -103,7 +103,13 @@ import { LIMITES_TEXTO } from '../lib/limites';
 import { validarImagem } from '../lib/validacoes';
 import ReclamacoesDoAluguel from '../components/reclamacao/ReclamacoesDoAluguel';
 import FaixaContaRestrita from '../components/FaixaContaRestrita';
-import { MENSAGEM_CONTA_RESTRITA, MinhaRestricao, buscarMinhaRestricao } from '../lib/restricao';
+import {
+  MENSAGEM_CONTA_RESTRITA,
+  MENSAGEM_PEDIDO_NAO_ACEITAVEL,
+  MinhaRestricao,
+  buscarMinhaRestricao,
+  pedidoPodeSerAceito,
+} from '../lib/restricao';
 
 interface Solicitacao {
   idsolicitacao: number;
@@ -809,6 +815,13 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
       // Conta restrita (RF052): nem abre o contrato; o servidor também recusa.
       if (contaRestrita) {
         setActionError(MENSAGEM_CONTA_RESTRITA);
+        setResponding(null);
+        return;
+      }
+      // Quem pediu ficou restrito depois do pedido: o servidor recusa o aceite.
+      // Avisa antes de abrir o contrato, sem dizer o motivo.
+      if (!(await pedidoPodeSerAceito(id))) {
+        setActionError(MENSAGEM_PEDIDO_NAO_ACEITAVEL);
         setResponding(null);
         return;
       }
