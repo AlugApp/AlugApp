@@ -54,6 +54,19 @@ As Tasks 4, 5 e 6 foram feitas em paralelo, cada uma numa branch própria (`feat
 
 Fora dos planos, já na branch: `supabase/migrations/20261214_agendamentos_mp.sql` liga os agendamentos `mp-expirar-pagamentos` e `mp-reconcile-30m` (independente; pode ser aplicada antes).
 
+### Correção urgente: Pix pago com saldo (08/12/2026)
+
+Um aluguel real ficou em "Aguardando pagamento" com o pagamento aprovado no Mercado Pago: o locatário pagou o checkout de Pix com o saldo da conta Mercado Pago, que o Checkout Pro do Pix também oferece, e `mp_processar_pagamento_server` recusou como `divergencia_metodo`.
+
+- `20261220_z_pix_pago_com_saldo.sql`: checkout de Pix aceita saldo (`account_money`) e grava o aviso `pix_pago_com_saldo` (info); checkout antigo pago com saldo casa também com checkout de Pix; cria `privado.mp_reprocessar_pix_pago_com_saldo(p_idsolicitacao)` e a roda uma vez para liberar os pedidos já travados por esse motivo.
+- Rollback: `supabase/rollback/20261220_z_pix_pago_com_saldo_rollback.sql`. Teste: `supabase/testes/teste_pix_pago_com_saldo.sql`.
+- Publicada sozinha na main, antes das Entregas 2 a 4. **Quem redefinir `mp_processar_pagamento_server` (Entrega 3, Task 4) parte desta versão**, não da de 20261220.
+- Aplicada em produção em 08/12/2026 (teste 7/7 OK). O pedido travado tinha o alerta marcado como resolvido no Admin, então foi liberado com `privado.mp_reprocessar_pix_pago_com_saldo(82)` depois de reabrir o alerta.
+
+### Correção: "Solicitar Aluguel" cortado (08/12/2026)
+
+O modal não tinha altura máxima nem rolagem, e a barra inferior (z-50) ficava por cima dele, escondendo "Cancelar" e "Ver contrato e pedir". Agora ele fica em z-[80] (abaixo do contrato, z-[90]), tem altura limitada à tela, o conteúdo rola, os botões ficam fixos no rodapé, e um erro leva a rolagem de volta ao topo. Teste AUT-243 (a numeração 183–242 está reservada para as Entregas 2 a 4).
+
 ### Antes de aplicar (dono)
 
 - Ordem de aplicação da Entrega 1 (a mesma ordem dos nomes): `20261214_agendamentos_mp` (independente), `20261215_termos_uso`, `20261216_anuncio_protecao`, `20261217_cadastro_sem_oraculo_cpf`, `20261217_contrato_aluguel`, `20261218_guarda_exclusao`. **Não** reaplicar `20261215_entrega_retirada` nem `20261219_conta_mp_consulta_restrita` (já aplicadas em produção). A `20261218` para com erro se a `20261217_contrato_aluguel` ainda não tiver sido aplicada. Depois delas, a `20261220_taxa_paga_pelo_locador` (taxa do AlugApp descontada do locador; mesclada nesta branch em `e2e6af0`).

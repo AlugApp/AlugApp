@@ -222,6 +222,14 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat, onOpenItem }: D
   const [modalidade, setModalidade] = useState<Modalidade>("retirada");
   const [sending, setSending] = useState(false);
   const [sendMsg, setSendMsg] = useState<{ type: "success" | "error"; text: string } | null>(null);
+  // Conteúdo do "Solicitar Aluguel" (rola; os botões ficam fixos no rodapé). O
+  // erro aparece no topo: volta para ele, senão quem está no fim não vê nada.
+  const conteudoSolicitarRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (sendMsg?.type === "error" && conteudoSolicitarRef.current) {
+      conteudoSolicitarRef.current.scrollTop = 0;
+    }
+  }, [sendMsg]);
   // Contrato (RF049): prévia aberta para o locatário aceitar antes do pedido,
   // com o valor de reposição relido junto (o dono pode ter mudado o anúncio).
   const [previa, setPrevia] = useState<(PreviaContrato & { valorReposicao: number | string | null }) | null>(null);
@@ -904,10 +912,17 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat, onOpenItem }: D
 
       {/* MODAL ALUGUEL */}
       {showAluguel && (
-        <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50">
-          <div className="bg-white rounded-xl p-6 max-w-md w-full space-y-4">
+        // z-[80]: acima da barra inferior (z-50) e abaixo do contrato (z-[90]).
+        // Altura limitada à tela: o conteúdo rola e os botões ficam no rodapé.
+        <div data-testid="solicitar-fundo" className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-[80]">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Solicitar aluguel"
+            className="bg-white rounded-xl max-w-md w-full flex flex-col overflow-hidden max-h-[calc(100vh-2rem)] supports-[height:100dvh]:max-h-[calc(100dvh-2rem)]"
+          >
             {sendMsg?.type === "success" ? (
-              <div className="py-4 flex flex-col items-center text-center gap-3">
+              <div className="px-6 py-10 overflow-y-auto flex flex-col items-center text-center gap-3">
                 <div className="w-14 h-14 rounded-full bg-green-100 flex items-center justify-center">
                   <CheckCircle className="w-8 h-8 text-green-600" />
                 </div>
@@ -941,137 +956,139 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat, onOpenItem }: D
               </div>
             ) : (
               <>
-                <h2 className="text-xl font-bold text-gray-900">Solicitar Aluguel</h2>
+                <h2 className="text-xl font-bold text-gray-900 px-6 pt-6 pb-3">Solicitar Aluguel</h2>
 
-                {(legendaRecorrente || datasIndisponiveis.some((d) => !d.startsWith("REC:")) || reservasAtivas.length > 0) && (
-                  <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-xs text-amber-800 space-y-1">
-                    <p className="font-semibold flex items-center gap-1.5">
-                      <Calendar className="w-3.5 h-3.5" /> Atenção às datas indisponíveis
-                    </p>
-                    {legendaRecorrente && <p>• {legendaRecorrente}</p>}
-                    {datasIndisponiveis.some((d) => !d.startsWith("REC:") && d >= hojeLocal) && (
-                      <p>• Há datas específicas bloqueadas pelo proprietário (veja a aba Indisponibilidade).</p>
-                    )}
-                    {reservasAtivas.length > 0 && (
-                      <p>• Há {reservasAtivas.length} reserva(s) ativa(s) já agendada(s).</p>
-                    )}
-                  </div>
-                )}
-
-                {sendMsg && (
-                  <div className="p-3 rounded-xl text-sm text-center font-medium bg-red-50 text-red-600">
-                    {sendMsg.text}
-                  </div>
-                )}
-
-                <div>
-                  <label htmlFor="aluguel-inicio" className="text-sm text-gray-600 mb-1 block">Data de início</label>
-                  <input
-                    id="aluguel-inicio"
-                    type="date"
-                    className="w-full border rounded-lg p-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                    value={aluguel.inicio}
-                    min={hojeLocal}
-                    max={ultimoDia ?? undefined}
-                    onChange={(e) => { setAluguel({ ...aluguel, inicio: e.target.value }); setSendMsg(null); }}
-                  />
-                </div>
-
-                <div>
-                  <label htmlFor="aluguel-fim" className="text-sm text-gray-600 mb-1 block">Data de devolução</label>
-                  <input
-                    id="aluguel-fim"
-                    type="date"
-                    className="w-full border rounded-lg p-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                    value={aluguel.fim}
-                    min={aluguel.inicio && aluguel.inicio >= hojeLocal ? aluguel.inicio : hojeLocal}
-                    max={ultimoDia ?? undefined}
-                    onChange={(e) => { setAluguel({ ...aluguel, fim: e.target.value }); setSendMsg(null); }}
-                  />
-                </div>
-
-                {validacaoPeriodo && !validacaoPeriodo.valido && (
-                  <p className="text-xs text-red-500 font-medium">{validacaoPeriodo.erro}</p>
-                )}
-
-                {calc && validacaoPeriodo?.valido && (() => {
-                  const opcoes = calcularOpcoesPagamento(
-                    reaisParaCentavos(calc.total),
-                    tarifas,
-                    {
-                      permiteParcelamento: Boolean(item?.permite_parcelamento),
-                      maxParcelas: Number(item?.max_parcelas ?? 1),
-                    }
-                  );
-                  return (
-                    <div className="bg-gray-50 rounded-xl p-3 text-sm text-gray-700 space-y-2.5 border border-gray-200">
-                      <div className="flex items-center justify-between">
-                        <span className="font-semibold">
-                          {calc.dias} dia{calc.dias > 1 ? "s" : ""} ({calc.resumo})
-                        </span>
-                        <span className="font-bold text-green-600">R$ {calc.total.toFixed(2)}</span>
-                      </div>
-                      {calc.economia > 0 && (
-                        <p className="text-xs text-blue-600 font-medium">
-                          Desconto aplicado! Economia de R$ {calc.economia.toFixed(2)} em relação às diárias avulsas.
-                        </p>
+                <div ref={conteudoSolicitarRef} data-testid="solicitar-conteudo" className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-6 pb-4 space-y-4">
+                  {(legendaRecorrente || datasIndisponiveis.some((d) => !d.startsWith("REC:")) || reservasAtivas.length > 0) && (
+                    <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-xs text-amber-800 space-y-1">
+                      <p className="font-semibold flex items-center gap-1.5">
+                        <Calendar className="w-3.5 h-3.5" /> Atenção às datas indisponíveis
+                      </p>
+                      {legendaRecorrente && <p>• {legendaRecorrente}</p>}
+                      {datasIndisponiveis.some((d) => !d.startsWith("REC:") && d >= hojeLocal) && (
+                        <p>• Há datas específicas bloqueadas pelo proprietário (veja a aba Indisponibilidade).</p>
                       )}
-                      {opcoes.length > 0 && (
-                        <div className="pt-2 border-t border-gray-200 space-y-1.5">
-                          <p className="text-[11px] font-semibold uppercase tracking-wider text-gray-500">
-                            Opções ao pagar (valor do aluguel + tarifa do Pix ou do cartão)
-                          </p>
-                          {opcoes.map((op) => (
-                            <div
-                              key={op.metodo}
-                              className="flex items-center justify-between gap-2 bg-white border border-gray-200 rounded-lg px-2.5 py-2 text-xs"
-                            >
-                              <div className="min-w-0">
-                                <p className="font-semibold text-gray-800">{op.rotulo}</p>
-                                <p className="text-[11px] text-gray-500">
-                                  Tarifa do {op.rotulo}: {formatarPercentualBps(op.aliquotaGatewayBps)}
-                                  {op.detalheParcelamento ? ` · ${op.detalheParcelamento}` : ""}
-                                </p>
-                              </div>
-                              <span className="font-bold text-gray-900 whitespace-nowrap">
-                                {formatarCentavosBRL(op.valorTotalCentavos)}
-                              </span>
-                            </div>
-                          ))}
-                        </div>
+                      {reservasAtivas.length > 0 && (
+                        <p>• Há {reservasAtivas.length} reserva(s) ativa(s) já agendada(s).</p>
                       )}
                     </div>
-                  );
-                })()}
+                  )}
 
-                <fieldset>
-                  <legend className="text-sm text-gray-600 mb-1">Como você vai receber o item?</legend>
-                  <div className="flex gap-2">
-                    {(adicionais.includes("Entrega incluída") ? (["retirada", "entrega"] as const) : (["retirada"] as const)).map((m) => (
-                      <label key={m} className={`flex-1 border rounded-lg p-2 text-sm cursor-pointer flex items-center gap-2 ${modalidade === m ? "border-blue-600 bg-blue-50" : "border-gray-200"}`}>
-                        <input type="radio" name="modalidade" checked={modalidade === m} onChange={() => setModalidade(m)} />
-                        {ROTULO_MODALIDADE[m]}
-                      </label>
-                    ))}
+                  {sendMsg && (
+                    <div className="p-3 rounded-xl text-sm text-center font-medium bg-red-50 text-red-600">
+                      {sendMsg.text}
+                    </div>
+                  )}
+
+                  <div>
+                    <label htmlFor="aluguel-inicio" className="text-sm text-gray-600 mb-1 block">Data de início</label>
+                    <input
+                      id="aluguel-inicio"
+                      type="date"
+                      className="w-full border rounded-lg p-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      value={aluguel.inicio}
+                      min={hojeLocal}
+                      max={ultimoDia ?? undefined}
+                      onChange={(e) => { setAluguel({ ...aluguel, inicio: e.target.value }); setSendMsg(null); }}
+                    />
                   </div>
-                  <p className="text-[11px] text-gray-500 mt-1">
-                    {modalidade === "entrega"
-                      ? "O locador leva até o endereço do seu cadastro. Ele só o vê depois do pagamento."
-                      : "Você busca com o locador. O endereço aparece no chat depois do pagamento."}
-                  </p>
-                </fieldset>
 
-                <div>
-                  <label className="text-sm text-gray-600 mb-1 block">Observações (enviada ao locador no chat)</label>
-                  <textarea maxLength={LIMITES_TEXTO.observacoesPedido}
-                    placeholder="Alguma observação sobre horário de retirada, entrega ou uso..."
-                    className="w-full border rounded-lg p-2 min-h-24 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                    value={aluguel.observacoes}
-                    onChange={(e) => setAluguel({ ...aluguel, observacoes: e.target.value })}
-                  />
+                  <div>
+                    <label htmlFor="aluguel-fim" className="text-sm text-gray-600 mb-1 block">Data de devolução</label>
+                    <input
+                      id="aluguel-fim"
+                      type="date"
+                      className="w-full border rounded-lg p-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      value={aluguel.fim}
+                      min={aluguel.inicio && aluguel.inicio >= hojeLocal ? aluguel.inicio : hojeLocal}
+                      max={ultimoDia ?? undefined}
+                      onChange={(e) => { setAluguel({ ...aluguel, fim: e.target.value }); setSendMsg(null); }}
+                    />
+                  </div>
+
+                  {validacaoPeriodo && !validacaoPeriodo.valido && (
+                    <p className="text-xs text-red-500 font-medium">{validacaoPeriodo.erro}</p>
+                  )}
+
+                  {calc && validacaoPeriodo?.valido && (() => {
+                    const opcoes = calcularOpcoesPagamento(
+                      reaisParaCentavos(calc.total),
+                      tarifas,
+                      {
+                        permiteParcelamento: Boolean(item?.permite_parcelamento),
+                        maxParcelas: Number(item?.max_parcelas ?? 1),
+                      }
+                    );
+                    return (
+                      <div className="bg-gray-50 rounded-xl p-3 text-sm text-gray-700 space-y-2.5 border border-gray-200">
+                        <div className="flex items-center justify-between">
+                          <span className="font-semibold">
+                            {calc.dias} dia{calc.dias > 1 ? "s" : ""} ({calc.resumo})
+                          </span>
+                          <span className="font-bold text-green-600">R$ {calc.total.toFixed(2)}</span>
+                        </div>
+                        {calc.economia > 0 && (
+                          <p className="text-xs text-blue-600 font-medium">
+                            Desconto aplicado! Economia de R$ {calc.economia.toFixed(2)} em relação às diárias avulsas.
+                          </p>
+                        )}
+                        {opcoes.length > 0 && (
+                          <div className="pt-2 border-t border-gray-200 space-y-1.5">
+                            <p className="text-[11px] font-semibold uppercase tracking-wider text-gray-500">
+                              Opções ao pagar (valor do aluguel + tarifa do Pix ou do cartão)
+                            </p>
+                            {opcoes.map((op) => (
+                              <div
+                                key={op.metodo}
+                                className="flex items-center justify-between gap-2 bg-white border border-gray-200 rounded-lg px-2.5 py-2 text-xs"
+                              >
+                                <div className="min-w-0">
+                                  <p className="font-semibold text-gray-800">{op.rotulo}</p>
+                                  <p className="text-[11px] text-gray-500">
+                                    Tarifa do {op.rotulo}: {formatarPercentualBps(op.aliquotaGatewayBps)}
+                                    {op.detalheParcelamento ? ` · ${op.detalheParcelamento}` : ""}
+                                  </p>
+                                </div>
+                                <span className="font-bold text-gray-900 whitespace-nowrap">
+                                  {formatarCentavosBRL(op.valorTotalCentavos)}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
+
+                  <fieldset>
+                    <legend className="text-sm text-gray-600 mb-1">Como você vai receber o item?</legend>
+                    <div className="flex gap-2">
+                      {(adicionais.includes("Entrega incluída") ? (["retirada", "entrega"] as const) : (["retirada"] as const)).map((m) => (
+                        <label key={m} className={`flex-1 border rounded-lg p-2 text-sm cursor-pointer flex items-center gap-2 ${modalidade === m ? "border-blue-600 bg-blue-50" : "border-gray-200"}`}>
+                          <input type="radio" name="modalidade" checked={modalidade === m} onChange={() => setModalidade(m)} />
+                          {ROTULO_MODALIDADE[m]}
+                        </label>
+                      ))}
+                    </div>
+                    <p className="text-[11px] text-gray-500 mt-1">
+                      {modalidade === "entrega"
+                        ? "O locador leva até o endereço do seu cadastro. Ele só o vê depois do pagamento."
+                        : "Você busca com o locador. O endereço aparece no chat depois do pagamento."}
+                    </p>
+                  </fieldset>
+
+                  <div>
+                    <label className="text-sm text-gray-600 mb-1 block">Observações (enviada ao locador no chat)</label>
+                    <textarea maxLength={LIMITES_TEXTO.observacoesPedido}
+                      placeholder="Alguma observação sobre horário de retirada, entrega ou uso..."
+                      className="w-full border rounded-lg p-2 min-h-24 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      value={aluguel.observacoes}
+                      onChange={(e) => setAluguel({ ...aluguel, observacoes: e.target.value })}
+                    />
+                  </div>
                 </div>
 
-                <div className="flex gap-3 pt-2">
+                <div className="flex gap-3 px-6 py-4 border-t border-gray-100">
                   <button
                     className="flex-1 border rounded-xl py-2 text-gray-700 font-medium"
                     onClick={() => { setShowAluguel(false); setSendMsg(null); }}

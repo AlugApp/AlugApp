@@ -3182,6 +3182,14 @@
           "file": "src/pages/__tests__/DetalhesItemContrato.test.tsx"
         },
         {
+          "key": "AUT-243",
+          "title": "Solicitar Aluguel cabe na tela: fica acima da barra inferior, o conteúdo rola, os botões ficam fora da rolagem e um erro volta ao topo",
+          "rf": [
+            "RF049"
+          ],
+          "file": "src/pages/__tests__/DetalhesItemContrato.test.tsx"
+        },
+        {
           "key": "AUT-168",
           "title": "quem alugou abre \"Ver contrato\" e vê o texto e o anexo, lidos pelas colunas liberadas",
           "rf": [
