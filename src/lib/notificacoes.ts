@@ -19,6 +19,26 @@ export interface NotificacaoVisualConfig {
   toastType: 'success' | 'info' | 'warning';
 }
 
+// As classes ficam escritas por inteiro: o Tailwind só gera as que encontra no código.
+const CORES = {
+  orange: { badgeBg: 'bg-orange-100', badgeText: 'text-orange-700', dotColor: 'bg-orange-500' },
+  teal: { badgeBg: 'bg-teal-100', badgeText: 'text-teal-700', dotColor: 'bg-teal-500' },
+  slate: { badgeBg: 'bg-slate-100', badgeText: 'text-slate-700', dotColor: 'bg-slate-400' },
+  purple: { badgeBg: 'bg-purple-100', badgeText: 'text-purple-700', dotColor: 'bg-purple-500' },
+  red: { badgeBg: 'bg-red-100', badgeText: 'text-red-700', dotColor: 'bg-red-500' },
+  indigo: { badgeBg: 'bg-indigo-100', badgeText: 'text-indigo-700', dotColor: 'bg-indigo-500' },
+  green: { badgeBg: 'bg-green-100', badgeText: 'text-green-700', dotColor: 'bg-green-500' },
+  amber: { badgeBg: 'bg-amber-100', badgeText: 'text-amber-700', dotColor: 'bg-amber-500' },
+} as const;
+
+function visual(
+  cor: keyof typeof CORES,
+  label: string,
+  toastType: NotificacaoVisualConfig['toastType'],
+): NotificacaoVisualConfig {
+  return { ...CORES[cor], label, toastType };
+}
+
 export const NOTIFICACAO_VISUAL_CONFIG: Record<string, NotificacaoVisualConfig> = {
   pagamento_aprovado: {
     badgeBg: 'bg-green-100',
@@ -127,7 +147,42 @@ export const NOTIFICACAO_VISUAL_CONFIG: Record<string, NotificacaoVisualConfig> 
     label: 'Cancelado',
     toastType: 'info',
   },
+  // ── Reclamação (Entrega 3): rito ──
+  reclamacao_aberta: visual('orange', 'Reclamação', 'warning'),
+  reclamacao_proposta: visual('orange', 'Proposta', 'info'),
+  reclamacao_acordo: visual('teal', 'Acordo', 'success'),
+  reclamacao_sem_acordo: visual('slate', 'Sem acordo', 'info'),
+  reclamacao_devolucao_registrada: visual('purple', 'Devolução', 'info'),
+  reclamacao_devolucao_contestada: visual('orange', 'Contestação', 'warning'),
+  reclamacao_pausada: visual('red', 'Pausada', 'warning'),
+  reclamacao_retomada: visual('orange', 'Retomada', 'info'),
+  reclamacao_resolvida_mp: visual('slate', 'Encerrada', 'info'),
+  recebimento_confirmado_automatico: visual('indigo', 'Recebimento', 'info'),
+  aluguel_concluido_automatico: visual('green', 'Concluído', 'success'),
+  // ── Reclamação (Entrega 3): dinheiro e restrição ──
+  acordo_pagamento_pendente: visual('amber', 'Pagar acordo', 'warning'),
+  acordo_cumprido: visual('green', 'Acordo cumprido', 'success'),
+  acordo_descumprido: visual('red', 'Acordo descumprido', 'warning'),
+  por_fora_oferecido: visual('amber', 'Pagamento por fora', 'warning'),
+  por_fora_negado: visual('red', 'Por fora negado', 'warning'),
+  estorno_automatico_falhou: visual('red', 'Estorno falhou', 'warning'),
+  restricao_aplicada: visual('red', 'Conta restrita', 'warning'),
+  restricao_removida: visual('green', 'Restrição removida', 'success'),
+  // ── Avisos de prazo (sem categoria: sempre aparecem) ──
+  prazo_reclamacao_24h: visual('amber', 'Prazo', 'warning'),
+  prazo_reclamacao_vencido: visual('red', 'Prazo vencido', 'warning'),
+  confirmacao_automatica_24h: visual('amber', 'Prazo', 'info'),
+  provas_serao_apagadas: visual('amber', 'Provas', 'warning'),
 };
+
+/**
+ * Avisos do servidor que acompanham a volta do aluguel a 'concluido' (fim da
+ * reclamação ou conclusão automática). Com eles, o aviso genérico "Aluguel
+ * concluído" da mudança de status não aparece de novo.
+ */
+export const TIPOS_QUE_CONCLUEM: ReadonlySet<string> = new Set([
+  'aluguel_concluido_automatico', 'reclamacao_sem_acordo', 'acordo_cumprido', 'acordo_descumprido', 'reclamacao_resolvida_mp',
+]);
 
 const VISUAL_PADRAO: NotificacaoVisualConfig = {
   badgeBg: 'bg-blue-100',

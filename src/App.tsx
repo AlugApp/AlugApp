@@ -3,7 +3,7 @@ import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { supabase } from './lib/supabaseClient';
 import { conversaSilenciada } from './lib/conversaPreferencia';
 import { initDeepLinks } from './lib/deepLink';
-import { NotificacaoApp, obterVisualNotificacao } from './lib/notificacoes';
+import { NotificacaoApp, obterVisualNotificacao, TIPOS_QUE_CONCLUEM } from './lib/notificacoes';
 import {
   CategoriaNotificacao, categoriaDoStatus, categoriaDoTipo, deveAvisarMensagemConversa, mostrarNotificacaoNavegador,
   notificacaoPermitida,
@@ -183,7 +183,13 @@ const AppContent: React.FC = () => {
                   ? 'aprovado'
                   : n.tipo === 'solicitacao_aceita'
                     ? 'aguardando_pagamento'
-                    : n.tipo;
+                    // Confirmações automáticas e fim da reclamação já têm aviso próprio:
+                    // o aviso genérico da mudança de status não se repete.
+                    : n.tipo === 'recebimento_confirmado_automatico'
+                      ? 'em_andamento'
+                      : TIPOS_QUE_CONCLUEM.has(n.tipo)
+                        ? 'concluido'
+                        : n.tipo;
             markToastSent(`sol:${n.idsolicitacao}:${mappedStatus}`);
           }
           notificar(categoriaDoTipo(n.tipo), n.titulo, visual.toastType, n.mensagem);

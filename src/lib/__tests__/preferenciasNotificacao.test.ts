@@ -4,7 +4,7 @@ import { NOTIFICACAO_VISUAL_CONFIG } from '../notificacoes';
 import {
   PREFERENCIAS_PADRAO, carregarPreferenciasNotificacao, categoriaDoStatus, categoriaDoTipo, contarDesligadas,
   deveAvisarMensagemConversa, desligarNavegador, ligarNavegador, lerPreferenciasLocais, mostrarNotificacaoNavegador,
-  navegadorLigado, notificacaoPermitida, salvarPreferenciasNotificacao, suporteNavegador,
+  navegadorLigado, notificacaoPermitida, salvarPreferenciasNotificacao, suporteNavegador, TIPOS_AVISO_PRAZO,
 } from '../preferenciasNotificacao';
 
 jest.mock('../supabaseClient', () => ({
@@ -35,10 +35,12 @@ describe('Configuração das notificações (#202)', () => {
   });
 
   test('[AUT-127] cada aviso pertence a um tipo da configuração, e tipo desligado não mostra aviso', () => {
-    // Todo tipo de notificação conhecido no sino tem um liga/desliga.
-    Object.keys(NOTIFICACAO_VISUAL_CONFIG).forEach((tipo) => {
-      expect(categoriaDoTipo(tipo)).not.toBeNull();
-    });
+    // Todo tipo de notificação conhecido no sino tem um liga/desliga, menos os avisos de prazo (AUT-228).
+    Object.keys(NOTIFICACAO_VISUAL_CONFIG)
+      .filter((tipo) => !TIPOS_AVISO_PRAZO.has(tipo))
+      .forEach((tipo) => {
+        expect(categoriaDoTipo(tipo)).not.toBeNull();
+      });
     expect(categoriaDoTipo('solicitacao_nova')).toBe('pedidos');
     expect(categoriaDoTipo('aluguel_cancelado')).toBe('pedidos');
     expect(categoriaDoTipo('pagamento_aprovado')).toBe('pagamentos');
@@ -62,7 +64,30 @@ describe('Configuração das notificações (#202)', () => {
     expect(contarDesligadas(PREFERENCIAS_PADRAO)).toBe(0);
   });
 
-  test('[AUT-128] a escolha é lida e salva na conta e, sem a tabela no banco, fica no aparelho', async () => {
+  // RF051 — avisos de prazo da reclamação não podem ser desligados.
+  test('[AUT-228] avisos de prazo não têm categoria e sempre aparecem', () => {
+    ['prazo_reclamacao_24h', 'prazo_reclamacao_vencido', 'confirmacao_automatica_24h', 'provas_serao_apagadas'].forEach((tipo) => {
+      expect(TIPOS_AVISO_PRAZO.has(tipo)).toBe(true);
+      expect(categoriaDoTipo(tipo)).toBeNull();
+    });
+    const tudoDesligado = { pedidos: false, pagamentos: false, mensagens: false, favoritos: false };
+    expect(notificacaoPermitida(tudoDesligado, categoriaDoTipo('prazo_reclamacao_24h'))).toBe(true);
+    expect(notificacaoPermitida(tudoDesligado, categoriaDoTipo('provas_serao_apagadas'))).toBe(true);
+
+    // Rito em "Pedidos e aluguéis"; dinheiro do acordo em "Pagamentos".
+    ['reclamacao_aberta', 'reclamacao_proposta', 'reclamacao_acordo', 'reclamacao_sem_acordo',
+      'reclamacao_devolucao_registrada', 'reclamacao_devolucao_contestada', 'reclamacao_pausada', 'reclamacao_retomada',
+      'recebimento_confirmado_automatico', 'aluguel_concluido_automatico'].forEach((tipo) => {
+      expect(categoriaDoTipo(tipo)).toBe('pedidos');
+    });
+    ['acordo_pagamento_pendente', 'acordo_cumprido', 'acordo_descumprido', 'por_fora_oferecido', 'por_fora_negado',
+      'estorno_automatico_falhou', 'restricao_aplicada', 'restricao_removida', 'reclamacao_resolvida_mp'].forEach((tipo) => {
+      expect(categoriaDoTipo(tipo)).toBe('pagamentos');
+    });
+    expect(notificacaoPermitida(tudoDesligado, categoriaDoTipo('reclamacao_aberta'))).toBe(false);
+  });
+
+  test('[AUT-128]a escolha é lida e salva na conta e, sem a tabela no banco, fica no aparelho', async () => {
     // Na conta
     (supabase.from as jest.Mock).mockReturnValue(
       montarConsulta({ data: { pedidos: true, pagamentos: false, mensagens: true, favoritos: true }, error: null })

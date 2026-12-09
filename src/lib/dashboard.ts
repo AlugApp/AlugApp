@@ -33,6 +33,10 @@ export interface AluguelDashboard {
   categoria: string;
   /** Pagamento aprovado no Mercado Pago (transacao_aluguel em STATUS_PAGAMENTO_CONFIRMADO). */
   pago: boolean;
+  /** Estornado ao locatário (parcial ou pelo acordo da reclamação), em centavos. */
+  reembolsadoCentavos?: number;
+  /** Indenização do acordo da reclamação paga pelo app (valor acordado), em centavos. */
+  indenizacaoCentavos?: number;
 }
 
 export interface FiltrosDashboard {
@@ -54,7 +58,7 @@ export const STATUS_PAGAMENTO_CONFIRMADO: ReadonlySet<string> = new Set(['pago',
 const EXIGE_PAGAMENTO = new Set<FiltroSituacao>(['confirmados', 'em_curso', 'concluidos']);
 export const STATUS_POR_SITUACAO: Record<Exclude<FiltroSituacao, 'todas' | 'sem_pagamento'>, ReadonlySet<string>> = {
   confirmados: CONFIRMADOS,
-  em_curso: new Set(['aprovado', 'aguardando_entrega', 'em_andamento', 'aguardando_devolucao']),
+  em_curso: new Set(['aprovado', 'aguardando_entrega', 'em_andamento', 'aguardando_devolucao', 'em_reclamacao']),
   concluidos: new Set(['concluido']),
   pendentes: new Set(['pendente', 'aguardando_pagamento']),
   encerrados: new Set(['cancelado', 'rejeitado']),
@@ -257,7 +261,7 @@ export interface Indicadores {
   semPagamento: number;
 }
 
-export const valorDoPapel = (s: AluguelDashboard, papel: PapelDashboard = 'locador'): number => {
+const valorBrutoDoPapel = (s: AluguelDashboard, papel: PapelDashboard): number => {
   if (papel === 'locatario' && s.valor_pago_locatario !== null && s.valor_pago_locatario !== undefined) {
     const v = Number(s.valor_pago_locatario);
     if (Number.isFinite(v) && v > 0) return v;
@@ -267,6 +271,18 @@ export const valorDoPapel = (s: AluguelDashboard, papel: PapelDashboard = 'locad
     if (Number.isFinite(v) && v > 0) return v;
   }
   return Number(s.valor_total_previsto) || 0;
+};
+
+const centavosOuZero = (v: number | null | undefined) => (Number.isFinite(Number(v)) ? Math.round(Number(v)) : 0);
+
+/**
+ * Valor líquido do aluguel para o papel, em reais: o que o locador recebeu (já
+ * sem a taxa do AlugApp) ou o que o locatário pagou, menos o que foi estornado
+ * ao locatário, mais a indenização do acordo paga pelo app (RF051).
+ */
+export const valorDoPapel = (s: AluguelDashboard, papel: PapelDashboard = 'locador'): number => {
+  const bruto = Math.round(valorBrutoDoPapel(s, papel) * 100);
+  return (bruto - centavosOuZero(s.reembolsadoCentavos) + centavosOuZero(s.indenizacaoCentavos)) / 100;
 };
 
 export function calcularIndicadores(

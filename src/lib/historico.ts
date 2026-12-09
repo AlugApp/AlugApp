@@ -48,7 +48,7 @@ export interface PagamentoHistorico {
 
 export const STATUS_POR_FILTRO_ALUGUEL: Record<Exclude<FiltroAluguel, 'todos'>, readonly string[]> = {
   pendentes: ['pendente', 'aguardando_pagamento'],
-  andamento: ['aprovado', 'aguardando_entrega', 'em_andamento', 'aguardando_devolucao'],
+  andamento: ['aprovado', 'aguardando_entrega', 'em_andamento', 'aguardando_devolucao', 'em_reclamacao'],
   concluidos: ['concluido'],
   encerrados: ['cancelado', 'rejeitado'],
 };

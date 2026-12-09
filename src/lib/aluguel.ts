@@ -24,6 +24,8 @@ export const STATUS_ATIVOS_FLUXO = [
   'aguardando_entrega',
   'em_andamento',
   'aguardando_devolucao',
+  // Reclamação aberta (RF051): o aluguel continua em andamento até ela acabar.
+  'em_reclamacao',
 ] as const;
 
 export const STATUS_ALUGUEL_ATIVOS_E_PENDENTES = [
@@ -36,6 +38,7 @@ export const STATUS_DASHBOARD_ATIVOS = [
   'aguardando_entrega',
   'em_andamento',
   'aguardando_devolucao',
+  'em_reclamacao',
   'concluido',
 ] as const;
 
@@ -74,7 +77,8 @@ export const STATUS_ALUGUEL_CONFIG: Record<
   aguardando_entrega:   { label: 'Ag. Entrega',    color: 'text-orange-600', bg: 'bg-orange-50',  badgeCls: 'bg-orange-100 text-orange-700' },
   em_andamento:         { label: 'Em Andamento',   color: 'text-indigo-600', bg: 'bg-indigo-50',  badgeCls: 'bg-indigo-100 text-indigo-700' },
   aguardando_devolucao: { label: 'Ag. Devolução',  color: 'text-purple-700', bg: 'bg-purple-50',  badgeCls: 'bg-purple-100 text-purple-700' },
-  concluido:            { label: 'Concluído',      color: 'text-green-700',  bg: 'bg-green-50',   badgeCls: 'bg-green-100 text-green-700' },
+  em_reclamacao:        { label: 'Em reclamação', color: 'text-orange-700', bg: 'bg-orange-50',  badgeCls: 'bg-orange-100 text-orange-800' },
+  concluido:            { label: 'Concluído',     color: 'text-green-700',  bg: 'bg-green-50',   badgeCls: 'bg-green-100 text-green-700' },
   rejeitado:            { label: 'Rejeitado',      color: 'text-red-600',    bg: 'bg-red-50',     badgeCls: 'bg-red-100 text-red-600' },
   cancelado:            { label: 'Cancelado',      color: 'text-gray-500',   bg: 'bg-gray-100',   badgeCls: 'bg-gray-100 text-gray-500' },
   moderacao:            { label: 'Moderação',      color: 'text-slate-700',  bg: 'bg-slate-100',  badgeCls: 'bg-slate-100 text-slate-700' },

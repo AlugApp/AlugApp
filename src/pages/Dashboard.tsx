@@ -71,18 +71,61 @@ function StatusTag({ status, semPagamento = false }: { status: string; semPagame
   );
 }
 
+/**
+ * Indenizações de acordo pagas pelo app (RF051), por aluguel, em centavos: o
+ * valor acordado das reclamações abertas pelo locador com pagamento aprovado.
+ * Banco sem as tabelas da reclamação ou leitura com erro: nenhuma indenização.
+ */
+async function buscarIndenizacoes(ids: number[]): Promise<Map<number, number>> {
+  const porAluguel = new Map<number, number>();
+  try {
+    await somarIndenizacoes(ids, porAluguel);
+  } catch {
+    porAluguel.clear();
+  }
+  return porAluguel;
+}
+
+async function somarIndenizacoes(ids: number[], porAluguel: Map<number, number>): Promise<void> {
+  for (let i = 0; i < ids.length; i += 150) {
+    const lote = ids.slice(i, i + 150);
+    const recs = await supabase
+      .from("reclamacao")
+      .select("idreclamacao, idsolicitacao, valor_acordado_centavos")
+      .in("idsolicitacao", lote)
+      .eq("aberta_por", "locador");
+    const lista = (recs.error ? [] : (recs.data as any[]) ?? []).filter((r) => Number(r.valor_acordado_centavos) > 0);
+    if (lista.length === 0) continue;
+    const pags = await supabase
+      .from("reclamacao_pagamento")
+      .select("idreclamacao")
+      .in("idreclamacao", lista.map((r) => r.idreclamacao))
+      .eq("tipo", "indenizacao")
+      .eq("status", "approved");
+    if (pags.error) continue;
+    const pagas = new Set(((pags.data as any[]) ?? []).map((p) => Number(p.idreclamacao)));
+    lista.forEach((r) => {
+      if (!pagas.has(Number(r.idreclamacao))) return;
+      const v = Number(r.valor_acordado_centavos);
+      if (Number.isFinite(v) && v > 0) porAluguel.set(r.idsolicitacao, (porAluguel.get(r.idsolicitacao) ?? 0) + v);
+    });
+  }
+}
+
+type ValoresPedido = { valor_locador: number | null; valor_pago_locatario: number | null; reembolsado_centavos: number };
+
 /** Pedidos com pagamento aprovado no Mercado Pago (#195) e valores do split por papel. */
 async function buscarPedidosPagos(ids: number[]): Promise<{
   pagos: Set<number>;
-  valores: Map<number, { valor_locador: number | null; valor_pago_locatario: number | null }>;
+  valores: Map<number, ValoresPedido>;
 }> {
   const pagos = new Set<number>();
-  const valores = new Map<number, { valor_locador: number | null; valor_pago_locatario: number | null }>();
+  const valores = new Map<number, ValoresPedido>();
   for (let i = 0; i < ids.length; i += 150) {
     const lote = ids.slice(i, i + 150);
     let { data, error } = await supabase
       .from("transacao_aluguel")
-      .select("idsolicitacao, status_pagamento, valor_locador_centavos, valor_pago_centavos")
+      .select("idsolicitacao, status_pagamento, valor_locador_centavos, valor_pago_centavos, valor_reembolsado_centavos")
       .in("idsolicitacao", lote);
 
     if (error && (error.code === "42703" || /column .* does not exist/i.test(error.message))) {
@@ -101,10 +144,13 @@ async function buscarPedidosPagos(ids: number[]): Promise<{
       }
       const vLocador = Number(t.valor_locador_centavos);
       const vPago = Number(t.valor_pago_centavos);
-      if ((Number.isFinite(vLocador) && vLocador > 0) || (Number.isFinite(vPago) && vPago > 0)) {
+      const vReemb = Number(t.valor_reembolsado_centavos);
+      const reembolsado = Number.isFinite(vReemb) && vReemb > 0 ? vReemb : 0;
+      if ((Number.isFinite(vLocador) && vLocador > 0) || (Number.isFinite(vPago) && vPago > 0) || reembolsado > 0) {
         valores.set(t.idsolicitacao, {
           valor_locador: Number.isFinite(vLocador) && vLocador > 0 ? vLocador / 100 : null,
           valor_pago_locatario: Number.isFinite(vPago) && vPago > 0 ? vPago / 100 : null,
+          reembolsado_centavos: reembolsado,
         });
       }
     });
@@ -371,11 +417,12 @@ export default function Dashboard({ onGoHome, onGoToMyAnnouncements, onGoToChat,
       const reais = ((sols.data as any[]) ?? []).filter((s) => !s.eh_moderacao && s.status !== "moderacao");
       const idsPessoas = Array.from(new Set(reais.map((s) => (s.idlocador === idUsuario ? s.idlocatario : s.idlocador)).filter(Boolean)));
       const nomes = new Map<number, string>();
-      const [pessoas, pedidosPagos] = await Promise.all([
+      const [pessoas, pedidosPagos, indenizacoes] = await Promise.all([
         idsPessoas.length
           ? supabase.from("perfil_publico").select("id, fullName").in("id", idsPessoas)
           : Promise.resolve({ data: [] as any[] }),
         buscarPedidosPagos(reais.map((s) => s.idsolicitacao)),
+        buscarIndenizacoes(reais.map((s) => s.idsolicitacao)),
       ]);
       ((pessoas.data as any[]) ?? []).forEach((u) => nomes.set(u.id, u.fullName));
 
@@ -394,6 +441,8 @@ export default function Dashboard({ onGoHome, onGoToMyAnnouncements, onGoToChat,
           valor_total_previsto: s.valor_total_previsto,
           valor_locador: splitVals?.valor_locador ?? null,
           valor_pago_locatario: splitVals?.valor_pago_locatario ?? null,
+          reembolsadoCentavos: splitVals?.reembolsado_centavos ?? 0,
+          indenizacaoCentavos: indenizacoes.get(s.idsolicitacao) ?? 0,
           status: s.status,
           pago: pedidosPagos.pagos.has(s.idsolicitacao),
           item_nome: item?.nome ?? (s.iditem ? `Item #${s.iditem}` : "Item removido"),

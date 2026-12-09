@@ -30,6 +30,7 @@ import { rotuloMotivoDenuncia } from '../lib/avaliacoes';
 import { STATUS_ALUGUEL_CONFIG } from '../lib/aluguel';
 import { avisar, confirmar } from '../lib/dialogo';
 import Cabecalho from '../components/Cabecalho';
+import AdminReclamacoes from '../components/AdminReclamacoes';
 import {
   Shield,
   ShieldAlert,
@@ -1353,6 +1354,9 @@ export default function Admin({
                 </div>
               )}
             </div>
+
+            {/* Reclamações e estornos automáticos: só leitura (RF051). */}
+            <AdminReclamacoes alugueis={rentalsList} />
 
             {mpAlertas.length > 0 && (
               <div className="bg-red-50 border border-red-200 rounded-2xl p-4 space-y-2">
