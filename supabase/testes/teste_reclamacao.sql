@@ -34,6 +34,8 @@
 -- Seções (cada uma é um bloco do $$ ... $$ e numera a partir de N*100):
 --   1. Base: status, marcos, tetos, tabelas, disponibilidade, contrato v3
 --      (20261223_reclamacao_base)
+--   2. Rito: abrir, propor, aceitar, recusar, devolução contestável,
+--      acrescentar dano, pausa (20261224_reclamacao_rito)
 -- =============================================================================
 
 create temp table if not exists resultado_reclamacao (
@@ -187,6 +189,106 @@ begin
 
   return v_sol;
 end;
+$$;
+
+-- Aluguel de teste num anúncio próprio, levado pelo servidor até p_status
+-- (pendente, aprovado, aguardando_entrega, em_andamento ou
+-- aguardando_devolucao), passando pelas transições (os marcos são gravados).
+create or replace function pg_temp.teste_aluguel(p_dono uuid, p_locador bigint, p_locatario bigint,
+                                                 p_status text, p_video boolean default false)
+returns integer
+language plpgsql
+as $$
+declare
+  v_sol integer;
+  v_s   text;
+begin
+  v_sol := pg_temp.teste_pedido(pg_temp.teste_item(p_dono, p_video), p_locador, p_locatario);
+  if p_status <> 'pendente' then
+    foreach v_s in array array['aprovado', 'aguardando_entrega', 'em_andamento', 'aguardando_devolucao'] loop
+      update public.solicitacao_aluguel set status = v_s where idsolicitacao = v_sol;
+      exit when v_s = p_status;
+    end loop;
+  end if;
+  return v_sol;
+end;
+$$;
+
+-- Prova registrada, como as Edge Functions fazem (iniciar e registrar), sem
+-- arquivo no bucket. Devolve o id. Chamar como postgres.
+create or replace function pg_temp.teste_prova(p_autor bigint, p_sol integer, p_momento text, p_tipo text)
+returns uuid
+language plpgsql
+as $$
+declare
+  v jsonb;
+begin
+  v := public.evidencia_iniciar_server(p_autor, p_sol, p_momento, p_tipo);
+  perform public.evidencia_registrar_server(
+    (v ->> 'id')::uuid,
+    encode(sha256(convert_to(gen_random_uuid()::text, 'UTF8')), 'hex'),
+    1000,
+    case when p_tipo = 'foto' then 'image/jpeg' else 'video/webm' end);
+  return (v ->> 'id')::uuid;
+end;
+$$;
+
+-- Chama uma RPC do app como o usuário (JWT dele e role authenticated) e
+-- devolve o resultado ('ok' quando a função não devolve nada) ou a mensagem
+-- de erro. Chamar como postgres; volta a postgres sem JWT.
+create or replace function pg_temp.teste_rpc(p_auth uuid, p_email text, p_sql text)
+returns text
+language plpgsql
+as $$
+declare
+  v text;
+begin
+  perform pg_temp.teste_jwt(p_auth, p_email);
+  begin
+    set role authenticated;
+    execute p_sql into v;
+    reset role;
+  exception when others then
+    reset role;
+    perform pg_temp.teste_jwt(null, null);
+    return sqlerrm;
+  end;
+  perform pg_temp.teste_jwt(null, null);
+  return coalesce(nullif(v, ''), 'ok');
+end;
+$$;
+
+-- Transação de teste do aluguel (linha própria), no status pedido, com o
+-- pagamento aprovado p_payment (valor 7500, nada reembolsado).
+create or replace function pg_temp.teste_transacao(p_sol integer, p_status text, p_payment text)
+returns integer
+language plpgsql
+as $$
+declare
+  v_trans integer;
+begin
+  insert into public.transacao_aluguel (idsolicitacao, iditem, idlocador, idlocatario,
+                                        external_reference, valor_esperado_centavos, valor_locador_centavos,
+                                        valor_pago_centavos, moeda, status_pagamento, mp_payment_id_aprovado,
+                                        data_inicio_real, data_fim_real, valor_final)
+  select s.idsolicitacao, s.iditem, s.idlocador, s.idlocatario,
+         'teste-reclamacao-' || s.idsolicitacao, 7500, 6750,
+         7500, 'BRL', p_status, p_payment,
+         s.data_inicio_prevista, s.data_fim_prevista, 75
+  from public.solicitacao_aluguel s
+  where s.idsolicitacao = p_sol
+  returning idtransacao into v_trans;
+  return v_trans;
+end;
+$$;
+
+-- Proposta em aberto da reclamação.
+create or replace function pg_temp.teste_proposta_aberta(p_rec bigint)
+returns bigint
+language sql
+as $$
+  select p.idproposta from public.reclamacao_proposta p
+  where p.idreclamacao = p_rec and p.resposta is null;
 $$;
 
 -- ============================================================================
@@ -557,6 +659,460 @@ exception when others then
 end $$;
 
 -- ============================================================================
+-- 2. Rito: abrir, propor, aceitar, recusar, devolução contestável
+-- ============================================================================
+do $$
+declare
+  a_id bigint; a_auth uuid; a_email text; a_cpf text;   -- locatário
+  b_id bigint; b_auth uuid; b_email text; b_cpf text;   -- locador
+  c_id bigint; c_auth uuid; c_email text; c_cpf text;   -- terceira
+  v_s1 integer; v_s2 integer; v_s3 integer; v_s4 integer; v_s5 integer; v_s6 integer; v_s7 integer; v_s8 integer;
+  v_r1 bigint; v_r2 bigint; v_r3 bigint; v_r4a bigint; v_r4b bigint; v_r5 bigint; v_r6 bigint;
+  v_p bigint;
+  v_ev uuid; v_ev2 uuid;
+  v_item integer;
+  v_teto bigint;
+  v_txt text;
+  v_hoje date := public.hoje_brasilia();
+  r text[] := '{}';
+  m_motivo constant text := 'Este motivo não pode ser aberto nesta etapa do aluguel.';
+  m_prazo constant text := 'O prazo para abrir esta reclamação acabou.';
+  m_ja constant text := 'Você já abriu uma reclamação neste aluguel.';
+  m_prova constant text := 'Anexe a prova do problema antes de abrir a reclamação.';
+  m_prova_inv constant text := 'Prova inválida para esta reclamação.';
+  m_rodada constant text := 'Nesta rodada só é possível aceitar ou recusar.';
+  m_fechada constant text := 'Esta proposta não está mais aberta.';
+  m_pausada constant text := 'A reclamação está pausada por uma disputa no Mercado Pago.';
+  m_participante constant text := 'Apenas participantes do aluguel podem abrir reclamação.';
+  m_versao constant text := 'Este aluguel não tem reclamação pelo app.';
+  m_aguarde constant text := 'Aguarde a resposta da outra parte.';
+  m_prop_nf constant text := 'Proposta não encontrada.';
+  m_resposta constant text := 'Resposta inválida.';
+  m_dev_provas constant text := 'Registre as provas da devolução antes de continuar.';
+  m_dev_so_locatario constant text := 'Só o locatário registra a devolução do item.';
+  m_dev_ja constant text := 'A devolução já foi registrada.';
+  m_contestar_so_locador constant text := 'Só o locador pode contestar a devolução.';
+  m_contestar_prazo constant text := 'O prazo para contestar a devolução acabou.';
+  m_dano_so_locador constant text := 'Só o locador, na reclamação de item não devolvido, acrescenta dano.';
+  m_dano_ja constant text := 'O dano já está nesta reclamação.';
+  m_prova_locatario constant text := 'Esta prova é do locatário.';
+  m_prova_etapa constant text := 'Esta prova não cabe nesta etapa do aluguel.';
+begin
+  begin
+    -- -------------------------------------------------------------- preparação
+    reset role;
+    perform pg_temp.teste_jwt(null, null);
+
+    select * into a_id, a_auth, a_email, a_cpf from pg_temp.teste_criar_usuario('Ana Teste Rito', true);
+    select * into b_id, b_auth, b_email, b_cpf from pg_temp.teste_criar_usuario('Bruno Teste Rito', true);
+    select * into c_id, c_auth, c_email, c_cpf from pg_temp.teste_criar_usuario('Carla Teste Rito', true);
+
+    -- ------------------------------------- locatário: "não entregue" (janela)
+    v_s1 := pg_temp.teste_aluguel(b_auth, b_id, a_id, 'aguardando_entrega');
+
+    r := r || array['locatário A', 'Não entregue antes do início do aluguel', m_motivo,
+      pg_temp.teste_rpc(a_auth, a_email, format(
+        'select public.abrir_reclamacao(%s, array[''nao_entregue''], ''Não recebi'', 5000, null)', v_s1))];
+    r := r || array['locador B', 'Locador abre "não entregue"', m_motivo,
+      pg_temp.teste_rpc(b_auth, b_email, format(
+        'select public.abrir_reclamacao(%s, array[''nao_entregue''], ''Não recebi'', 5000, null)', v_s1))];
+    r := r || array['terceira C', 'Abrir reclamação em aluguel alheio', m_participante,
+      pg_temp.teste_rpc(c_auth, c_email, format(
+        'select public.abrir_reclamacao(%s, array[''nao_entregue''], ''Não recebi'', 5000, null)', v_s1))];
+
+    -- Viagem no tempo: início 3 dias atrás, entrega registrada há 49 h.
+    update public.solicitacao_aluguel
+       set data_inicio_prevista = v_hoje - 3, data_fim_prevista = v_hoje + 2,
+           entrega_registrada_em = now() - interval '49 hours'
+     where idsolicitacao = v_s1;
+    r := r || array['locatário A', 'Não entregue 49 h depois do registro da entrega', m_prazo,
+      pg_temp.teste_rpc(a_auth, a_email, format(
+        'select public.abrir_reclamacao(%s, array[''nao_entregue''], ''Não recebi'', 5000, null)', v_s1))];
+
+    update public.solicitacao_aluguel
+       set entrega_registrada_em = now() - interval '47 hours'
+     where idsolicitacao = v_s1;
+    r := r || array['locatário A', 'Valor R$ 0,00', 'Informe um valor entre R$ 0,01 e o teto de R$ 75,00.',
+      pg_temp.teste_rpc(a_auth, a_email, format(
+        'select public.abrir_reclamacao(%s, array[''nao_entregue''], ''Não recebi'', 0, null)', v_s1))];
+    r := r || array['locatário A', 'Valor acima do teto (R$ 75,01)', 'Informe um valor entre R$ 0,01 e o teto de R$ 75,00.',
+      pg_temp.teste_rpc(a_auth, a_email, format(
+        'select public.abrir_reclamacao(%s, array[''nao_entregue''], ''Não recebi'', 7501, null)', v_s1))];
+
+    v_txt := pg_temp.teste_rpc(a_auth, a_email, format(
+      'select public.abrir_reclamacao(%s, array[''nao_entregue''], ''Não recebi'', 5000, ''Quero o valor de volta'')', v_s1));
+    r := r || array['locatário A', 'Abrir "não entregue" 47 h depois do registro da entrega', 'aberta',
+                    case when v_txt ~ '^[0-9]+$' then 'aberta' else v_txt end];
+    v_r1 := case when v_txt ~ '^[0-9]+$' then v_txt::bigint end;
+
+    select rc.status || ' / ' || s.status || ' / rodada ' || p.rodada || ' do ' || p.autor || ', ' || p.valor_centavos
+           || case when p.prazo_em - p.criada_em = interval '72 hours' then ', prazo 72 h' else ', prazo diferente' end
+      into v_txt
+    from public.reclamacao rc
+    join public.solicitacao_aluguel s on s.idsolicitacao = rc.idsolicitacao
+    join public.reclamacao_proposta p on p.idreclamacao = rc.idreclamacao
+    where rc.idreclamacao = v_r1;
+    r := r || array['servidor', 'Reclamação aberta (status / aluguel / proposta)',
+                    'aberta / em_reclamacao / rodada 1 do locatario, 5000, prazo 72 h', coalesce(v_txt, '(sem reclamação)')];
+    r := r || array['servidor', 'Aviso "reclamação aberta" para o locador', '1',
+                    (select count(*) from public.notificacoes_app n
+                     where n.idusuario = b_id and n.idsolicitacao = v_s1 and n.tipo = 'reclamacao_aberta')::text];
+    r := r || array['servidor', 'Item com "não entregue" fica disponível', 'true',
+                    (select i.disponivel::text from public.item i
+                     join public.solicitacao_aluguel s on s.iditem = i.iditem where s.idsolicitacao = v_s1)];
+
+    r := r || array['locatário A', 'Abrir a segunda reclamação do mesmo lado', m_ja,
+      pg_temp.teste_rpc(a_auth, a_email, format(
+        'select public.abrir_reclamacao(%s, array[''nao_entregue''], ''De novo'', 5000, null)', v_s1))];
+
+    -- --------------------------------- locatário: "não funciona" (com prova)
+    v_s2 := pg_temp.teste_aluguel(b_auth, b_id, a_id, 'aprovado');
+    r := r || array['locatário A', 'Não funciona com o aluguel aprovado (antes da entrega)', m_motivo,
+      pg_temp.teste_rpc(a_auth, a_email, format(
+        'select public.abrir_reclamacao(%s, array[''nao_funciona''], ''Veio quebrado'', 5000, null)', v_s2))];
+
+    update public.solicitacao_aluguel set status = 'aguardando_entrega' where idsolicitacao = v_s2;
+    r := r || array['locatário A', 'Não funciona sem prova', m_prova,
+      pg_temp.teste_rpc(a_auth, a_email, format(
+        'select public.abrir_reclamacao(%s, array[''nao_funciona''], ''Veio quebrado'', 5000, null)', v_s2))];
+
+    v_ev := pg_temp.teste_prova(a_id, v_s2, 'recebimento', 'foto');
+    r := r || array['locatário A', 'Não funciona com prova de outro momento (recebimento)', m_prova_inv,
+      pg_temp.teste_rpc(a_auth, a_email, format(
+        'select public.abrir_reclamacao(%s, array[''nao_funciona''], ''Veio quebrado'', 5000, null, array[%L]::uuid[])',
+        v_s2, v_ev))];
+
+    v_ev2 := pg_temp.teste_prova(a_id, v_s2, 'reclamacao', 'foto');
+    r := r || array['locatário A', 'Dois motivos do locatário', m_motivo,
+      pg_temp.teste_rpc(a_auth, a_email, format(
+        'select public.abrir_reclamacao(%s, array[''nao_funciona'', ''nao_entregue''], ''Veio quebrado'', 5000, null, array[%L]::uuid[])',
+        v_s2, v_ev2))];
+
+    v_txt := pg_temp.teste_rpc(a_auth, a_email, format(
+      'select public.abrir_reclamacao(%s, array[''nao_funciona''], ''Veio quebrado'', 5000, null, array[%L]::uuid[])',
+      v_s2, v_ev2));
+    r := r || array['locatário A', 'Abrir "não funciona" com a foto da reclamação', 'aberta',
+                    case when v_txt ~ '^[0-9]+$' then 'aberta' else v_txt end];
+    v_r2 := case when v_txt ~ '^[0-9]+$' then v_txt::bigint end;
+
+    r := r || array['servidor', 'Prova ligada à reclamação / item com o locatário fica indisponível', 'ligada / false',
+                    case when (select e.idreclamacao from public.evidencia e where e.id = v_ev2) = v_r2
+                         then 'ligada' else 'não ligada' end
+                    || ' / ' || (select i.disponivel::text from public.item i
+                                 join public.solicitacao_aluguel s on s.iditem = i.iditem where s.idsolicitacao = v_s2)];
+
+    -- ------------------------------------------- locador: dano e atraso
+    v_s3 := pg_temp.teste_aluguel(b_auth, b_id, a_id, 'aguardando_devolucao');
+    r := r || array['locador B', 'Atraso com a devolução informada antes da data de fim', m_motivo,
+      pg_temp.teste_rpc(b_auth, b_email, format(
+        'select public.abrir_reclamacao(%s, array[''atraso''], ''Atrasou'', 1000, null)', v_s3))];
+    r := r || array['locador B', 'Dano sem prova', m_prova,
+      pg_temp.teste_rpc(b_auth, b_email, format(
+        'select public.abrir_reclamacao(%s, array[''dano''], ''Voltou riscado'', 1000, null)', v_s3))];
+    r := r || array['locatário A', 'Locatário abre "dano"', m_motivo,
+      pg_temp.teste_rpc(a_auth, a_email, format(
+        'select public.abrir_reclamacao(%s, array[''dano''], ''Voltou riscado'', 1000, null)', v_s3))];
+
+    v_ev := pg_temp.teste_prova(b_id, v_s3, 'reclamacao', 'foto');
+    update public.solicitacao_aluguel
+       set devolucao_informada_em = now() - interval '49 hours'
+     where idsolicitacao = v_s3;
+    r := r || array['locador B', 'Dano 49 h depois da devolução informada', m_prazo,
+      pg_temp.teste_rpc(b_auth, b_email, format(
+        'select public.abrir_reclamacao(%s, array[''dano''], ''Voltou riscado'', 1000, null, array[%L]::uuid[])',
+        v_s3, v_ev))];
+
+    -- Devolução informada agora, 3 dias depois da data de fim.
+    update public.solicitacao_aluguel
+       set data_inicio_prevista = v_hoje - 6, data_fim_prevista = v_hoje - 3,
+           devolucao_informada_em = now() - interval '1 minute'
+     where idsolicitacao = v_s3;
+    select 150000 + 2500 * (privado.data_brasilia(s.devolucao_informada_em) - s.data_fim_prevista)
+      into v_teto
+    from public.solicitacao_aluguel s where s.idsolicitacao = v_s3;
+
+    r := r || array['locador B', 'Dano e atraso acima do teto',
+                    'Informe um valor entre R$ 0,01 e o teto de ' || public.formatar_brl_centavos(v_teto) || '.',
+      pg_temp.teste_rpc(b_auth, b_email, format(
+        'select public.abrir_reclamacao(%s, array[''dano'', ''atraso''], ''Voltou riscado e atrasado'', %s, null, array[%L]::uuid[])',
+        v_s3, v_teto + 1, v_ev))];
+
+    v_txt := pg_temp.teste_rpc(b_auth, b_email, format(
+      'select public.abrir_reclamacao(%s, array[''dano'', ''atraso''], ''Voltou riscado e atrasado'', 100000, null, array[%L]::uuid[])',
+      v_s3, v_ev));
+    r := r || array['locador B', 'Abrir dano e atraso com foto', 'aberta',
+                    case when v_txt ~ '^[0-9]+$' then 'aberta' else v_txt end];
+    v_r3 := case when v_txt ~ '^[0-9]+$' then v_txt::bigint end;
+    r := r || array['servidor', 'Teto gravado / motivos', v_teto || ' / {atraso,dano}',
+                    coalesce((select rc.teto_centavos || ' / ' || rc.motivos::text
+                              from public.reclamacao rc where rc.idreclamacao = v_r3), '(sem reclamação)')];
+
+    -- ------------------------------------------------- rodadas de proposta
+    v_p := pg_temp.teste_proposta_aberta(v_r3);
+    r := r || array['locador B', 'Responder à própria proposta', m_aguarde,
+      pg_temp.teste_rpc(b_auth, b_email, format('select public.responder_proposta(%s, ''aceita'')', v_p))];
+    r := r || array['terceira C', 'Responder a proposta de aluguel alheio', m_prop_nf,
+      pg_temp.teste_rpc(c_auth, c_email, format('select public.responder_proposta(%s, ''aceita'')', v_p))];
+    r := r || array['locatário A', 'Resposta desconhecida', m_resposta,
+      pg_temp.teste_rpc(a_auth, a_email, format('select public.responder_proposta(%s, ''talvez'')', v_p))];
+    r := r || array['locatário A', 'Contraproposta de R$ 0,00',
+                    'Informe um valor entre R$ 0,01 e o teto de ' || public.formatar_brl_centavos(v_teto) || '.',
+      pg_temp.teste_rpc(a_auth, a_email, format('select public.responder_proposta(%s, ''contraproposta'', 0)', v_p))];
+    r := r || array['locatário A', 'Contraproposta (rodada 2)', 'ok',
+      pg_temp.teste_rpc(a_auth, a_email, format(
+        'select public.responder_proposta(%s, ''contraproposta'', 50000, ''Posso pagar metade'')', v_p))];
+    r := r || array['locatário A', 'Responder de novo à proposta da rodada 1', m_fechada,
+      pg_temp.teste_rpc(a_auth, a_email, format('select public.responder_proposta(%s, ''aceita'')', v_p))];
+
+    v_p := pg_temp.teste_proposta_aberta(v_r3);
+    r := r || array['locador B', 'Contraproposta (rodada 3)', 'ok',
+      pg_temp.teste_rpc(b_auth, b_email, format('select public.responder_proposta(%s, ''contraproposta'', 80000)', v_p))];
+
+    v_p := pg_temp.teste_proposta_aberta(v_r3);
+    r := r || array['locatário A', 'Contraproposta na 3ª rodada', m_rodada,
+      pg_temp.teste_rpc(a_auth, a_email, format('select public.responder_proposta(%s, ''contraproposta'', 70000)', v_p))];
+    r := r || array['locatário A', 'Aceitar na 3ª rodada', 'ok',
+      pg_temp.teste_rpc(a_auth, a_email, format('select public.responder_proposta(%s, ''aceita'')', v_p))];
+
+    select rc.status || ' / ' || rc.valor_acordado_centavos
+           || case when abs(extract(epoch from rc.prazo_pagamento_em - now()) - 259200) < 60
+                   then ' / prazo 72 h' else ' / prazo diferente' end
+           || ' / ' || s.status
+      into v_txt
+    from public.reclamacao rc
+    join public.solicitacao_aluguel s on s.idsolicitacao = rc.idsolicitacao
+    where rc.idreclamacao = v_r3;
+    r := r || array['servidor', 'Acordo do locador (status / valor / prazo / aluguel)',
+                    'aguardando_pagamento / 80000 / prazo 72 h / em_reclamacao', coalesce(v_txt, '(sem reclamação)')];
+    r := r || array['servidor', 'Rodadas (rodada, autor, resposta)',
+                    '1 locador contraproposta, 2 locatario contraproposta, 3 locador aceita',
+                    coalesce((select string_agg(p.rodada || ' ' || p.autor || ' ' || coalesce(p.resposta, 'aberta'), ', '
+                                                order by p.idproposta)
+                              from public.reclamacao_proposta p where p.idreclamacao = v_r3), '(sem propostas)')];
+
+    -- Acordo da reclamação do locatário: estorno.
+    v_p := pg_temp.teste_proposta_aberta(v_r1);
+    r := r || array['locador B', 'Aceitar a proposta do locatário', 'ok',
+      pg_temp.teste_rpc(b_auth, b_email, format('select public.responder_proposta(%s, ''aceita'')', v_p))];
+    r := r || array['servidor', 'Acordo do locatário (status / valor)', 'aguardando_estorno / 5000',
+                    coalesce((select rc.status || ' / ' || rc.valor_acordado_centavos
+                              from public.reclamacao rc where rc.idreclamacao = v_r1), '(sem reclamação)')];
+
+    -- Recusa: sem acordo e o aluguel conclui.
+    v_p := pg_temp.teste_proposta_aberta(v_r2);
+    r := r || array['locador B', 'Recusar a proposta', 'ok',
+      pg_temp.teste_rpc(b_auth, b_email, format('select public.responder_proposta(%s, ''recusada'')', v_p))];
+    select rc.status || ' / ' || s.status
+           || case when s.encerrado_em is not null and rc.encerrada_em is not null
+                   then ' / encerrados com data' else ' / sem data de fim' end
+      into v_txt
+    from public.reclamacao rc
+    join public.solicitacao_aluguel s on s.idsolicitacao = rc.idsolicitacao
+    where rc.idreclamacao = v_r2;
+    r := r || array['servidor', 'Recusa (reclamação / aluguel / datas)', 'sem_acordo / concluido / encerrados com data',
+                    coalesce(v_txt, '(sem reclamação)')];
+    r := r || array['servidor', 'Aviso de "sem acordo" para as duas partes', '2',
+                    (select count(*) from public.notificacoes_app n
+                     where n.idsolicitacao = v_s2 and n.tipo = 'reclamacao_sem_acordo')::text];
+
+    -- ------------------------------------------------ duas reclamações
+    v_s4 := pg_temp.teste_aluguel(b_auth, b_id, a_id, 'aguardando_entrega');
+    update public.solicitacao_aluguel
+       set data_inicio_prevista = v_hoje - 1, data_fim_prevista = v_hoje + 2,
+           entrega_registrada_em = now() - interval '1 hour'
+     where idsolicitacao = v_s4;
+    v_txt := pg_temp.teste_rpc(a_auth, a_email, format(
+      'select public.abrir_reclamacao(%s, array[''nao_entregue''], ''Não recebi'', 3000, null)', v_s4));
+    v_r4a := case when v_txt ~ '^[0-9]+$' then v_txt::bigint end;
+    r := r || array['locatário A', 'Abrir "não entregue" (primeira reclamação)', 'aberta',
+                    case when v_txt ~ '^[0-9]+$' then 'aberta' else v_txt end];
+
+    r := r || array['locador B', 'Não devolvido antes de 7 dias depois do fim', m_motivo,
+      pg_temp.teste_rpc(b_auth, b_email, format(
+        'select public.abrir_reclamacao(%s, array[''nao_devolvido''], ''Não devolveu'', 10000, null)', v_s4))];
+
+    update public.solicitacao_aluguel
+       set data_inicio_prevista = v_hoje - 10, data_fim_prevista = v_hoje - 8
+     where idsolicitacao = v_s4;
+    v_txt := pg_temp.teste_rpc(b_auth, b_email, format(
+      'select public.abrir_reclamacao(%s, array[''nao_devolvido''], ''Não devolveu'', 10000, null)', v_s4));
+    v_r4b := case when v_txt ~ '^[0-9]+$' then v_txt::bigint end;
+    r := r || array['locador B', 'Não devolvido 8 dias depois do fim (segunda reclamação)', 'aberta',
+                    case when v_txt ~ '^[0-9]+$' then 'aberta' else v_txt end];
+    r := r || array['servidor', 'Duas reclamações (aluguel / item disponível)', 'em_reclamacao / false',
+                    (select s.status || ' / ' || i.disponivel::text from public.solicitacao_aluguel s
+                     join public.item i on i.iditem = s.iditem where s.idsolicitacao = v_s4)];
+
+    v_p := pg_temp.teste_proposta_aberta(v_r4a);
+    perform pg_temp.teste_rpc(b_auth, b_email, format('select public.responder_proposta(%s, ''recusada'')', v_p));
+    r := r || array['servidor', 'Uma encerrada e outra aberta (reclamações / aluguel)', 'sem_acordo, aberta / em_reclamacao',
+                    (select string_agg(rc.status, ', ' order by rc.idreclamacao) from public.reclamacao rc
+                     where rc.idsolicitacao = v_s4)
+                    || ' / ' || (select s.status from public.solicitacao_aluguel s where s.idsolicitacao = v_s4)];
+
+    v_p := pg_temp.teste_proposta_aberta(v_r4b);
+    perform pg_temp.teste_rpc(a_auth, a_email, format('select public.responder_proposta(%s, ''recusada'')', v_p));
+    r := r || array['servidor', 'As duas encerradas (aluguel)', 'concluido',
+                    (select s.status from public.solicitacao_aluguel s where s.idsolicitacao = v_s4)];
+
+    -- ---------------- "disse que devolveu, mas não recebi" e devolução
+    v_s5 := pg_temp.teste_aluguel(b_auth, b_id, a_id, 'aguardando_devolucao');
+    v_txt := pg_temp.teste_rpc(b_auth, b_email, format(
+      'select public.abrir_reclamacao(%s, array[''nao_devolvido''], ''Disse que devolveu, mas não recebi'', 20000, null)', v_s5));
+    v_r5 := case when v_txt ~ '^[0-9]+$' then v_txt::bigint end;
+    r := r || array['locador B', 'Não devolvido logo depois da devolução informada', 'aberta',
+                    case when v_txt ~ '^[0-9]+$' then 'aberta' else v_txt end];
+    r := r || array['servidor', 'Item com "não devolvido" fica indisponível', 'false',
+                    (select i.disponivel::text from public.item i
+                     join public.solicitacao_aluguel s on s.iditem = i.iditem where s.idsolicitacao = v_s5)];
+
+    r := r || array['locatário A', 'Registrar devolução sem prova', m_dev_provas,
+      pg_temp.teste_rpc(a_auth, a_email, format(
+        'select public.registrar_devolucao_reclamacao(%s, ''{}''::uuid[])', v_r5))];
+    r := r || array['locador B', 'Locador registra a devolução', m_dev_so_locatario,
+      pg_temp.teste_rpc(b_auth, b_email, format(
+        'select public.registrar_devolucao_reclamacao(%s, ''{}''::uuid[])', v_r5))];
+
+    v_ev := pg_temp.teste_prova(a_id, v_s5, 'devolucao_reclamacao', 'foto');
+    r := r || array['locatário A', 'Registrar devolução com foto', 'ok',
+      pg_temp.teste_rpc(a_auth, a_email, format(
+        'select public.registrar_devolucao_reclamacao(%s, array[%L]::uuid[])', v_r5, v_ev))];
+    r := r || array['servidor', 'Devolução registrada (item disponível / prova ligada)', 'true / ligada',
+                    (select i.disponivel::text from public.item i
+                     join public.solicitacao_aluguel s on s.iditem = i.iditem where s.idsolicitacao = v_s5)
+                    || ' / ' || case when (select e.idreclamacao from public.evidencia e where e.id = v_ev) = v_r5
+                                     then 'ligada' else 'não ligada' end];
+    r := r || array['locatário A', 'Registrar a devolução de novo', m_dev_ja,
+      pg_temp.teste_rpc(a_auth, a_email, format(
+        'select public.registrar_devolucao_reclamacao(%s, ''{}''::uuid[])', v_r5))];
+    r := r || array['locatário A', 'Locatário contesta a devolução', m_contestar_so_locador,
+      pg_temp.teste_rpc(a_auth, a_email, format('select public.contestar_devolucao(%s)', v_r5))];
+    r := r || array['locador B', 'Contestar a devolução ("não recebi")', 'ok',
+      pg_temp.teste_rpc(b_auth, b_email, format('select public.contestar_devolucao(%s)', v_r5))];
+    r := r || array['servidor', 'Devolução contestada (devolução / contestação / item disponível)',
+                    'nula / com data / false',
+                    (select case when rc.item_devolvido_em is null then 'nula' else 'com data' end
+                            || ' / ' || case when rc.devolucao_contestada_em is not null then 'com data' else 'nula' end
+                            || ' / ' || i.disponivel::text
+                     from public.reclamacao rc
+                     join public.solicitacao_aluguel s on s.idsolicitacao = rc.idsolicitacao
+                     join public.item i on i.iditem = s.iditem
+                     where rc.idreclamacao = v_r5)];
+
+    v_ev := pg_temp.teste_prova(a_id, v_s5, 'devolucao_reclamacao', 'foto');
+    r := r || array['locatário A', 'Registrar a devolução de novo depois da contestação', 'ok',
+      pg_temp.teste_rpc(a_auth, a_email, format(
+        'select public.registrar_devolucao_reclamacao(%s, array[%L]::uuid[])', v_r5, v_ev))];
+    update public.reclamacao set item_devolvido_em = now() - interval '49 hours' where idreclamacao = v_r5;
+    r := r || array['locador B', 'Contestar 49 h depois da devolução registrada', m_contestar_prazo,
+      pg_temp.teste_rpc(b_auth, b_email, format('select public.contestar_devolucao(%s)', v_r5))];
+    update public.reclamacao set item_devolvido_em = now() - interval '1 hour' where idreclamacao = v_r5;
+
+    -- ------------------------------------------------- acrescentar dano
+    v_p := pg_temp.teste_proposta_aberta(v_r5);
+    r := r || array['locatário A', 'Contraproposta (rodada 2) antes do dano', 'ok',
+      pg_temp.teste_rpc(a_auth, a_email, format('select public.responder_proposta(%s, ''contraproposta'', 10000)', v_p))];
+    r := r || array['locatário A', 'Locatário acrescenta dano', m_dano_so_locador,
+      pg_temp.teste_rpc(a_auth, a_email, format(
+        'select public.acrescentar_dano(%s, 30000, null, ''{}''::uuid[])', v_r5))];
+    r := r || array['locador B', 'Acrescentar dano sem prova', m_prova,
+      pg_temp.teste_rpc(b_auth, b_email, format(
+        'select public.acrescentar_dano(%s, 30000, null, ''{}''::uuid[])', v_r5))];
+    v_ev := pg_temp.teste_prova(b_id, v_s5, 'reclamacao', 'foto');
+    r := r || array['locador B', 'Acrescentar dano com foto', 'ok',
+      pg_temp.teste_rpc(b_auth, b_email, format(
+        'select public.acrescentar_dano(%s, 30000, ''Voltou quebrado'', array[%L]::uuid[])', v_r5, v_ev))];
+    r := r || array['servidor', 'Depois do dano (motivos / propostas)',
+                    '{dano,nao_devolvido} / 1 locador contraproposta, 2 locatario substituida, 1 locador aberta',
+                    (select rc.motivos::text from public.reclamacao rc where rc.idreclamacao = v_r5)
+                    || ' / ' || (select string_agg(p.rodada || ' ' || p.autor || ' ' || coalesce(p.resposta, 'aberta'), ', '
+                                                   order by p.idproposta)
+                                 from public.reclamacao_proposta p where p.idreclamacao = v_r5)];
+    r := r || array['locador B', 'Acrescentar dano de novo', m_dano_ja,
+      pg_temp.teste_rpc(b_auth, b_email, format(
+        'select public.acrescentar_dano(%s, 30000, null, ''{}''::uuid[])', v_r5))];
+
+    -- ------------------------------------------ disputa no Mercado Pago
+    v_s6 := pg_temp.teste_aluguel(b_auth, b_id, a_id, 'aguardando_entrega');
+    update public.solicitacao_aluguel
+       set data_inicio_prevista = v_hoje - 1, data_fim_prevista = v_hoje + 2,
+           entrega_registrada_em = now() - interval '1 hour'
+     where idsolicitacao = v_s6;
+    perform pg_temp.teste_transacao(v_s6, 'em_disputa', 'teste-reclamacao-' || v_s6);
+    v_txt := pg_temp.teste_rpc(a_auth, a_email, format(
+      'select public.abrir_reclamacao(%s, array[''nao_entregue''], ''Não recebi'', 4000, null)', v_s6));
+    v_r6 := case when v_txt ~ '^[0-9]+$' then v_txt::bigint end;
+    r := r || array['locatário A', 'Abrir com a transação em disputa (status / antes da pausa)', 'pausada_mp / aberta',
+                    coalesce((select rc.status || ' / ' || rc.status_antes_pausa
+                              from public.reclamacao rc where rc.idreclamacao = v_r6), v_txt)];
+    v_p := pg_temp.teste_proposta_aberta(v_r6);
+    r := r || array['locador B', 'Responder com a reclamação pausada', m_pausada,
+      pg_temp.teste_rpc(b_auth, b_email, format('select public.responder_proposta(%s, ''aceita'')', v_p))];
+
+    -- ------------------------------------------------ contrato v2 e provas
+    insert into public.solicitacao_aluguel (iditem, idlocador, idlocatario, data_inicio_prevista,
+                                            data_fim_prevista, valor_total_previsto, status)
+    values (pg_temp.teste_item(b_auth, false), b_id, a_id, v_hoje + 10, v_hoje + 13, 75, 'pendente')
+    returning idsolicitacao, iditem into v_s7, v_item;
+    v_txt := privado.montar_texto_contrato('v2', v_item, v_hoje + 10, v_hoje + 13, a_id);
+    insert into public.contrato_aluguel (idsolicitacao, versao_modelo, versao_numero, texto, hash_sha256,
+                                         valor_aluguel_centavos, valor_reposicao_centavos,
+                                         diaria_atraso_centavos, exige_video, aceite_locatario_em)
+    values (v_s7, 'v2', 2, v_txt, privado.hash_texto(v_txt), 7500, 150000, 2500, false, now());
+    update public.solicitacao_aluguel set status = 'aprovado' where idsolicitacao = v_s7;
+    update public.solicitacao_aluguel set status = 'aguardando_entrega' where idsolicitacao = v_s7;
+    r := r || array['locatário A', 'Abrir reclamação em aluguel com contrato v2', m_versao,
+      pg_temp.teste_rpc(a_auth, a_email, format(
+        'select public.abrir_reclamacao(%s, array[''nao_entregue''], ''Não recebi'', 1000, null)', v_s7))];
+    begin
+      perform public.evidencia_iniciar_server(a_id, v_s7, 'reclamacao', 'foto');
+      r := r || array['servidor', 'Prova da reclamação em aluguel com contrato v2', m_prova_etapa, 'iniciou'];
+    exception when others then
+      r := r || array['servidor', 'Prova da reclamação em aluguel com contrato v2', m_prova_etapa, sqlerrm];
+    end;
+
+    v_s8 := pg_temp.teste_aluguel(b_auth, b_id, a_id, 'aguardando_entrega');
+    begin
+      perform public.evidencia_iniciar_server(b_id, v_s8, 'reclamacao', 'foto');
+      r := r || array['servidor', 'Prova da reclamação do locador no recebimento', m_prova_locatario, 'iniciou'];
+    exception when others then
+      r := r || array['servidor', 'Prova da reclamação do locador no recebimento', m_prova_locatario, sqlerrm];
+    end;
+    begin
+      perform public.evidencia_iniciar_server(a_id, v_s8, 'devolucao_reclamacao', 'foto');
+      r := r || array['servidor', 'Prova de devolução da reclamação fora da reclamação', m_prova_etapa, 'iniciou'];
+    exception when others then
+      r := r || array['servidor', 'Prova de devolução da reclamação fora da reclamação', m_prova_etapa, sqlerrm];
+    end;
+
+    r := r || array['script', 'Seção 2 executada até o fim', 'ok', 'ok'];
+    raise exception using errcode = 'P0001', message = 'fim';
+  exception
+    when sqlstate 'P0001' then
+      if sqlerrm <> 'fim' then
+        r := r || array['script', 'Seção 2 executada até o fim', 'ok', 'erro: ' || sqlerrm];
+      end if;
+    when others then
+      r := r || array['script', 'Seção 2 executada até o fim', 'ok', 'erro: ' || sqlstate || ': ' || sqlerrm];
+  end;
+
+  reset role;
+  perform set_config('request.jwt.claims', '', false);
+  perform set_config('request.jwt.claim.sub', '', false);
+
+  for i in 1 .. coalesce(array_length(r, 1), 0) / 4 loop
+    insert into resultado_reclamacao values (
+      200 + i, '2. Rito da reclamação',
+      r[(i - 1) * 4 + 1], r[(i - 1) * 4 + 2], r[(i - 1) * 4 + 3], r[(i - 1) * 4 + 4],
+      case when r[(i - 1) * 4 + 3] = r[(i - 1) * 4 + 4] then 'OK' else 'FALHOU' end
+    );
+  end loop;
+exception when others then
+  reset role;
+  raise;
+end $$;
+
+-- ============================================================================
 -- resultado
 -- ============================================================================
 reset role;
@@ -564,7 +1120,7 @@ reset role;
 -- Seção que não chegou a gravar a linha final aparece como ausente.
 insert into resultado_reclamacao
 select s.n * 100 + 99, s.secao, 'script', 'Seção ' || s.n || ' executada até o fim', 'ok', 'ausente', 'FALHOU'
-from (values (1, '1. Base da reclamação')) as s(n, secao)
+from (values (1, '1. Base da reclamação'), (2, '2. Rito da reclamação')) as s(n, secao)
 where not exists (
   select 1 from resultado_reclamacao x
   where x.secao = s.secao and x.teste = 'Seção ' || s.n || ' executada até o fim'
