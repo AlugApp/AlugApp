@@ -19,21 +19,31 @@ export interface ContratoAluguel {
   versao_modelo: string;
   versao_numero: number;
   valor_reposicao_centavos: number;
+  /** Item com motor, bateria ou partes móveis: as provas pedem vídeo além da foto (contrato v2 ou maior). */
+  exige_video: boolean;
   aceite_locatario_em: string;
   aceite_locador_em: string | null;
   /** Nome completo e CPF mascarado das partes; só existe depois do pagamento. */
   anexo_identificacao: string | null;
 }
 
-export type ResumoContrato = Pick<ContratoAluguel, 'idsolicitacao' | 'valor_reposicao_centavos' | 'aceite_locador_em'>;
+export type ResumoContrato = Pick<
+  ContratoAluguel,
+  'idsolicitacao' | 'valor_reposicao_centavos' | 'aceite_locador_em' | 'versao_numero' | 'exige_video'
+>;
 
 /**
  * O app lê contrato_aluguel por grant de coluna: os IPs dos aceites e o anexo
  * completo (cifrado e o hash dele) não são liberados, então select('*') falha.
  */
 const COLUNAS_CONTRATO =
-  'idsolicitacao, texto, hash_sha256, versao_modelo, versao_numero, valor_reposicao_centavos, aceite_locatario_em, aceite_locador_em, anexo_identificacao';
-const COLUNAS_RESUMO = 'idsolicitacao, valor_reposicao_centavos, aceite_locador_em';
+  'idsolicitacao, texto, hash_sha256, versao_modelo, versao_numero, valor_reposicao_centavos, exige_video, aceite_locatario_em, aceite_locador_em, anexo_identificacao';
+const COLUNAS_RESUMO = 'idsolicitacao, valor_reposicao_centavos, aceite_locador_em, versao_numero, exige_video';
+
+/** A partir do contrato v2, entrega, recebimento e devolução exigem as provas novas (RF050). */
+export function usaProvasNovas(contrato: Pick<ContratoAluguel, 'versao_numero'> | null | undefined): boolean {
+  return Number(contrato?.versao_numero ?? 0) >= 2;
+}
 
 export const MENSAGEM_CONTRATO_ATUALIZADO = 'O contrato foi atualizado. Revise e aceite de novo.';
 /** Falha ao registrar (aceite do locador ou pedido) por motivo desconhecido. */
@@ -139,7 +149,7 @@ export async function buscarContrato(idsolicitacao: number): Promise<ContratoAlu
   return (data as unknown as ContratoAluguel | null) ?? null;
 }
 
-/** Valor de reposição e aceite do locador dos pedidos com contrato, por id do pedido. */
+/** Valor de reposição, aceite do locador e versão dos pedidos com contrato, por id do pedido. */
 export async function buscarResumosContratos(ids: number[]): Promise<Record<number, ResumoContrato>> {
   if (ids.length === 0) return {};
   try {

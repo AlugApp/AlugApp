@@ -13,7 +13,6 @@ describe('Termos de Uso (RF047)', () => {
   beforeEach(() => jest.clearAllMocks());
 
   test('[AUT-150] precisa aceitar quando a versão aceita é outra ou não existe', () => {
-    expect(VERSAO_TERMOS).toBe('2026-12-v1');
     // Sem perfil quem decide é a tela de completar o perfil.
     expect(precisaAceitarTermos(null)).toBe(false);
     expect(precisaAceitarTermos({ aceite_termos_versao: null })).toBe(true);
@@ -26,12 +25,19 @@ describe('Termos de Uso (RF047)', () => {
   test('[AUT-151] aceitarTermos chama a RPC com a versão vigente e traduz erro', async () => {
     rpc.mockResolvedValueOnce({ data: '2026-12-08T12:00:00Z', error: null });
     await expect(aceitarTermos()).resolves.toEqual({ ok: true });
-    expect(rpc).toHaveBeenCalledWith('aceitar_termos', { p_versao: '2026-12-v1' });
+    expect(rpc).toHaveBeenCalledWith('aceitar_termos', { p_versao: VERSAO_TERMOS });
 
     rpc.mockResolvedValueOnce({ data: null, error: { message: 'x' } });
     await expect(aceitarTermos()).resolves.toEqual({
       ok: false,
       erro: 'Não foi possível registrar o aceite. Tente novamente.',
     });
+  });
+
+  test("[AUT-199] VERSAO_TERMOS é '2026-12-v2' e quem aceitou a v1 aceita de novo", () => {
+    // Termos v2 (Entrega 2): seção "Provas do aluguel". Igual a termos_versao_vigente() no banco.
+    expect(VERSAO_TERMOS).toBe('2026-12-v2');
+    expect(precisaAceitarTermos({ aceite_termos_versao: '2026-12-v1' })).toBe(true);
+    expect(precisaAceitarTermos({ aceite_termos_versao: '2026-12-v2' })).toBe(false);
   });
 });

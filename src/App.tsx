@@ -247,7 +247,7 @@ const AppContent: React.FC = () => {
             else if (newSol.status === 'aprovado')
               notificar(categoria, `Pagamento de "${item}" confirmado!`, 'success', 'Aguarde o locador registrar o estado do item.');
             else if (newSol.status === 'aguardando_entrega')
-              notificar(categoria, `"${item}" está pronto para entrega!`, 'success', 'Acesse o Chat e confirme o recebimento com uma foto.');
+              notificar(categoria, `"${item}" está pronto para entrega!`, 'success', 'Acesse o Chat e confirme o recebimento registrando o estado do item.');
             else if (newSol.status === 'rejeitado')
               notificar(categoria, `Pedido de "${item}" recusado`, 'info', 'O locador não pôde aceitar desta vez.');
             else if (newSol.status === 'cancelado')
@@ -268,7 +268,7 @@ const AppContent: React.FC = () => {
             const userRes = await supabase.from('perfil_publico').select('fullName').eq('id', newSol.idlocatario).single();
             const nome = userRes.data?.fullName || 'Locatário';
             if (newSol.status === 'aprovado')
-              notificar(categoria, `${nome} pagou o aluguel de "${item}"!`, 'success', 'Acesse o Chat e registre a foto antes da entrega.');
+              notificar(categoria, `${nome} pagou o aluguel de "${item}"!`, 'success', 'Acesse o Chat e registre o estado do item antes da entrega.');
             else if (newSol.status === 'em_andamento')
               notificar(categoria, `${nome} confirmou o recebimento de "${item}"`, 'success', 'O item está em uso. Aguarde a devolução.');
             else if (newSol.status === 'aguardando_devolucao')

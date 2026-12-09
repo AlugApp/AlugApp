@@ -48,3 +48,128 @@ npx supabase functions deploy mp-sync-tarifas --no-verify-jwt
 1. Em **Suas integrações → Configuração do app / Redirect URI OAuth**: cadastrar `https://qpoecvsparsmarnraskz.supabase.co/functions/v1/mp-oauth-callback`.
 2. Em **Suas integrações → Webhooks**: cadastrar `https://qpoecvsparsmarnraskz.supabase.co/functions/v1/mp-webhook-ingest` e marcar **`Pagamentos` (`payment`)** (além de `order` para legado).
 3. Configurar cron diário (pg_cron / GitHub Action) chamando `mp-sync-tarifas` com `x-internal-secret`.
+
+# Provas do aluguel (Entrega 2)
+
+Foto e vídeo de entrega, recebimento, devolução e provas extras, em aluguéis com contrato `v2` ou maior. Os arquivos ficam no bucket **privado** `evidencias` (nenhuma política de storage para clientes: o app envia por URL assinada de upload e lê por URL assinada de leitura). As linhas ficam na tabela `evidencia`, escrita só pelo servidor. As regras de participante, papel, etapa, versão do contrato e prazo de 15 min ficam no banco (RPCs `_server` da migration `20261221_evidencias`); as funções só falam com o Storage e com a TSA.
+
+## Funções
+
+| Função | JWT Usuário | Quem chama | Descrição |
+| :--- | :---: | :--- | :--- |
+| `evidencia-iniciar` | Sim | App | `{ idsolicitacao, momento, tipo: 'foto'\|'video', extensao?: 'jpg'\|'webm'\|'mp4' }` → `evidencia_iniciar_server` cria a prova (com o código de 4 dígitos, no vídeo) → `200 { id, codigo, path, token }` (`createSignedUploadUrl` do caminho, **sem upsert**). Recusa do banco → `409 { error }` com a mensagem do banco. |
+| `evidencia-registrar` | Sim | App | `{ id }` → baixa o arquivo, confere tipo e tamanho (foto JPEG até 5 MB; vídeo WebM ou MP4 até 10 MB) e a assinatura dos bytes (JPEG `FF D8 FF`, WebM `1A 45 DF A3`, MP4 `ftyp`), calcula o SHA-256 e chama `evidencia_registrar_server` (horário do servidor) → `200 { sha256, registrado_em, carimbo }`. Depois pede o carimbo RFC 3161; se a TSA falhar, a prova vale assim mesmo (`carimbo: false`). Prova de outra pessoa ou inexistente → `404`; arquivo que não chegou (objeto não encontrado no Storage) → `404` (pode enviar de novo); arquivo inválido ("Formato de arquivo não aceito." quando os bytes não são do formato), prazo de 15 min vencido ou recusa do registro (errcode `22023`/`P0002`) → apaga o arquivo e responde `422 { error }`. Prova já registrada → `200` com o registro (pedido repetido). |
+| `evidencia-url` | Sim | App | `{ id }` → `evidencia_caminho_para_leitura` → `200 { url }` (URL assinada de leitura, 300 s) ou `403` (não é parte do aluguel, prova não registrada ou arquivo já apagado); objeto ausente no Storage → `404`. |
+| `evidencias-manutencao` | Interno (`x-internal-secret`) | pg_cron | `{ acao }` → `200 { processados }`. `tsa`: carimbo das provas registradas sem carimbo (até 50 por vez). `apagar`: `evidencias_para_apagar(100)`, apaga os arquivos do Storage e marca `arquivo_apagado_em` (as linhas ficam). `limpar_pendentes`: provas iniciadas e nunca registradas há mais de 1 dia (até 100 por vez): apaga o arquivo, se existir, e a linha. |
+
+Respostas de erro: `401` sem sessão; `403` conta bloqueada ("Sua conta está bloqueada. Fale com o suporte do AlugApp."); `400` corpo inválido; `500` falha interna, inclusive erro do Storage que não é "objeto não encontrado" e erro do banco fora das recusas de regra (o arquivo enviado fica, e a pessoa pode tentar de novo dentro dos 15 min).
+
+O envio não aceita upsert: um segundo envio para o mesmo caminho é recusado pelo Storage ("already exists"). Se isso acontecer depois de um envio que caiu, o arquivo já chegou: seguir para `evidencia-registrar`.
+
+## Arquivos `_shared` usados
+
+- As quatro: `_shared/mp.ts` (que importa `_shared/split.ts`), `_shared/evidencia_regras.ts` e `_shared/evidencia_servidor.ts`.
+- `evidencia-iniciar`, `evidencia-registrar` e `evidencia-url` também usam `_shared/auth.ts`.
+
+Publicar com a pasta `_shared` inteira. Nenhuma delas muda `mp.ts` nem `split.ts`.
+
+## Secrets
+
+- `TSA_URL` (opcional): ausente ou vazia usa `https://freetsa.org/tsr`. Pedido `application/timestamp-query`, prazo de 5 s.
+- `MP_WORKER_INTERNAL_SECRET` (já existe): reaproveitado por `evidencias-manutencao`.
+- `SUPABASE_URL`, `SUPABASE_ANON_KEY` e `SUPABASE_SERVICE_ROLE_KEY` vêm do próprio Supabase.
+
+```bash
+# Só se for usar outra TSA:
+npx supabase secrets set TSA_URL="https://..."
+```
+
+## Deploy
+
+Depois de aplicar `20261221_evidencias` e `20261222_evidencias_maquina_estados`:
+
+```bash
+npx supabase functions deploy evidencia-iniciar
+npx supabase functions deploy evidencia-registrar
+npx supabase functions deploy evidencia-url
+npx supabase functions deploy evidencias-manutencao --no-verify-jwt
+```
+
+## Agendamentos
+
+Rodar no SQL Editor **depois** de publicar `evidencias-manutencao`. Mesmo padrão de `supabase/migrations/20261214_agendamentos_mp.sql`: URL do projeto no comando e segredo lido do Vault (`mp_worker_internal_secret`), nunca escrito no comando. O pg_cron usa UTC (03:00 UTC = 00:00 em Brasília). `timeout_milliseconds` passa o limite padrão do `pg_net` (5 s) para 60 s, porque cada pedido à TSA pode levar até 5 s.
+
+```sql
+-- =============================================================================
+-- Agendamentos das provas (Entrega 2) — rodar depois do deploy de evidencias-manutencao
+-- =============================================================================
+--   evidencias-tsa              (a cada hora)     carimbo de tempo pendente
+--   evidencias-apagar           (1x/dia, 03:00)   arquivos fora do prazo de guarda
+--   evidencias-limpar-pendentes (1x/dia, 03:30)   provas iniciadas e nunca registradas
+--
+-- Idempotente: tira os três antes de criar de novo.
+-- select cron.unschedule(jobid)
+-- from cron.job
+-- where jobname in ('evidencias-tsa', 'evidencias-apagar', 'evidencias-limpar-pendentes');
+--
+-- select cron.schedule(
+--   'evidencias-tsa',
+--   '0 * * * *',
+--   $$
+--   select net.http_post(
+--     url := 'https://qpoecvsparsmarnraskz.supabase.co/functions/v1/evidencias-manutencao',
+--     headers := jsonb_build_object(
+--       'Content-Type', 'application/json',
+--       'x-internal-secret', (select decrypted_secret from vault.decrypted_secrets where name = 'mp_worker_internal_secret')
+--     ),
+--     body := '{"acao":"tsa"}'::jsonb,
+--     timeout_milliseconds := 60000
+--   );
+--   $$
+-- );
+--
+-- select cron.schedule(
+--   'evidencias-apagar',
+--   '0 3 * * *',
+--   $$
+--   select net.http_post(
+--     url := 'https://qpoecvsparsmarnraskz.supabase.co/functions/v1/evidencias-manutencao',
+--     headers := jsonb_build_object(
+--       'Content-Type', 'application/json',
+--       'x-internal-secret', (select decrypted_secret from vault.decrypted_secrets where name = 'mp_worker_internal_secret')
+--     ),
+--     body := '{"acao":"apagar"}'::jsonb,
+--     timeout_milliseconds := 60000
+--   );
+--   $$
+-- );
+--
+-- select cron.schedule(
+--   'evidencias-limpar-pendentes',
+--   '30 3 * * *',
+--   $$
+--   select net.http_post(
+--     url := 'https://qpoecvsparsmarnraskz.supabase.co/functions/v1/evidencias-manutencao',
+--     headers := jsonb_build_object(
+--       'Content-Type', 'application/json',
+--       'x-internal-secret', (select decrypted_secret from vault.decrypted_secrets where name = 'mp_worker_internal_secret')
+--     ),
+--     body := '{"acao":"limpar_pendentes"}'::jsonb,
+--     timeout_milliseconds := 60000
+--   );
+--   $$
+-- );
+--
+-- Conferência (rodar depois):
+--   select jobname, schedule, active from cron.job order by jobname;
+--   -- depois da primeira execução, a resposta deve ter status 200 e {"processados": n}:
+--   select status_code, created, left(coalesce(content::text, error_msg, ''), 120)
+--   from net._http_response order by created desc limit 5;
+--   select jobname, status, return_message, start_time
+--   from cron.job_run_details d join cron.job j using (jobid)
+--   order by start_time desc limit 10;
+--
+-- Desfazer:
+--   select cron.unschedule(jobid) from cron.job
+--   where jobname in ('evidencias-tsa', 'evidencias-apagar', 'evidencias-limpar-pendentes');
+```

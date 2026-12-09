@@ -1137,6 +1137,77 @@
               "expected_result": "O pedido é aceito direto, sem abrir contrato, como antes"
             }
           ]
+        },
+        {
+          "key": "CT-059",
+          "title": "Gravar vídeo da entrega no Android",
+          "rf": [
+            "RF050",
+            "RNF014"
+          ],
+          "severity": "blocker",
+          "priority": "high",
+          "type": "functional",
+          "behavior": "positive",
+          "tags": [
+            "alfa"
+          ],
+          "preconditions": "Migrations 20261221 e 20261222 aplicadas, Edge Functions das provas publicadas e app Android novo instalado num aparelho real. Aluguel pago (status Aprovado) com contrato v2 de um anúncio marcado \"Este item liga, tem motor, bateria ou partes móveis\"; o locador logado no Android.",
+          "steps": [
+            {
+              "action": "Chat → Pedidos Recebidos → abrir o aluguel e tocar em \"Registrar provas da entrega\"",
+              "expected_result": "Abre \"Provas da entrega\" pedindo \"Foto do item\" e \"Vídeo do item (até 60 s, com o código falado)\"; não há opção de escolher arquivo da galeria"
+            },
+            {
+              "action": "Tocar em \"Tirar foto\" e permitir o acesso à câmera",
+              "expected_result": "O Android pede a permissão da câmera; a câmera traseira abre ao vivo; depois de \"Tirar foto\", aparece \"Enviando...\" e a foto fica como \"Registrada\""
+            },
+            {
+              "action": "Tocar em \"Gravar vídeo\", permitir o microfone e tocar em \"Gravar\"",
+              "expected_result": "Aparece \"Diga em voz alta:\" com 4 dígitos e o contador \"Gravando · faltam N s\""
+            },
+            {
+              "action": "Dizer o código em voz alta, mostrar o item e esperar sem tocar em \"Parar\"",
+              "expected_result": "A gravação para sozinha em 60 s, o vídeo é enviado e o aluguel passa para Ag. Entrega"
+            },
+            {
+              "action": "Tocar em \"Ver provas\" no cartão do aluguel e em \"Abrir\" no vídeo",
+              "expected_result": "A lista mostra \"Entrega · Foto\" e \"Entrega · Vídeo\" com a conta, o horário do servidor, a impressão digital e \"Carimbo de tempo: sim\" (ou \"pendente\", se a TSA estiver fora do ar); o vídeo abre, com som e com o código falado"
+            },
+            {
+              "action": "Voltar à tela inicial do Android e conferir o indicador de câmera/microfone na barra de status",
+              "expected_result": "O indicador some: a câmera e o microfone foram liberados"
+            }
+          ]
+        },
+        {
+          "key": "CT-060",
+          "title": "Negar câmera e ver a mensagem",
+          "rf": [
+            "RF050"
+          ],
+          "severity": "major",
+          "priority": "medium",
+          "type": "functional",
+          "behavior": "negative",
+          "tags": [
+            "alfa"
+          ],
+          "preconditions": "Mesmo ambiente do CT-059. Aluguel pago com contrato v2; a permissão de câmera do AlugApp negada nas configurações do Android (ou negada no pedido do app).",
+          "steps": [
+            {
+              "action": "Tocar em \"Registrar provas da entrega\" e depois em \"Tirar foto\"",
+              "expected_result": "Aparece \"Permita o acesso à câmera e ao microfone para continuar.\" e nenhum botão de captura"
+            },
+            {
+              "action": "Tocar em \"Voltar\" e fechar \"Provas da entrega\"",
+              "expected_result": "O aluguel continua Aprovado (o status não muda) e nada foi enviado"
+            },
+            {
+              "action": "Liberar a câmera nas configurações do Android e repetir",
+              "expected_result": "A câmera abre e a foto pode ser registrada"
+            }
+          ]
         }
       ]
     },
@@ -3237,6 +3308,195 @@
             "RF039"
           ],
           "file": "src/pages/__tests__/PerfilPagamentos.test.tsx"
+        },
+        {
+          "key": "AUT-183",
+          "title": "valida tipo e tamanho da prova",
+          "rf": [
+            "RF050"
+          ],
+          "file": "src/lib/__tests__/evidenciaRegras.test.ts",
+          "behavior": "negative"
+        },
+        {
+          "key": "AUT-184",
+          "title": "janela de 15 minutos",
+          "rf": [
+            "RF050"
+          ],
+          "file": "src/lib/__tests__/evidenciaRegras.test.ts"
+        },
+        {
+          "key": "AUT-185",
+          "title": "pedido RFC 3161 em DER para SHA-256",
+          "rf": [
+            "RF050"
+          ],
+          "file": "src/lib/__tests__/evidenciaRegras.test.ts"
+        },
+        {
+          "key": "AUT-186",
+          "title": "reconhece resposta concedida",
+          "rf": [
+            "RF050"
+          ],
+          "file": "src/lib/__tests__/evidenciaRegras.test.ts"
+        },
+        {
+          "key": "AUT-187",
+          "title": "código de desafio tem 4 dígitos",
+          "rf": [
+            "RF050"
+          ],
+          "file": "src/lib/__tests__/evidenciaRegras.test.ts"
+        },
+        {
+          "key": "AUT-188",
+          "title": "escolhe webm, depois mp4, senão nenhum",
+          "rf": [
+            "RF050"
+          ],
+          "file": "src/lib/__tests__/gravacao.test.ts"
+        },
+        {
+          "key": "AUT-189",
+          "title": "tipo base e extensão",
+          "rf": [
+            "RF050"
+          ],
+          "file": "src/lib/__tests__/gravacao.test.ts"
+        },
+        {
+          "key": "AUT-190",
+          "title": "enviarProva inicia, envia ao bucket evidencias com o tipo base e registra",
+          "rf": [
+            "RF050"
+          ],
+          "file": "src/lib/__tests__/evidencias.test.ts"
+        },
+        {
+          "key": "AUT-191",
+          "title": "envio que falhou pode ser repetido com o mesmo id",
+          "rf": [
+            "RF050"
+          ],
+          "file": "src/lib/__tests__/evidencias.test.ts"
+        },
+        {
+          "key": "AUT-192",
+          "title": "prazo de 15 minutos vencido pede gravação nova",
+          "rf": [
+            "RF050"
+          ],
+          "file": "src/lib/__tests__/evidencias.test.ts",
+          "behavior": "negative"
+        },
+        {
+          "key": "AUT-193",
+          "title": "provasPendentes",
+          "rf": [
+            "RF050"
+          ],
+          "file": "src/lib/__tests__/evidencias.test.ts"
+        },
+        {
+          "key": "AUT-194",
+          "title": "permissão negada mostra a mensagem e não captura",
+          "rf": [
+            "RF050"
+          ],
+          "file": "src/components/__tests__/CameraCaptura.test.tsx",
+          "behavior": "negative"
+        },
+        {
+          "key": "AUT-195",
+          "title": "vídeo mostra o código e para sozinho em 60 s",
+          "rf": [
+            "RF050"
+          ],
+          "file": "src/components/__tests__/CameraCaptura.test.tsx"
+        },
+        {
+          "key": "AUT-196",
+          "title": "navegador sem gravação de vídeo",
+          "rf": [
+            "RF050"
+          ],
+          "file": "src/components/__tests__/CameraCaptura.test.tsx",
+          "behavior": "negative"
+        },
+        {
+          "key": "AUT-197",
+          "title": "só chama onConcluido quando todas as provas do momento estão registradas",
+          "rf": [
+            "RF050"
+          ],
+          "file": "src/components/__tests__/RegistroProvas.test.tsx"
+        },
+        {
+          "key": "AUT-198",
+          "title": "lista provas com momento, impressão digital curta, horário do servidor e carimbo",
+          "rf": [
+            "RF050"
+          ],
+          "file": "src/components/__tests__/ListaProvas.test.tsx"
+        },
+        {
+          "key": "AUT-199",
+          "title": "VERSAO_TERMOS é '2026-12-v2' e quem aceitou a v1 aceita de novo",
+          "rf": [
+            "RF047"
+          ],
+          "file": "src/lib/__tests__/termos.test.ts"
+        },
+        {
+          "key": "AUT-237",
+          "title": "denunciarAvaliacao chama a RPC e devolve a mensagem do banco",
+          "rf": [
+            "RF055"
+          ],
+          "file": "src/lib/__tests__/avaliacoes.test.ts"
+        },
+        {
+          "key": "AUT-238",
+          "title": "\"Outro motivo\" exige detalhe e o detalhe para em 500 caracteres",
+          "rf": [
+            "RF055"
+          ],
+          "file": "src/components/__tests__/ModalDenunciarAvaliacao.test.tsx",
+          "behavior": "negative"
+        },
+        {
+          "key": "AUT-239",
+          "title": "\"Denunciar\" aparece para pessoa logada que não é a autora",
+          "rf": [
+            "RF055"
+          ],
+          "file": "src/components/__tests__/AvaliacoesUsuario.test.tsx"
+        },
+        {
+          "key": "AUT-240",
+          "title": "decidirDenunciaAvaliacao exige motivo e chama a RPC",
+          "rf": [
+            "RF055"
+          ],
+          "file": "src/lib/__tests__/admin.test.ts"
+        },
+        {
+          "key": "AUT-241",
+          "title": "agruparDenunciasPorAvaliacao soma por avaliação e ignora as sem avaliação",
+          "rf": [
+            "RF055"
+          ],
+          "file": "src/lib/__tests__/admin.test.ts"
+        },
+        {
+          "key": "AUT-244",
+          "title": "listarDenunciasAbertas devolve null quando a leitura falha (a tela avisa) e a lista quando dá certo",
+          "rf": [
+            "RF055"
+          ],
+          "file": "src/lib/__tests__/admin.test.ts"
         }
       ]
     }

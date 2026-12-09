@@ -2,6 +2,7 @@ import { supabase } from './supabaseClient';
 import { extrairErroEdgeFunction } from './pagamentos';
 import { User } from '@supabase/supabase-js';
 import { UserProfile } from '../contexts/AuthContext';
+import type { MotivoDenuncia } from './avaliacoes';
 
 // Quem é admin está só no banco (tabela admins + is_admin()). O app não guarda
 // mais e-mails de admin no código: tudo o que vai no código do site é público,
@@ -410,6 +411,100 @@ export async function deleteAvaliacao(idavaliacao: number): Promise<{ success: b
   }
 }
 
+// ─── Denúncias de Avaliação (RF055) ──────────────────────────────────────────
+
+export interface DenunciaAvaliacao {
+  id: number;
+  /** Nulo quando a avaliação já foi apagada (a denúncia guarda a cópia). */
+  idavaliacao: number | null;
+  motivo: MotivoDenuncia;
+  detalhe: string | null;
+  criada_em: string;
+}
+
+/**
+ * Denúncias ainda sem decisão, das mais antigas para as mais novas. Só o Admin
+ * lê a tabela (RLS); quem denunciou não vem na lista. Devolve null quando a
+ * leitura falha, para a tela avisar em vez de mostrar "nenhuma denúncia".
+ */
+export async function listarDenunciasAbertas(): Promise<DenunciaAvaliacao[] | null> {
+  try {
+    const { data, error } = await supabase
+      .from('avaliacao_denuncia')
+      .select('id, idavaliacao, motivo, detalhe, criada_em')
+      .eq('status', 'aberta')
+      .order('criada_em', { ascending: true });
+
+    if (error || !Array.isArray(data)) {
+      return null;
+    }
+
+    return data.map((row: any) => ({
+      id: Number(row.id),
+      idavaliacao: row.idavaliacao === null || row.idavaliacao === undefined ? null : Number(row.idavaliacao),
+      motivo: row.motivo as MotivoDenuncia,
+      detalhe: row.detalhe ? String(row.detalhe) : null,
+      criada_em: String(row.criada_em ?? ''),
+    }));
+  } catch {
+    return null;
+  }
+}
+
+/** Junta as denúncias por avaliação: total, motivos (sem repetir) e ids, na ordem da lista. */
+export function agruparDenunciasPorAvaliacao(
+  lista: DenunciaAvaliacao[]
+): Map<number, { total: number; motivos: MotivoDenuncia[]; ids: number[] }> {
+  const grupos = new Map<number, { total: number; motivos: MotivoDenuncia[]; ids: number[] }>();
+  lista.forEach((d) => {
+    if (d.idavaliacao === null) return;
+    const grupo = grupos.get(d.idavaliacao) ?? { total: 0, motivos: [], ids: [] };
+    grupo.total += 1;
+    if (!grupo.motivos.includes(d.motivo)) grupo.motivos.push(d.motivo);
+    grupo.ids.push(d.id);
+    grupos.set(d.idavaliacao, grupo);
+  });
+  return grupos;
+}
+
+/**
+ * Decide uma denúncia pela RPC auditada admin_decidir_denuncia_avaliacao. O
+ * servidor encerra todas as denúncias abertas da mesma avaliação; "remover"
+ * também apaga a avaliação.
+ */
+export async function decidirDenunciaAvaliacao(
+  iddenuncia: number,
+  decisao: 'remover' | 'manter',
+  motivo: string
+): Promise<{ success: boolean; message: string }> {
+  const texto = motivo.trim();
+  if (!texto) {
+    return { success: false, message: 'Informe o motivo.' };
+  }
+
+  try {
+    const { error } = await supabase.rpc('admin_decidir_denuncia_avaliacao', {
+      p_iddenuncia: iddenuncia,
+      p_decisao: decisao,
+      p_motivo: texto,
+    });
+
+    if (error) {
+      return { success: false, message: error.message || 'Não foi possível registrar a decisão.' };
+    }
+
+    return {
+      success: true,
+      message:
+        decisao === 'remover'
+          ? 'Avaliação removida. As denúncias dela foram encerradas.'
+          : 'Avaliação mantida. As denúncias dela foram encerradas.',
+    };
+  } catch (err: any) {
+    return { success: false, message: err?.message || 'Não foi possível registrar a decisão.' };
+  }
+}
+
 // ─── Gestão de Preços e Descontos ─────────────────────────────────────────────
 
 /**
@@ -655,6 +750,7 @@ export interface AdminAuditLog {
     | 'demote_admin'
     | 'update_price'
     | 'delete_review'
+    | 'keep_review'
     | 'resolve_mp_alert'
     | 'update_tarifa_pagamento'
     | 'update_categoria_video';

@@ -455,7 +455,7 @@ export default function AnunciarItem({ onGoBack }: AnunciarItemProps) {
               <ul className="space-y-3">
                 {[
                   { titulo: "Condições de devolução", texto: "O item deve ser devolvido até a data combinada, nas mesmas condições em que foi entregue." },
-                  { titulo: "Estado do item", texto: "O estado do item fica registrado no app com fotos: na entrega, pelo locador, e no recebimento, por quem alugou." },
+                  { titulo: "Estado do item", texto: "O estado do item fica registrado pela câmera do app, com foto e, quando o anúncio pede, vídeo: na entrega, pelo locador; no recebimento e na devolução, por quem alugou." },
                   { titulo: "Perda ou dano", texto: "Se o item se perder, não for devolvido ou quebrar sem conserto, quem alugou paga ao dono o valor de reposição do anúncio; se tiver conserto, paga o conserto até esse valor. O AlugApp não cobra caução." },
                   { titulo: "Atraso", texto: "Devolução depois da data combinada: quem alugou paga ao dono a diária de atraso do anúncio, por dia." },
                   { titulo: "Disponibilidade", texto: "O responsável pelo item deve estar disponível para a entrega e retirada nos horários combinados." },
