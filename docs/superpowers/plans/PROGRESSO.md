@@ -72,6 +72,14 @@ Pronta na integração, junto com a denúncia de avaliação da Entrega 4 (Task 
   3. Edge Functions.
   4. Merge.
   5. Agendamentos.
+- **Publicada em 09/12/2026:**
+  - SQL aplicado.
+  - Testes: 97 linhas OK em `teste_provas.sql` e 33 em `teste_reputacao.sql` (seção 2).
+  - Edge Functions publicadas pelo painel, iguais ao commit 07ef67b:
+    - JWT ligado nas três do app;
+    - JWT desligado na `evidencias-manutencao`.
+  - Merge AlugApp/AlugApp#63 (f34f461), com a Vercel publicada; espelho CAMPUSCEUB/alugApp#231.
+  - Agendamentos entregues ao dono para rodar no SQL Editor.
 
 ### Entrega 4 — reputação (Tasks 1 e 2)
 
