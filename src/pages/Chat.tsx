@@ -102,6 +102,8 @@ import PerfilPublico from '../components/PerfilPublico';
 import { LIMITES_TEXTO } from '../lib/limites';
 import { validarImagem } from '../lib/validacoes';
 import ReclamacoesDoAluguel from '../components/reclamacao/ReclamacoesDoAluguel';
+import FaixaContaRestrita from '../components/FaixaContaRestrita';
+import { MENSAGEM_CONTA_RESTRITA, MinhaRestricao, buscarMinhaRestricao } from '../lib/restricao';
 
 interface Solicitacao {
   idsolicitacao: number;
@@ -303,11 +305,16 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
   const [menuConversa, setMenuConversa] = useState(false);
   // Perfil público (#200): tocar na foto ou no nome no topo da conversa.
   const [perfilAberto, setPerfilAberto] = useState<number | null>(null);
+  // Restrição por acordo descumprido (RF052): quem está restrito não aceita pedido.
+  const [restricao, setRestricao] = useState<MinhaRestricao | null>(null);
+  const contaRestrita = Boolean(restricao?.restrito);
 
   // ── Carregar todas as solicitações ─────────────────────────────────────────
   const load = useCallback(async (silent = false) => {
     if (!profile?.id) return;
     if (!silent) setLoading(true);
+    // Relida a cada carga do Chat, em paralelo e sem segurar a tela.
+    buscarMinhaRestricao().then(setRestricao);
 
     const [solRes, convRes] = await Promise.all([
       supabase
@@ -684,11 +691,10 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
     if (conversaFechada && abrirRascunhoCom === null) setRascunho(null);
   }, [conversaFechada]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Abre a conversa do aluguel escolhido na tela Histórico ("Abrir conversa").
-  useEffect(() => {
-    const alvo = Number(sessionStorage.getItem('open_chat_sol_id'));
-    if (!alvo || loading || !profile?.id) return;
-    sessionStorage.removeItem('open_chat_sol_id');
+  // Abre a conversa de um aluguel: o escolhido no Histórico ou em Criar
+  // Anúncio ("Abrir conversa", sessionStorage) e o do acordo da conta restrita.
+  const abrirAluguel = (alvo: number) => {
+    if (!profile?.id) return;
     const sol = solicitacoes.find((s) => s.idsolicitacao === alvo);
     if (!sol) return;
     const souLocador = sol.idlocador === profile.id;
@@ -697,6 +703,13 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
     if (!grupo) return;
     setActiveTab(souLocador ? 'pedidos' : 'requisicoes');
     openConversa(grupo);
+  };
+
+  useEffect(() => {
+    const alvo = Number(sessionStorage.getItem('open_chat_sol_id'));
+    if (!alvo || loading || !profile?.id) return;
+    sessionStorage.removeItem('open_chat_sol_id');
+    abrirAluguel(alvo);
   }, [loading, solicitacoes, pedidos, requisicoes, profile?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Apagar e silenciar (#199) ───────────────────────────────────────────────
@@ -793,6 +806,12 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
     setActionError(null);
 
     if (novoStatus === 'aguardando_pagamento') {
+      // Conta restrita (RF052): nem abre o contrato; o servidor também recusa.
+      if (contaRestrita) {
+        setActionError(MENSAGEM_CONTA_RESTRITA);
+        setResponding(null);
+        return;
+      }
       const contaAtual = await buscarMinhaContaRecebedor('mercadopago');
       setMinhaContaMp(contaAtual);
       if (!contaAtual.conectada) {
@@ -1551,6 +1570,9 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
                   {!isTerminal && !sol.eh_moderacao && (
                     <div className="px-4 pb-4 space-y-2">
                       {/* PENDENTE */}
+                      {sol.status === 'pendente' && isLocador && contaRestrita && (
+                        <FaixaContaRestrita restricao={restricao} onAbrirAluguel={abrirAluguel} />
+                      )}
                       {sol.status === 'pendente' && isLocador && (
                         <div className="flex gap-2">
                           <button
@@ -1562,7 +1584,8 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
                           </button>
                           <button
                             onClick={() => handleResponder(sol, 'aguardando_pagamento')}
-                            disabled={isResponding}
+                            disabled={isResponding || contaRestrita}
+                            title={contaRestrita ? MENSAGEM_CONTA_RESTRITA : undefined}
                             className="flex-1 py-2 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-xl transition disabled:opacity-50"
                           >
                             {isResponding ? '...' : 'Aceitar'}

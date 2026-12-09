@@ -16,6 +16,8 @@ import {
   verificarIndisponibilidade,
 } from "../lib/limites";
 import { validarImagem } from "../lib/validacoes";
+import { MENSAGEM_CONTA_RESTRITA, MinhaRestricao, buscarMinhaRestricao } from "../lib/restricao";
+import FaixaContaRestrita from "../components/FaixaContaRestrita";
 
 interface Categoria {
   idcategoria: number;
@@ -25,6 +27,8 @@ interface Categoria {
 
 interface AnunciarItemProps {
   onGoBack: () => void;
+  /** Conta restrita (RF052): abre no Chat o aluguel do acordo a quitar. */
+  onAbrirAluguel?: (idsolicitacao: number) => void;
 }
 
 const inputClass =
@@ -41,7 +45,7 @@ const ADICIONAIS_OPCOES = [
   "Embalagem original",
 ];
 
-export default function AnunciarItem({ onGoBack }: AnunciarItemProps) {
+export default function AnunciarItem({ onGoBack, onAbrirAluguel }: AnunciarItemProps) {
   const { user, profile } = useAuth();
   const { latitude: gpsLat, loading: gpsLoading, error: gpsError, requestLocation, getPosition } = useGeolocation();
   const taxaAlugapp = useTaxaAlugapp();
@@ -63,6 +67,8 @@ export default function AnunciarItem({ onGoBack }: AnunciarItemProps) {
   const [diariaAtraso, setDiariaAtraso] = useState("");
   const [diariaAtrasoTocada, setDiariaAtrasoTocada] = useState(false);
   const [avisoAceito, setAvisoAceito] = useState(false);
+  // Restrição por acordo descumprido (RF052): quem está restrito não anuncia.
+  const [restricao, setRestricao] = useState<MinhaRestricao | null>(null);
 
   const [formData, setFormData] = useState({
     nome: "",
@@ -78,6 +84,16 @@ export default function AnunciarItem({ onGoBack }: AnunciarItemProps) {
     });
     requestLocation();
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    let ativo = true;
+    buscarMinhaRestricao().then((r) => {
+      if (ativo) setRestricao(r);
+    });
+    return () => {
+      ativo = false;
+    };
   }, []);
 
   const categoriaSelecionada = categorias.find((c) => String(c.idcategoria) === formData.idcategoria);
@@ -131,6 +147,10 @@ export default function AnunciarItem({ onGoBack }: AnunciarItemProps) {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (restricao?.restrito) {
+      setMsg({ type: "error", text: MENSAGEM_CONTA_RESTRITA });
+      return;
+    }
     if (!formData.nome || !formData.idcategoria || !formData.valor_aluguel_diario || !formData.estado || !formData.descricao.trim()) {
       setMsg({ type: "error", text: "Preencha todos os campos obrigatórios." });
       return;
@@ -254,6 +274,8 @@ export default function AnunciarItem({ onGoBack }: AnunciarItemProps) {
 
       <div className="flex-1 overflow-y-auto py-6 px-4">
         <div className="max-w-2xl mx-auto space-y-4">
+
+          <FaixaContaRestrita restricao={restricao} onAbrirAluguel={onAbrirAluguel} />
 
           {msg && (
             <div className={`p-4 rounded-xl text-sm font-medium text-center ${msg.type === "success" ? "bg-green-50 text-green-700" : "bg-red-50 text-red-600"}`}>
@@ -481,7 +503,7 @@ export default function AnunciarItem({ onGoBack }: AnunciarItemProps) {
                 Cancelar
               </button>
               <button
-                type="submit" disabled={submitting || uploading}
+                type="submit" disabled={submitting || uploading || Boolean(restricao?.restrito)}
                 className="flex-1 h-12 bg-blue-600 text-white rounded-xl font-semibold text-sm hover:bg-blue-700 transition disabled:opacity-60"
               >
                 {submitting || uploading ? "Publicando..." : "Publicar Anúncio"}

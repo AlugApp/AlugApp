@@ -3734,6 +3734,22 @@
           "file": "src/lib/__tests__/acordoRegras.test.ts"
         },
         {
+          "key": "AUT-212",
+          "title": "lê a restrição e se o anúncio aceita pedidos pelas RPCs",
+          "rf": [
+            "RF052"
+          ],
+          "file": "src/lib/__tests__/restricao.test.ts"
+        },
+        {
+          "key": "AUT-213",
+          "title": "removerRestricao exige motivo",
+          "rf": [
+            "RF052"
+          ],
+          "file": "src/lib/__tests__/admin.test.ts"
+        },
+        {
           "key": "AUT-214",
           "title": "abrirReclamacao envia motivos, valor em centavos e provas para abrir_reclamacao",
           "rf": [

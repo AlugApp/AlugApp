@@ -547,7 +547,15 @@ const AppContent: React.FC = () => {
       );
     }
     if (mode === 'announce') {
-      return <AnunciarItem onGoBack={() => navigate('home')} />;
+      return (
+        <AnunciarItem
+          onGoBack={() => navigate('home')}
+          onAbrirAluguel={(idsolicitacao) => {
+            sessionStorage.setItem('open_chat_sol_id', String(idsolicitacao));
+            navigate('chat');
+          }}
+        />
+      );
     }
     if (mode === 'perfil') {
       return (
