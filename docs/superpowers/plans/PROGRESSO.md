@@ -89,18 +89,18 @@ Integração nesta branch, por cherry-pick sobre a main com a Entrega 2:
 - Task 6: Edge Functions do dinheiro.
 - Task 9: dossiê (`20261228`).
 - Correção AUT-245: provas da reclamação são obrigatórias e só contam as ainda sem reclamação, como em `conferir_provas_reclamacao`.
+- Aviso `provas_serao_apagadas` às duas partes 30 dias antes da regra de 1 ano, prometido na Política da Entrega 2 (`privado.lembrar_prazos`, de hora em hora, uma vez por aluguel e parte).
 
 Em andamento:
 - Task 7, restrição (`20261227`, AUT-212/213).
 - Task 10, avisos, Admin em leitura, receita líquida e Termos v3 (`20261229`, AUT-228 a 232).
-- Aviso `provas_serao_apagadas` 30 dias antes da regra de 1 ano, prometido na Política da Entrega 2 (em `20261226`).
 
 Decisões:
 - A remoção da restrição pelo Admin vale contra as dívidas que já existiam na hora da remoção. Um descumprimento novo restringe de novo.
 - A limpeza de 5 anos das denúncias decididas ficou na `20261226`, com `to_regclass` e SQL dinâmico. Em produção a `20261231` já existe, e numa instalação nova a tabela é procurada só na hora do job.
 
 Limitações conhecidas (do agente do banco, a confirmar com o dono):
-1. Pagamento por fora sem resposta de quem recebe: o caso fica parado, com um aviso só.
+1. Pagamento por fora sem resposta de quem recebe: o caso fica parado, com um aviso só. **Decisão do dono (09/12/2026): manter assim** (silêncio não confirma nem nega).
 2. Locador que nunca reconecta o Mercado Pago: a indenização nunca vira descumprida (`sem_consulta`).
 3. Chargeback final: a reclamação fica pausada.
 4. Indenização paga com valor diferente: continua na lista de vencidos.
