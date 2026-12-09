@@ -523,7 +523,7 @@ Duas telas separadas, com linguagem do dia a dia: uma responde "o que eu aluguei
 - **Pendências:** aluguéis que aguardam ação da pessoa; cada linha abre a conversa certa no Chat.
 - **Gráfico:** barras por dia (mês), por mês (ano ou intervalo de até 36 meses) ou por ano (tudo), alternando Valor/Quantidade. Clicar numa barra abre aquele mês ou ano.
 - **Situação, rankings e lista:** barra empilhada por situação (clique filtra), ranking por categoria e por item com participação (clique filtra), tabela "Aluguéis no período" (8 por página; abre a conversa) e "Resumo por ano" (clique no ano muda o período).
-- **Regras:** um aluguel só conta como confirmado (receita ou gasto, aluguéis confirmados, ticket médio, em curso, concluídos, gráfico, rankings e resumo por ano) quando está num status confirmado (`STATUS_DASHBOARD_ATIVOS`) **e** tem pagamento aprovado no Mercado Pago: `transacao_aluguel.status_pagamento` em `pago` ou `reembolsado_parcial`, a mesma regra do gatilho do fluxo de aluguel (#195). Canais de moderação ficam fora; a taxa de confirmação desconsidera solicitações ainda pendentes e as sem pagamento. Cálculos em `lib/dashboard.ts`.
+- **Regras:** um aluguel só conta como confirmado (receita ou gasto, aluguéis confirmados, ticket médio, em curso, concluídos, gráfico, rankings e resumo por ano) quando está num status confirmado (`STATUS_DASHBOARD_ATIVOS`) **e** tem pagamento aprovado no Mercado Pago: `transacao_aluguel.status_pagamento` em `pago` ou `reembolsado_parcial`, a mesma regra do gatilho do fluxo de aluguel (#195). Canais de moderação ficam fora; a taxa de confirmação desconsidera solicitações ainda pendentes e as sem pagamento. Valores são líquidos: valor do locador (ou o pago pelo locatário) − estornado ao locatário + indenização de acordo paga pelo app (seção 15.4). Cálculos em `lib/dashboard.ts`.
 - **Sem pagamento (#195):** pedido que chegou a aprovado, entrega ou concluído sem pagamento aprovado (teste ou mudança feita fora do app) continua na lista "Aluguéis no período" com a marca **Sem pagamento**, aparece como "Sem pagamento confirmado" na situação e no filtro (só quando existe) e é citado no detalhe de "Aluguéis confirmados". Não entra em nenhum valor.
 - **Dados e estado:** uma consulta traz as solicitações dos dois papéis com item e categoria, mais a contagem de itens, as avaliações, os nomes públicos e a situação do pagamento em `transacao_aluguel` (a RLS só mostra as do próprio usuário); mudanças chegam por Realtime. Papel, período, filtros e métrica ficam no `sessionStorage` (`dash_*`).
 
@@ -542,7 +542,7 @@ Duas telas separadas, com linguagem do dia a dia: uma responde "o que eu aluguei
    - **Tornar Admin / Revogar Admin:** aciona a Edge Function `admin-promover-usuario` exigindo a **Senha de Segurança de Administrador** (comparada em tempo constante no servidor via Supabase Secret — compatível com logins via e-mail/senha **e Google OAuth**, sem nenhum segredo ou hash no navegador).
    - **Banir / Desbanir e Excluir Conta:** executados via RPCs `admin_definir_banimento` e `admin_delete_user`, com proteção estrita tanto no front-end quanto no servidor contra banimento, autoexclusão ou remoção de administradores.
    - **Conversar:** abre canal de moderação (oculto na linha do próprio administrador).
-4. **Monitoramento de Aluguéis e Alertas Mercado Pago:** exibe aluguéis reais (filtrando canais `eh_moderacao`) e painel de alertas `mp_alertas` com resolução via `admin_resolver_alerta_mp`.
+4. **Monitoramento de Aluguéis e Alertas Mercado Pago:** exibe aluguéis reais (filtrando canais `eh_moderacao`) e painel de alertas `mp_alertas` com resolução via `admin_resolver_alerta_mp`. Reclamações e estornos automáticos aparecem só para leitura (`AdminReclamacoes.tsx`, seção 15.4): o Admin não estorna nem move dinheiro.
 5. **Moderação de Avaliações:** listagem em escala 1–5 (e legado 1–10) com remoção via `admin_delete_avaliacao`.
 6. **Auditoria Imutável (Aba Logs):** leitura somente-leitura de `public.admin_audit_logs`, sem opção local de apagar histórico.
 
@@ -888,3 +888,126 @@ npx supabase functions deploy evidencias-manutencao --no-verify-jwt
 - **Navegadores sem gravação de vídeo** (iPhone antigo, alguns navegadores embutidos): mostram 'Este navegador não grava vídeo. Use o app AlugApp ou o Google Chrome.' e o aluguel com vídeo obrigatório não avança nesse aparelho.
 - **Prova de vídeo iniciada e abandonada:** a linha nasce antes da gravação (por causa do código). As que nunca são registradas somem com `limpar_pendentes` depois de 1 dia.
 - **Guarda de 1 ano em reclamação:** só existe a partir da Entrega 3; até lá, todos os arquivos das provas são apagados 90 dias depois do fim do aluguel.
+
+## 15. Proteção dos aluguéis — Entrega 3 (Reclamação)
+
+### 15.1 Objetivo
+
+Em aluguéis com contrato `v3` ou maior, qualquer parte abre uma **reclamação** dentro das janelas do contrato; as partes trocam até 3 propostas (72 h cada); o dinheiro só se move com um valor que quem paga propôs ou aceitou: **indenização** paga pelo Mercado Pago, sem taxa do AlugApp (reclamação do locador), ou **estorno parcial** do pagamento do aluguel no valor acordado (reclamação do locatário), ou **pagamento por fora** confirmado por quem recebe. Sem acordo, cada parte gera um **dossiê em PDF**. Recebimento e devolução se confirmam sozinhos em 48 h; estornos automáticos que falham dão 72 h ao locador; quem descumpre fica **restrito** até quitar; o Admin só lê, não move dinheiro.
+
+Desenho: seções 2, 5.0, 5.3, 5.5, 6, 7, 9 e 10 de `docs/superpowers/specs/2026-12-07-protecao-alugueis-design.md`. Plano: `docs/superpowers/plans/2026-12-08-entrega-3-reclamacao.md`, com os ajustes de `docs/superpowers/plans/PROGRESSO.md` (migrations somadas de 2 dias, AUT somados de 13, sem marca de rascunho, taxa paga pelo locador: o teto do locatário é o valor do aluguel e não existem `config_protecao` nem `devolver_taxa_alugapp`). Textos para o usuário: Termos `2026-12-v3` (seção 6), Política de Privacidade e o modelo de contrato `v3` (dentro da `20261223`).
+
+### 15.2 Banco
+
+| Migration | O que cria ou muda |
+|---|---|
+| `20261223_reclamacao_base.sql` | Status `em_reclamacao`; marcos `entrega_registrada_em`, `recebido_em`, `devolucao_informada_em`; `users.restrito_por_acordo_desde`; tabelas `reclamacao` e `reclamacao_proposta` (só leitura para as partes e o Admin); tetos `teto_reclamacao_centavos` e `dias_atraso_aluguel`; `item_ocupado`; modelo de contrato `v3` vigente e `termos_versao_vigente()` = `'2026-12-v3'` |
+| `20261224_reclamacao_rito.sql` | RPCs `abrir_reclamacao`, `responder_proposta`, `acrescentar_dano`, `registrar_devolucao_reclamacao`, `contestar_devolucao`; `privado.reclamacao_encerrar` (conclui o aluguel quando a última reclamação termina); tabela `dossie_gerado`; avisos `privado.notificar` |
+| `20261225_reclamacao_dinheiro.sql` | Tabelas `reclamacao_pagamento` (indenização e estorno do acordo) e `estorno_automatico` (desistência que falhou, pagamento após cancelamento, pagamento duplicado; `valor_centavos` e `descumprido_em`); `privado.atualizar_restricao`; webhook da indenização (`mp_processar_indenizacao_server`, referência `ind-<id>`); `mp_processar_pagamento_server` a partir da versão de `20261220_z`; pagamento por fora; pausa da reclamação com o pagamento em disputa no Mercado Pago |
+| `20261226_jobs_protecao.sql` | Jobs de confirmação automática (recebimento e devolução, 48 h), validação da devolução registrada, propostas vencidas, lembretes de prazo (24 h antes) e guarda de 5 anos; `evidencias_para_apagar` com a guarda de 1 ano em reclamação sem acordo ou com acordo descumprido; aviso `provas_serao_apagadas` 30 dias antes de apagar os arquivos pela regra de 1 ano |
+| `20261227_restricao_conta.sql` | Restrição da conta por acordo ou estorno descumprido (Task 7, feita em paralelo; ver o cabeçalho da migration) |
+| `20261228_dossie.sql` | `dados_dossie_server` e `registrar_dossie_server` (só `service_role`): dados do PDF com o anexo **mascarado**, sem IP dos aceites, até 10 dossiês por pessoa e reclamação por hora |
+| `20261229_receita_liquida.sql` | `insights.v_receita_aluguel` (valor do locador − estornado ao locatário + indenização aprovada no Mercado Pago, em centavos); `insights.v_fato_solicitacoes` e `insights.v_fato_itens` com `em_reclamacao` ("Em reclamação") entre os aceitos e as colunas novas `reembolsado`, `indenizacao` e `receita_liquida` (nos itens, só `receita_liquida`) no fim; as colunas antigas não mudam |
+
+Cada migration tem o rollback em `supabase/rollback/<mesmo nome>_rollback.sql` (desfazer na ordem inversa).
+
+**Tipos de aviso** (`notificacoes_app`), com a categoria do Perfil (`categoriaDoTipo` em `src/lib/preferenciasNotificacao.ts`) e o visual em `NOTIFICACAO_VISUAL_CONFIG` (`src/lib/notificacoes.ts`):
+
+| Categoria | Tipos |
+|---|---|
+| Pedidos e aluguéis (rito) | `reclamacao_aberta`, `reclamacao_proposta`, `reclamacao_acordo`, `reclamacao_sem_acordo`, `reclamacao_devolucao_registrada`, `reclamacao_devolucao_contestada`, `reclamacao_pausada`, `reclamacao_retomada`, `recebimento_confirmado_automatico`, `aluguel_concluido_automatico` |
+| Pagamentos (dinheiro) | `acordo_pagamento_pendente`, `acordo_cumprido`, `acordo_descumprido`, `por_fora_oferecido`, `por_fora_negado`, `estorno_automatico_falhou`, `restricao_aplicada`, `restricao_removida`, `reclamacao_resolvida_mp` |
+| Sem categoria (aparecem sempre) | `prazo_reclamacao_24h`, `prazo_reclamacao_vencido`, `confirmacao_automatica_24h`, `provas_serao_apagadas` |
+
+### 15.3 Edge Functions
+
+Detalhes e agendamentos em `supabase/functions/README.md`. Todas sobem com a pasta `_shared` **inteira** (`mp.ts`, `split.ts`, `acordo_regras.ts`, `auth.ts`, `dossie_secoes.ts` e os demais): `mp.ts` importa `split.ts` e `acordo_regras.ts`.
+
+| Função | Novo ou mudou | O que faz |
+|---|---|---|
+| `mp-criar-pagamento-indenizacao` | nova (com JWT) | Checkout da indenização: valor acordado + tarifa do meio, `marketplace_fee = 0`, token do locador, `external_reference` `ind-<id>`. Sem conta do locador → libera o pagamento por fora |
+| `acordos-executar` | nova (`--no-verify-jwt`, `x-internal-secret`) | Estornos do acordo e automáticos com o token do locador; acordos vencidos: consulta o Mercado Pago e só então marca descumprimento (a única peça que marca) |
+| `dossie-gerar` | nova (com JWT) | Monta o PDF, grava o SHA-256 e devolve o arquivo |
+| `mp-estornar-pagamento` | mudou | Sem estorno pelo Admin; desistência que falha vira estorno automático |
+| `mp-webhook-worker` | mudou (`_shared/mp.ts`) | Pagamento `ind-<id>` vai para `mp_processar_indenizacao_server` |
+| `mp-reconcile` | mudou (`_shared/mp.ts`) | Mesmo roteamento do worker |
+
+### 15.4 No app
+
+- **Chat:** `src/components/reclamacao/` (abrir, propor, responder, devolução, pagar, tentar de novo, por fora, dossiê) e `src/lib/reclamacoes.ts`. Nada novo na barra inferior: tudo abre dentro do Chat.
+- **Status `em_reclamacao`:** rótulo "Em reclamação" (`STATUS_ALUGUEL_CONFIG`), conta como aluguel em aberto (`STATUS_ALUGUEL_ATIVOS_E_PENDENTES`: anúncio e conversa não podem ser apagados), entra em "Em andamento" no Histórico e em "Em curso" no Dashboard.
+- **Dashboard:** receita líquida por aluguel = valor do locador (já sem a taxa do AlugApp) − estornado ao locatário (`transacao_aluguel.valor_reembolsado_centavos`) + indenização do acordo aprovada no Mercado Pago (valor acordado). Na visão do locatário, a mesma conta sobre o que ele pagou. Pagamento por fora não entra.
+- **Avisos:** o aviso genérico "Aluguel concluído" não se repete quando o servidor já mandou o aviso da reclamação ou da conclusão automática (`TIPOS_QUE_CONCLUEM`, `App.tsx`).
+- **Admin, aba Aluguéis:** `src/components/AdminReclamacoes.tsx` lista reclamações (aluguel, quem abriu, motivos, status, teto, acordo, prazo atual) e estornos automáticos (origem, status, valor, tentativas, último erro, descumprimento e quitação), **só para leitura**, sem nenhum botão de dinheiro (`src/lib/adminReclamacoes.ts`).
+- **Termos `2026-12-v3`** (`VERSAO_TERMOS` em `src/lib/termos.ts`): todos aceitam de novo ao entrar.
+- Testes Jest da entrega: `[AUT-203]` a `[AUT-232]` (AUT-212 e 213 são da restrição).
+
+### 15.5 Scripts de teste
+
+Rodar no SQL Editor, depois de aplicar todas as migrations da entrega. Todos só criam e alteram linhas próprias, dentro de sub-blocos desfeitos (`errcode = 'P0001'`). **Resultado esperado:** todas as linhas OK e a linha "Seção N executada até o fim" com `ok` em cada seção.
+
+| Script | O que confere |
+|---|---|
+| `supabase/testes/teste_reclamacao.sql` | Seção 1 base (status, marcos, tetos, contrato v3); 2 rito; 3 dinheiro do acordo (indenização, estornos, por fora, pausa no Mercado Pago); 4 prazos automáticos, lembretes e guarda |
+| `supabase/testes/teste_dossie.sql` | Quem gera o dossiê, quando, o limite por hora e o conteúdo (anexo mascarado, sem IP) |
+| `supabase/testes/teste_receita_liquida.sql` | `v_receita_aluguel`, `v_fato_solicitacoes` e `v_fato_itens`: estorno descontado, indenização aprovada somada, indenização pendente fora, "Em reclamação" aceito e o app sem acesso às views |
+
+Depois da `20261223`, a seção 1 de `teste_provas.sql` mostra o modelo `v3` e os Termos `v3`: é o esperado.
+
+### 15.6 Roteiro de publicação
+
+Só existe o banco de produção, com pagamentos reais. O app Android **não** é pré-requisito: o dono decidiu publicar só o site.
+
+**Atenção à ordem:** aplicar o SQL **logo antes do merge**. Assim que a `20261223` entra, o banco exige os Termos `2026-12-v3`, e o site antigo ainda mostra os `v2`. Deixar a janela entre o SQL e o site o mais curta possível.
+
+**Antes de publicar (checklist)**
+
+- [ ] **Sandbox do Mercado Pago** (seção 7 do desenho), antes de publicar as funções que movem dinheiro:
+  1. Estorno parcial em pagamento com `marketplace_fee`: quanto sai do saldo do locador e se o Mercado Pago devolve a ele a parte proporcional da taxa do AlugApp. Se não devolver, registrar como **limitação conhecida** (seção 15.7): o código não tem chave para mudar isso.
+  2. Preferência com `marketplace_fee = 0` aceita no Checkout Pro com o token do locador (indenização).
+  3. Estorno total automático de pagamento duplicado e de pagamento após cancelamento, com o token do locador.
+  4. Estorno parcial em pagamento sob mediação falha, e a reclamação fica `pausada_mp`.
+  5. Erro devolvido pelo Mercado Pago quando o prazo de estorno venceu, para conferir `erroEstornoEhTecnico` (`supabase/functions/_shared/acordo_regras.ts`).
+- [ ] No painel das Edge Functions, conferir que o código em produção de cada função é o da main antes de publicar por cima.
+- [ ] Trocar a data de "Última atualização" dos Termos e da Política para o dia da publicação.
+
+**Aplicar, nesta ordem** (cada arquivo inteiro, um por vez; um erro desfaz só aquele arquivo: parar e avisar):
+
+1. `supabase/migrations/20261223_reclamacao_base.sql`
+2. `supabase/migrations/20261224_reclamacao_rito.sql`
+3. `supabase/migrations/20261225_reclamacao_dinheiro.sql`
+4. `supabase/migrations/20261226_jobs_protecao.sql`
+5. `supabase/migrations/20261227_restricao_conta.sql`
+6. `supabase/migrations/20261228_dossie.sql`
+7. `supabase/migrations/20261229_receita_liquida.sql`
+
+**Testar:** `teste_reclamacao.sql`, `teste_dossie.sql` e `teste_receita_liquida.sql` (seção 15.5). Falha é corrigida antes de seguir.
+
+**Publicar as Edge Functions**, com a pasta `_shared` inteira, nesta ordem:
+
+1. `mp-webhook-worker` e `mp-reconcile` (precisam rotear `ind-<id>` antes da primeira indenização);
+2. `mp-estornar-pagamento`;
+3. `acordos-executar` (`--no-verify-jwt`);
+4. `dossie-gerar`;
+5. `mp-criar-pagamento-indenizacao`, por último, porque cria pagamentos.
+
+**Merge** (o site é publicado pelo merge).
+
+**Agendamentos**, no SQL Editor, depois das funções (`pg_cron`, `pg_net` e o segredo `mp_worker_internal_secret` no Vault já existem):
+
+- o bloco comentado no fim de `20261226_jobs_protecao.sql`: `reclamacao-confirmar-recebimentos`, `reclamacao-concluir-devolucoes`, `reclamacao-validar-devolucoes`, `reclamacao-expirar-propostas` (a cada 15 min), `reclamacao-lembrar-prazos` (de hora em hora) e `guarda-apagar-registros` (dia 1 de cada mês);
+- o bloco de `supabase/functions/README.md` (seção "Entrega 3 — reclamação"): `acordos-executar-estornos` (a cada 10 min) e `acordos-executar-vencidos` (a cada 30 min).
+
+Conferir em `cron.job` (8 linhas novas) e, depois da primeira execução, em `cron.job_run_details` (jobs SQL) e `net._http_response` (status 200 das chamadas a `acordos-executar`).
+
+**Depois de publicar**
+
+- [ ] Um aluguel novo nasce com contrato `v3` e os Termos pedem o aceite da `v3`.
+- [ ] Os aluguéis com contrato `v1`, `v2` ou sem contrato continuam sem reclamação pelo app.
+- [ ] O Admin, na aba Aluguéis, mostra as listas de reclamações e de estornos automáticos.
+
+### 15.7 Riscos conhecidos
+
+- **Taxa do AlugApp no estorno parcial:** depende do item 1 da lista de sandbox. Se o Mercado Pago não devolver ao locador a parte da taxa, o locador perde essa parte no estorno do acordo. Fica registrado como limitação conhecida.
+- **Receita líquida:** conta a indenização paga pelo Mercado Pago, não a paga por fora. Depois de 5 anos, a guarda apaga `reclamacao_pagamento`, e a indenização some da receita líquida desses aluguéis antigos.
+- **Views de insights:** `v_fato_solicitacoes` parte da versão de `20261125_mercadopago_pagamentos.sql` (a que a `20261201` tomou como vigente): `aguardando_pagamento` conta como pendente, não como aceito.

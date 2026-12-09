@@ -19,6 +19,7 @@
   header img { width:44px; height:44px; border-radius:10px; }
   h1 { font-size:1.75rem; margin:0; }
   h2 { font-size:1.2rem; margin:2em 0 .5em; color:var(--brand); }
+  h3 { font-size:1rem; margin:1.5em 0 .4em; }
   p, li { margin:.4em 0; }
   ul { padding-left:1.3em; }
   .muted { color:var(--muted); font-size:.92rem; }
@@ -39,7 +40,7 @@
   <img src="/logo192.png" alt="Logo do AlugApp" />
   <h1>Termos de Uso do AlugApp</h1>
 </header>
-<p class="muted">Versão 2026-12-v2 · Última atualização: 8 de dezembro de 2026</p>
+<p class="muted">Versão 2026-12-v3 · Última atualização: 9 de dezembro de 2026</p>
 
 <p>Estes Termos de Uso são as regras para usar o <strong>AlugApp</strong> (aplicativo Android <code>com.alugapp.app</code> e site <a href="https://alugapp.vercel.app">alugapp.vercel.app</a>). Para usar o app é preciso ler e aceitar estes Termos. O tratamento dos seus dados pessoais é explicado na <a href="/politica-privacidade.html">Política de Privacidade</a>, que faz parte destes Termos.</p>
 
@@ -82,15 +83,79 @@
   <li>Quem aluga paga o valor do aluguel mais a tarifa do meio de pagamento (Pix ou cartão), mostrada antes de pagar, conforme as condições do próprio meio de pagamento.</li>
   <li>O AlugApp cobra uma taxa de <strong>10%</strong> do valor do aluguel pelo uso da plataforma. Essa taxa é <strong>descontada do valor que o locador recebe</strong> e é repassada ao AlugApp diretamente pelo meio de pagamento: num aluguel de R$ 10,00, o locador recebe R$ 9,00.</li>
   <li><strong>Desistência antes da entrega:</strong> enquanto o locador ainda não registrou a entrega do item, o locatário pode desistir do aluguel com <strong>estorno total</strong> do valor pago.</li>
-  <li><strong>Pagamento sem aluguel válido volta:</strong> um pagamento feito depois que o aluguel foi cancelado ou expirou, ou pago em duplicidade, é estornado automaticamente.</li>
-  <li>Fora desses dois casos, o dinheiro só se move com a concordância de quem paga.</li>
+  <li><strong>Pagamento sem aluguel válido volta:</strong> um pagamento feito depois que o pedido foi cancelado, recusado ou expirou, ou pago em duplicidade, é estornado automaticamente.</li>
+  <li><strong>Estorno que falha:</strong> esses estornos são feitos pelo servidor do AlugApp, no Mercado Pago, a partir da conta do locador, que recebeu o dinheiro. Nos aluguéis com contrato a partir da versão 3, se um deles falhar (por exemplo, por falta de saldo ou conta desconectada), o locador é avisado e tem <strong>72 horas</strong> para tentar de novo pelo app ou devolver o valor por fora. Depois disso, vale a restrição do item 6.8.</li>
+  <li>Fora desses casos, o dinheiro só se move por um acordo na reclamação (item 6), com um valor que quem paga propôs ou aceitou.</li>
+  <li>A equipe do AlugApp não faz estornos nem move dinheiro entre as partes.</li>
 </ul>
 
-<h2>6. Problemas no aluguel</h2>
+<h2>6. Problemas no aluguel: reclamação, acordo e dossiê</h2>
 <ul>
   <li>Atrasos, danos, perdas ou qualquer desentendimento sobre o aluguel são resolvidos <strong>entre o locador e o locatário</strong>, com base no contrato que os dois aceitaram.</li>
   <li>O AlugApp <strong>não decide</strong> quem tem razão, não define valores e <strong>não guarda dinheiro</strong> em disputa.</li>
-  <li>Os registros do app (contrato, aceites, mensagens, fotos, vídeos, datas e pagamentos) ficam guardados pelos prazos do item 10 e podem ser usados pelas partes como prova, inclusive na Justiça. Esses registros mostram o que foi enviado e quando; eles não provam, sozinhos, a causa de um dano.</li>
+  <li>Os registros do app (contrato, aceites, mensagens, fotos, vídeos, datas, pagamentos, propostas e respostas) ficam guardados pelos prazos do item 10 e podem ser usados pelas partes como prova, inclusive na Justiça. Esses registros mostram o que foi enviado e quando; eles não provam, sozinhos, a causa de um dano.</li>
+  <li>As regras abaixo valem para os aluguéis com contrato a partir da versão 3. Nos aluguéis com contrato anterior, não há reclamação pelo app: as partes resolvem entre si, com base no contrato aceito na época.</li>
+</ul>
+
+<h3>6.1 Confirmações automáticas</h3>
+<ul>
+  <li><strong>Recebimento:</strong> se o locatário não confirmar o recebimento nem abrir reclamação em até <strong>48 horas</strong> depois do mais tardio entre o início do aluguel (00:00 do primeiro dia, horário de Brasília) e o registro da entrega pelo locador, o recebimento é confirmado automaticamente.</li>
+  <li><strong>Devolução:</strong> se o locador não confirmar a devolução nem abrir reclamação em até <strong>48 horas</strong> depois de o locatário informar a devolução, o aluguel é concluído automaticamente.</li>
+  <li>O app avisa antes de cada confirmação automática. Elas não movem dinheiro.</li>
+</ul>
+
+<h3>6.2 Quem pode reclamar e quando</h3>
+<ul>
+  <li><strong>Locatário, item com problema ou que não funciona:</strong> ao receber o item, no lugar de confirmar o recebimento, até a confirmação automática. Exige prova: foto e, se o anúncio pede vídeo, vídeo.</li>
+  <li><strong>Locatário, item não entregue:</strong> depois de o locador registrar a entrega, a partir das 00:00 do primeiro dia do aluguel, até a confirmação automática do recebimento. Antes do registro da entrega, vale a desistência do item 5.</li>
+  <li><strong>Locador, dano:</strong> até 48 horas depois de o locatário informar a devolução. Exige prova: foto e, se o anúncio pede vídeo, vídeo.</li>
+  <li><strong>Locador, atraso:</strong> no mesmo prazo, se a devolução foi informada depois do último dia do aluguel. Pode vir junto com o dano.</li>
+  <li><strong>Locador, item não devolvido:</strong> a partir de 7 dias depois do último dia do aluguel, se a devolução não foi informada; ou até 48 horas depois de o locatário informar a devolução, se o item não chegou.</li>
+  <li>Cada parte abre no máximo uma reclamação por aluguel. Enquanto houver reclamação em andamento, o aluguel fica "Em reclamação" e só é concluído quando todas terminam.</li>
+</ul>
+
+<h3>6.3 Propostas</h3>
+<ul>
+  <li>Quem abre a reclamação faz a primeira proposta de valor. A outra parte tem <strong>72 horas</strong> para aceitar, recusar ou fazer uma contraproposta.</li>
+  <li>São no máximo <strong>3 rodadas</strong>; na terceira, só dá para aceitar ou recusar. Recusa, prazo vencido ou fim das rodadas encerram a reclamação sem acordo. <strong>Silêncio nunca vale como aceite.</strong></li>
+  <li>Cada proposta vai de R$ 0,01 até um limite: na reclamação do locador, o valor de reposição do contrato (quando há dano ou o item não foi devolvido) mais a diária de atraso por dia de atraso; na reclamação do locatário, o valor do aluguel.</li>
+  <li>Se o item ainda está com o locatário durante a reclamação, ele registra a devolução no app, com prova. O locador pode responder "não recebi" em até 48 horas; sem essa resposta, a devolução registrada vale. Na reclamação de item não devolvido, o locador pode acrescentar o dano em até 48 horas depois da devolução registrada, e as propostas recomeçam da primeira rodada, com o novo limite.</li>
+</ul>
+
+<h3>6.4 Acordo e pagamento</h3>
+<p>Há acordo quando uma parte aceita a proposta da outra. Quem paga tem <strong>72 horas</strong> para cumprir:</p>
+<ul>
+  <li><strong>Reclamação do locador:</strong> o locatário paga o valor acordado pelo app, no Mercado Pago, direto para a conta do locador, mais a tarifa do meio de pagamento. O AlugApp não cobra taxa sobre esse valor.</li>
+  <li><strong>Reclamação do locatário:</strong> o valor acordado volta ao locatário como estorno parcial do pagamento do aluguel, feito pelo servidor do AlugApp a partir da conta do locador no Mercado Pago. Vale sempre o valor acordado: ninguém digita o valor do estorno.</li>
+</ul>
+
+<h3>6.5 Pagamento por fora</h3>
+<ul>
+  <li>Se o app não conseguir fazer o pagamento ou o estorno (por exemplo, prazo de estorno do Mercado Pago vencido, falhas repetidas ou conta do locador desconectada), quem paga pode pagar por fora, por Pix direto à outra parte, e avisar no app.</li>
+  <li>Quem recebe confirma ou nega o recebimento no app. Com a confirmação, a obrigação está cumprida. Se quem recebe negar, a reclamação termina sem acordo, sem restrição automática, e o fato fica registrado.</li>
+  <li>Ninguém sofre restrição por falha técnica do app ou do Mercado Pago.</li>
+</ul>
+
+<h3>6.6 Disputa no Mercado Pago</h3>
+<p>Se o pagamento do aluguel entrar em disputa ou contestação no Mercado Pago, a reclamação fica pausada e os prazos param. Se o Mercado Pago devolver o pagamento ao locatário, a reclamação termina. Se a disputa terminar sem devolução, a reclamação continua de onde parou, com <strong>72 horas novas</strong> para responder e para pagar.</p>
+
+<h3>6.7 Avisos de prazo</h3>
+<p>O app avisa as partes cerca de 24 horas antes do fim de cada prazo (responder a proposta, pagar, refazer o estorno, pagar por fora, contestar a devolução e as confirmações automáticas). Esses avisos aparecem sempre, mesmo com os avisos de pedidos e de pagamentos desligados no Perfil.</p>
+
+<h3>6.8 Acordo descumprido e restrição da conta</h3>
+<ul>
+  <li>Se o prazo do acordo vencer sem pagamento, o servidor do AlugApp confere no Mercado Pago que o pagamento ou o estorno não foi feito. Só então o acordo fica descumprido.</li>
+  <li>A conta de quem deve fica <strong>restrita</strong>: não pode pedir aluguel, aceitar pedidos nem anunciar, e os anúncios dela não recebem pedidos. Continua entrando no app, usando o Chat e pode quitar a qualquer momento, pelo app ou por fora.</li>
+  <li>A restrição sai sozinha quando tudo o que a pessoa deve está quitado.</li>
+  <li>O mesmo vale para o locador que não devolver no prazo um estorno automático que falhou (item 5).</li>
+  <li>A restrição nasce só do acordo ou do estorno descumprido: a equipe do AlugApp não aplica restrição por conta própria. Para fraude e outras violações destes Termos, vale o item 8.</li>
+</ul>
+
+<h3>6.9 Sem acordo: dossiê</h3>
+<ul>
+  <li>Se a reclamação terminar sem acordo ou com o acordo descumprido, cada parte pode gerar no Chat um <strong>dossiê em PDF</strong> com: o anexo de identificação (nome completo e CPF com parte dos números oculta), o contrato e as datas dos aceites, a linha do tempo do aluguel, a lista de provas (com impressões digitais, horários e carimbos de tempo), as propostas e respostas e as mensagens do Chat do aluguel até o fim da reclamação. O dossiê não mostra o endereço IP dos aceites.</li>
+  <li>O AlugApp não guarda o PDF: guarda só a impressão digital (código SHA-256) de cada dossiê gerado, para conferir depois que ele não foi alterado. Cada pessoa pode gerar até 10 dossiês da mesma reclamação por hora.</li>
+  <li>Cada parte pode levar o caso à Justiça e usar o dossiê e os registros do app como prova.</li>
 </ul>
 
 <h2>7. Provas do aluguel</h2>
@@ -112,11 +177,11 @@
 <ul>
   <li>Enganar, ameaçar, ofender ou discriminar outras pessoas;</li>
   <li>Enviar conteúdo ilegal, ofensivo ou que viole direitos de terceiros;</li>
-  <li>Combinar pagamentos por fora do app para evitar o contrato ou a taxa;</li>
+  <li>Combinar pagamentos por fora do app para evitar o contrato ou a taxa (o pagamento por fora de um acordo, avisado no app como no item 6.5, é permitido);</li>
   <li>Criar contas falsas ou usar dados de outra pessoa;</li>
   <li>Tentar burlar a segurança ou o funcionamento da plataforma.</li>
 </ul>
-<p>Quem descumprir estes Termos, o contrato de um aluguel ou um acordo feito no app pode ter a conta restringida ou suspensa, com aviso do motivo.</p>
+<p>Quem descumprir estes Termos ou o contrato de um aluguel pode ter a conta suspensa, com aviso do motivo. A restrição por acordo ou estorno descumprido segue o item 6.8.</p>
 
 <h2>9. Avaliações</h2>
 <ul>
@@ -127,8 +192,9 @@
 <h2>10. Guarda de dados e exclusão de conta</h2>
 <ul>
   <li>Você pode pedir a exclusão da sua conta a qualquer momento, pelo app ou por e-mail.</li>
-  <li>Os registros de cada aluguel com contrato (contrato e anexo de identificação, aceites, pagamentos e mensagens do chat) ficam guardados por <strong>5 anos</strong> após o fim do aluguel, para que as partes possam exercer seus direitos, e depois são apagados.</li>
-  <li>As fotos e os vídeos do estado do item (as provas do item 7) ficam guardados por <strong>90 dias</strong> após o fim do aluguel. Se houver reclamação, ficam por 90 dias após o encerramento com acordo cumprido, ou por <strong>1 ano</strong> após o encerramento sem acordo ou com acordo descumprido; nesse caso, as partes são avisadas antes, para baixarem os arquivos.</li>
+  <li>Os registros de cada aluguel com contrato (contrato e anexo de identificação, aceites, pagamentos, mensagens do chat e, quando houver, reclamações, propostas e respostas, pagamentos e estornos do acordo e o registro dos dossiês gerados) ficam guardados por <strong>5 anos</strong> após o fim do aluguel, para que as partes possam exercer seus direitos. Depois disso, o contrato, o anexo, o registro das provas e os registros da reclamação são apagados. Enquanto houver acordo ou estorno sem quitação, esses registros não são apagados.</li>
+  <li>As fotos e os vídeos do estado do item (as provas do item 7) ficam guardados por <strong>90 dias</strong> após o fim do aluguel. Se houver reclamação, o prazo conta a partir do encerramento da última reclamação do aluguel: 90 dias se todas terminaram com acordo cumprido ou foram encerradas pelo Mercado Pago, ou <strong>1 ano</strong> se alguma terminou sem acordo ou com acordo descumprido.</li>
+  <li>No caso de 1 ano, as duas partes recebem um aviso <strong>30 dias antes</strong> de os arquivos serem apagados. Até lá, dá para baixá-los em "Ver provas", no Chat do aluguel.</li>
   <li>Se a conta tiver participado de algum aluguel com contrato, ela é <strong>anonimizada</strong> em vez de apagada: seus dados de contato e endereço são removidos e o nome passa a aparecer como "Usuário removido". Os registros e arquivos dos aluguéis continuam guardados pelos prazos acima.</li>
   <li>Os demais detalhes estão na <a href="/politica-privacidade.html">Política de Privacidade</a>.</li>
 </ul>
