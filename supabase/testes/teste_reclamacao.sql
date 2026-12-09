@@ -1467,6 +1467,7 @@ declare
   c_id bigint; c_auth uuid; c_email text; c_cpf text;   -- terceira
   v_r1 bigint; v_r2 bigint; v_r3 bigint; v_r4 bigint; v_r5 bigint;
   v_r6 bigint; v_r7 bigint; v_r8 bigint; v_r9 bigint; v_r10 bigint;
+  v_r11 bigint;
   v_sol integer;
   v_e   bigint;
   v_e2  bigint;
@@ -1785,8 +1786,11 @@ begin
                     || ' / ' || pg_temp.teste_restricao(b_id)];
 
     -- ------------------------------------------ disputa no Mercado Pago
+    -- O pagamento do aluguel passa antes pelo webhook (approved), como em
+    -- produção: a chave pagamento:approved:0 já existe quando a mediação termina.
     v_r7 := pg_temp.teste_acordo_estorno(b_auth, b_id, b_email, a_auth, a_id, a_email, 4000, false);
     select rc.idsolicitacao into v_sol from public.reclamacao rc where rc.idreclamacao = v_r7;
+    v_j := pg_temp.teste_webhook(v_sol, pg_temp.teste_pid(v_sol, 1), 'approved', 7500, 0);
     v_j := pg_temp.teste_webhook(v_sol, pg_temp.teste_pid(v_sol, 1), 'in_mediation', 7500, 0);
     r := r || array['servidor', 'Mediação aberta no MP (transação / reclamação / antes da pausa / avisos)',
                     'em_disputa / pausada_mp / aberta / 2',
@@ -1799,28 +1803,66 @@ begin
     v_p := pg_temp.teste_proposta_aberta(v_r7);
     update public.reclamacao_proposta set prazo_em = now() + interval '1 hour' where idproposta = v_p;
     v_j := pg_temp.teste_webhook(v_sol, pg_temp.teste_pid(v_sol, 1), 'approved', 7500, 0);
-    r := r || array['servidor', 'Mediação encerrada sem reembolso (transação / reclamação / prazo da proposta / avisos)',
+    r := r || array['servidor', 'Mediação encerrada sem reembolso, approved já visto antes (transação / reclamação / prazo da proposta / avisos)',
                     'pago / aberta / 72 h / 2',
                     (select t.status_pagamento from public.transacao_aluguel t where t.idsolicitacao = v_sol)
                     || ' / ' || (select rc.status from public.reclamacao rc where rc.idreclamacao = v_r7)
                     || ' / ' || (select pg_temp.teste_72h(p.prazo_em) from public.reclamacao_proposta p where p.idproposta = v_p)
                     || ' / ' || (select count(*) from public.notificacoes_app n
                                  where n.idsolicitacao = v_sol and n.tipo = 'reclamacao_retomada')::text];
-
-    v_r8 := pg_temp.teste_acordo_indenizacao(b_auth, b_id, b_email, a_auth, a_id, a_email, 9000);
-    select rc.idsolicitacao into v_sol from public.reclamacao rc where rc.idreclamacao = v_r8;
+    v_j := pg_temp.teste_webhook(v_sol, pg_temp.teste_pid(v_sol, 1), 'approved', 7500, 0);
+    r := r || array['servidor', 'Mesmo approved de novo, com a transação paga (sem efeito / avisos de retomada)', 'true / 2',
+                    coalesce(v_j ->> 'idempotent_noop', coalesce(v_j::text, 'nulo'))
+                    || ' / ' || (select count(*) from public.notificacoes_app n
+                                 where n.idsolicitacao = v_sol and n.tipo = 'reclamacao_retomada')::text];
     v_j := pg_temp.teste_webhook(v_sol, pg_temp.teste_pid(v_sol, 1), 'in_mediation', 7500, 0);
-    r := r || array['servidor', 'Acordo aguardando pagamento pausado (reclamação / antes da pausa)', 'pausada_mp / aguardando_pagamento',
-                    (select rc.status || ' / ' || coalesce(rc.status_antes_pausa, 'nulo')
-                     from public.reclamacao rc where rc.idreclamacao = v_r8)];
+    r := r || array['servidor', 'Segunda disputa no mesmo pagamento (transação / reclamação / avisos de pausa / alertas in_mediation)',
+                    'em_disputa / pausada_mp / 4 / 2',
+                    (select t.status_pagamento from public.transacao_aluguel t where t.idsolicitacao = v_sol)
+                    || ' / ' || (select rc.status from public.reclamacao rc where rc.idreclamacao = v_r7)
+                    || ' / ' || (select count(*) from public.notificacoes_app n
+                                 where n.idsolicitacao = v_sol and n.tipo = 'reclamacao_pausada')::text
+                    || ' / ' || (select count(*) from public.mp_alertas a
+                                 where a.idsolicitacao = v_sol and a.tipo = 'in_mediation')::text];
+    v_j := pg_temp.teste_webhook(v_sol, pg_temp.teste_pid(v_sol, 1), 'in_mediation', 7500, 0);
+    r := r || array['servidor', 'Mesmo in_mediation de novo, com a transação em disputa', 'true',
+                    coalesce(v_j ->> 'idempotent_noop', coalesce(v_j::text, 'nulo'))];
+    v_j := pg_temp.teste_webhook(v_sol, pg_temp.teste_pid(v_sol, 1), 'approved', 7500, 0);
+    r := r || array['servidor', 'Segunda mediação encerrada sem reembolso (transação / reclamação / avisos de retomada)',
+                    'pago / aberta / 4',
+                    (select t.status_pagamento from public.transacao_aluguel t where t.idsolicitacao = v_sol)
+                    || ' / ' || (select rc.status from public.reclamacao rc where rc.idreclamacao = v_r7)
+                    || ' / ' || (select count(*) from public.notificacoes_app n
+                                 where n.idsolicitacao = v_sol and n.tipo = 'reclamacao_retomada')::text];
+    v_j := pg_temp.teste_webhook(v_sol, pg_temp.teste_pid(v_sol, 1), 'in_mediation', 7500, 0);
     v_j := pg_temp.teste_webhook(v_sol, pg_temp.teste_pid(v_sol, 1), 'refunded', 7500, 7500);
-    r := r || array['servidor', 'Disputa termina com reembolso (transação / reclamação / aluguel)',
+    r := r || array['servidor', 'Terceira disputa termina com reembolso, reclamação do locatário (transação / reclamação / aluguel)',
                     'reembolsado / resolvida_no_mp / concluido',
                     (select t.status_pagamento from public.transacao_aluguel t where t.idsolicitacao = v_sol)
                     || ' / ' || (select rc.status || ' / ' || s.status
                                  from public.reclamacao rc
                                  join public.solicitacao_aluguel s on s.idsolicitacao = rc.idsolicitacao
-                                 where rc.idreclamacao = v_r8)];
+                                 where rc.idreclamacao = v_r7)];
+
+    v_r8 := pg_temp.teste_acordo_indenizacao(b_auth, b_id, b_email, a_auth, a_id, a_email, 9000);
+    select rc.idsolicitacao into v_sol from public.reclamacao rc where rc.idreclamacao = v_r8;
+    v_j := pg_temp.teste_webhook(v_sol, pg_temp.teste_pid(v_sol, 1), 'approved', 7500, 0);
+    v_j := pg_temp.teste_webhook(v_sol, pg_temp.teste_pid(v_sol, 1), 'in_mediation', 7500, 0);
+    r := r || array['servidor', 'Acordo aguardando pagamento pausado (reclamação / antes da pausa)', 'pausada_mp / aguardando_pagamento',
+                    (select rc.status || ' / ' || coalesce(rc.status_antes_pausa, 'nulo')
+                     from public.reclamacao rc where rc.idreclamacao = v_r8)];
+    -- Viagem no tempo: o prazo de pagamento venceria em 1 h.
+    update public.reclamacao set prazo_pagamento_em = now() + interval '1 hour' where idreclamacao = v_r8;
+    v_j := pg_temp.teste_webhook(v_sol, pg_temp.teste_pid(v_sol, 1), 'refunded', 7500, 7500);
+    r := r || array['servidor', 'Disputa termina com reembolso, reclamação do locador (transação / reclamação / aluguel / prazo / avisos de retomada)',
+                    'reembolsado / aguardando_pagamento / em_reclamacao / 72 h / 2',
+                    (select t.status_pagamento from public.transacao_aluguel t where t.idsolicitacao = v_sol)
+                    || ' / ' || (select rc.status || ' / ' || s.status || ' / ' || pg_temp.teste_72h(rc.prazo_pagamento_em)
+                                 from public.reclamacao rc
+                                 join public.solicitacao_aluguel s on s.idsolicitacao = rc.idsolicitacao
+                                 where rc.idreclamacao = v_r8)
+                    || ' / ' || (select count(*) from public.notificacoes_app n
+                                 where n.idsolicitacao = v_sol and n.tipo = 'reclamacao_retomada')::text];
 
     -- ------------------------------ webhook do estorno do acordo e reembolso
     v_r9 := pg_temp.teste_acordo_estorno(b_auth, b_id, b_email, a_auth, a_id, a_email, 5000);
@@ -1830,33 +1872,63 @@ begin
       || 'reembolsado_antes_centavos, status) values (%s, ''estorno_acordo'', %L, 5000, 0, ''pendente'')',
       v_r9, pg_temp.teste_pid(v_sol, 1)));
     v_j := pg_temp.teste_webhook(v_sol, pg_temp.teste_pid(v_sol, 1), 'approved', 7500, 5000);
-    r := r || array['servidor', 'Estorno parcial do acordo no webhook (transação / aluguel / alerta de reembolso parcial)',
-                    'reembolsado_parcial / em_reclamacao / sem alerta',
+    r := r || array['servidor', 'Estorno parcial do acordo no webhook (transação / aluguel / reclamação / alerta de reembolso parcial)',
+                    'reembolsado_parcial / concluido / acordo_cumprido / sem alerta',
                     (select t.status_pagamento || ' / ' || s.status
                      from public.transacao_aluguel t
                      join public.solicitacao_aluguel s on s.idsolicitacao = t.idsolicitacao
                      where t.idsolicitacao = v_sol)
+                    || ' / ' || (select rc.status from public.reclamacao rc where rc.idreclamacao = v_r9)
                     || ' / ' || case when exists (select 1 from public.mp_alertas a
                                                   where a.idsolicitacao = v_sol and a.tipo = 'reembolso_parcial')
                                      then 'com alerta' else 'sem alerta' end];
     perform public.registrar_resultado_estorno_server('reclamacao', v_r9, true, false, null);
-    r := r || array['servidor', 'Estorno do acordo feito (reclamação / registro / aluguel)', 'acordo_cumprido / feito / concluido',
+    r := r || array['servidor', 'Estorno do acordo feito (reclamação / registro / aluguel / avisos de acordo cumprido)',
+                    'acordo_cumprido / feito / concluido / 2',
                     (select rc.status || ' / ' || p.status || ' / ' || s.status
                      from public.reclamacao rc
                      join public.reclamacao_pagamento p on p.idreclamacao = rc.idreclamacao and p.tipo = 'estorno_acordo'
                      join public.solicitacao_aluguel s on s.idsolicitacao = rc.idsolicitacao
-                     where rc.idreclamacao = v_r9)];
+                     where rc.idreclamacao = v_r9)
+                    || ' / ' || (select count(*) from public.notificacoes_app n
+                                 where n.idsolicitacao = v_sol and n.tipo = 'acordo_cumprido')::text];
 
     v_r10 := pg_temp.teste_acordo_estorno(b_auth, b_id, b_email, a_auth, a_id, a_email, 7500);
     select rc.idsolicitacao into v_sol from public.reclamacao rc where rc.idreclamacao = v_r10;
     v_j := pg_temp.teste_webhook(v_sol, pg_temp.teste_pid(v_sol, 1), 'refunded', 7500, 7500);
-    r := r || array['servidor', 'Reembolso total com o aluguel em reclamação (transação / aluguel / reclamação)',
-                    'reembolsado / em_reclamacao / aguardando_estorno',
+    r := r || array['servidor', 'Reembolso total com o acordo aguardando estorno (transação / aluguel / reclamação)',
+                    'reembolsado / concluido / acordo_cumprido',
                     (select t.status_pagamento || ' / ' || s.status
                      from public.transacao_aluguel t
                      join public.solicitacao_aluguel s on s.idsolicitacao = t.idsolicitacao
                      where t.idsolicitacao = v_sol)
                     || ' / ' || (select rc.status from public.reclamacao rc where rc.idreclamacao = v_r10)];
+
+    -- Reembolso feito pelo locador direto no Mercado Pago, sem registro de
+    -- estorno: a base é o reembolsado quando o acordo foi fechado.
+    v_r11 := pg_temp.teste_acordo_estorno(b_auth, b_id, b_email, a_auth, a_id, a_email, 5000, false);
+    select rc.idsolicitacao into v_sol from public.reclamacao rc where rc.idreclamacao = v_r11;
+    update public.transacao_aluguel
+       set status_pagamento = 'reembolsado_parcial', valor_reembolsado_centavos = 1000
+     where idsolicitacao = v_sol;
+    v_txt := pg_temp.teste_rpc(b_auth, b_email, format(
+      'select public.responder_proposta(%s, ''aceita'')', pg_temp.teste_proposta_aberta(v_r11)));
+    r := r || array['servidor', 'Acordo fechado com 10,00 já reembolsados (reclamação / base do estorno)',
+                    'aguardando_estorno / 1000',
+                    coalesce((select rc.status || ' / ' || coalesce(rc.estorno_reembolsado_antes_centavos::text, 'nula')
+                              from public.reclamacao rc where rc.idreclamacao = v_r11), 'nenhuma')];
+    v_j := pg_temp.teste_webhook(v_sol, pg_temp.teste_pid(v_sol, 1), 'approved', 7500, 4000);
+    r := r || array['servidor', 'Reembolso direto no MP abaixo da base + acordo (transação / reclamação)',
+                    'reembolsado_parcial / aguardando_estorno',
+                    (select t.status_pagamento from public.transacao_aluguel t where t.idsolicitacao = v_sol)
+                    || ' / ' || (select rc.status from public.reclamacao rc where rc.idreclamacao = v_r11)];
+    v_j := pg_temp.teste_webhook(v_sol, pg_temp.teste_pid(v_sol, 1), 'approved', 7500, 6000);
+    r := r || array['servidor', 'Reembolso direto no MP que cobre a base + acordo (reclamação / aluguel)',
+                    'acordo_cumprido / concluido',
+                    (select rc.status || ' / ' || s.status
+                     from public.reclamacao rc
+                     join public.solicitacao_aluguel s on s.idsolicitacao = rc.idsolicitacao
+                     where rc.idreclamacao = v_r11)];
 
     -- --------------------------------- pagamento que não é o do aluguel
     v_sol := pg_temp.teste_aluguel(b_auth, b_id, a_id, 'aguardando_entrega');
@@ -1893,6 +1965,22 @@ begin
                                                           || case when e.mp_payment_id = pg_temp.teste_pid(v_sol, 4)
                                                                   then ' (4º pagamento)' else ' (outro)' end, ', ')
                                         from public.estorno_automatico e where e.idsolicitacao = v_sol), 'nenhum') end];
+
+    -- Pagamento a mais com valor diferente do aluguel: só o alerta de
+    -- duplicado (não é conferido com o valor do aluguel).
+    v_sol := pg_temp.teste_aluguel(b_auth, b_id, a_id, 'aguardando_entrega');
+    perform pg_temp.teste_transacao(v_sol, 'pago', pg_temp.teste_pid(v_sol, 1));
+    v_j := pg_temp.teste_webhook(v_sol, pg_temp.teste_pid(v_sol, 2), 'approved', 9900, 0);
+    r := r || array['servidor', 'Segundo pagamento aprovado com outro valor (resultado / alertas)', 'duplicado / pagamento_duplicado',
+                    case when (v_j ->> 'duplicado') = 'true' then 'duplicado' else coalesce(v_j::text, 'nulo') end
+                    || ' / ' || coalesce((select string_agg(a.tipo, ', ' order by a.id) from public.mp_alertas a
+                                          where a.mp_payment_id = pg_temp.teste_pid(v_sol, 2)), 'sem alerta')];
+    v_j := pg_temp.teste_webhook(v_sol, pg_temp.teste_pid(v_sol, 2), 'refunded', 9900, 9900);
+    r := r || array['servidor', 'Esse pagamento estornado (resultado / alertas / transação)', 'outro_pagamento / pagamento_duplicado / pago',
+                    coalesce(v_j ->> 'motivo', coalesce(v_j::text, 'nulo'))
+                    || ' / ' || coalesce((select string_agg(a.tipo, ', ' order by a.id) from public.mp_alertas a
+                                          where a.mp_payment_id = pg_temp.teste_pid(v_sol, 2)), 'sem alerta')
+                    || ' / ' || (select t.status_pagamento from public.transacao_aluguel t where t.idsolicitacao = v_sol)];
 
     -- ------------------------------------------------------- contrato v2
     v_sol := pg_temp.teste_aluguel_v2(b_auth, b_id, a_id);

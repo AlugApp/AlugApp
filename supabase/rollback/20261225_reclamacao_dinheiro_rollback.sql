@@ -4,8 +4,9 @@
 --     20261220_z_pix_pago_com_saldo.sql (em produção antes desta migration);
 --   * remove o webhook da indenização, as funções do estorno, do por fora e
 --     do descumprimento, a restrição automática (privado.atualizar_restricao),
---     o gatilho da disputa no Mercado Pago e as tabelas reclamacao_pagamento
---     e estorno_automatico.
+--     o gatilho da disputa no Mercado Pago, a base do estorno do acordo
+--     (reclamacao.estorno_reembolsado_antes_centavos e o gatilho que a grava)
+--     e as tabelas reclamacao_pagamento e estorno_automatico.
 --
 -- Para com erro se 20261227_restricao_conta ou 20261226_jobs_protecao ainda
 -- estiverem aplicadas (rode antes os rollbacks delas, nessa ordem), se já
@@ -485,6 +486,9 @@ drop function if exists public.mp_processar_indenizacao_server(text, text, text,
 
 drop trigger if exists trg_transacao_pausa_reclamacao on public.transacao_aluguel;
 drop function if exists privado.fn_transacao_pausa_reclamacao();
+drop trigger if exists trg_reclamacao_reembolsado_antes on public.reclamacao;
+drop function if exists privado.fn_reclamacao_reembolsado_antes();
+alter table public.reclamacao drop column if exists estorno_reembolsado_antes_centavos;
 drop function if exists privado.notificar_partes(integer, text, text, text, bigint);
 drop function if exists privado.atualizar_restricao(bigint);
 

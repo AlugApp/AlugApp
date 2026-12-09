@@ -36,8 +36,14 @@
 --   automático descumprido sem quitação) em que a pessoa paga.
 -- Gatilho privado.fn_transacao_pausa_reclamacao (transacao_aluguel): disputa
 --   (em_disputa, chargeback) pausa as reclamações abertas; reembolso total
---   encerra as pausadas como resolvida_no_mp; volta a pago/reembolsado_parcial
---   retoma, com 72 h novas para propostas e pagamento.
+--   encerra como resolvida_no_mp as pausadas abertas pelo locatário e retoma
+--   as abertas pelo locador; volta a pago/reembolsado_parcial retoma; a
+--   retomada dá 72 h novas para propostas e pagamento. Reembolso que cobre o
+--   estorno do acordo (total, ou reembolsado >= base + valor acordado) cumpre
+--   o acordo do locatário que espera o estorno (ou quita o descumprido).
+-- Gatilho privado.fn_reclamacao_reembolsado_antes (reclamacao): ao entrar em
+--   aguardando_estorno, guarda o reembolsado da transação em
+--   estorno_reembolsado_antes_centavos (a base do estorno do acordo).
 --
 -- Prazos: estorno do acordo que falha por causa técnica (conta do locador sem
 -- acesso, prazo de estorno do MP vencido) ou pela 3ª vez -> pagamento por fora
@@ -63,7 +69,17 @@
 --       transação nem o pedido; disputa nele vira alerta. Pagamento aprovado
 --       a mais conta como duplicado em qualquer status da transação, menos com
 --       o pedido cancelado/rejeitado ou a transação cancelada (esses o gatilho
---       trg_pagamento_apos_cancelamento já avisa).
+--       trg_pagamento_apos_cancelamento já avisa);
+--   (f) idempotência: a chave pagamento:status:reembolsado não muda. Evento
+--       com a chave já gravada só é processado quando, com o pedido e a
+--       transação travados, é uma mudança real do pagamento aprovado do
+--       aluguel (approved com a transação em_disputa; in_mediation com a
+--       transação paga; charged_back com a transação paga ou em disputa), com
+--       uma chave própria. Nesse reprocessamento, os avisos
+--       pix_pago_com_saldo, divergencia_taxa_alugapp e reembolso_parcial não
+--       se repetem;
+--   (g) pagamento que não é o aprovado do aluguel não gera divergencia_valor
+--       (o duplicado já tem o alerta pagamento_duplicado).
 -- Assinatura, retorno e permissões da função não mudam.
 --
 -- Nenhum dado existente é alterado. Pode rodar mais de uma vez.
@@ -339,70 +355,122 @@ revoke all on function privado.notificar_partes(integer, text, text, text, bigin
   from public, anon, authenticated, service_role;
 
 -- -----------------------------------------------------------------------------
--- 4. Disputa no Mercado Pago pausa, encerra ou retoma a reclamação
+-- 4. Disputa no Mercado Pago pausa, encerra ou retoma a reclamação; reembolso
+--    que cobre o estorno do acordo cumpre o acordo
 -- -----------------------------------------------------------------------------
+-- Reembolsado da transação quando a reclamação entra em aguardando_estorno
+-- (base para conferir o estorno do acordo, mesmo antes de existir a linha em
+-- reclamacao_pagamento). A volta da pausa (pausada_mp) não troca a base.
+alter table public.reclamacao
+  add column if not exists estorno_reembolsado_antes_centavos bigint
+    check (estorno_reembolsado_antes_centavos >= 0);
+
+comment on column public.reclamacao.estorno_reembolsado_antes_centavos is
+  'Reembolsado do pagamento do aluguel (transacao_aluguel.valor_reembolsado_centavos) quando a reclamação entrou em aguardando_estorno. O estorno do acordo está feito quando o reembolsado chega a esta base + valor_acordado_centavos.';
+
+create or replace function privado.fn_reclamacao_reembolsado_antes()
+returns trigger
+language plpgsql security invoker
+set search_path = ''
+as $$
+begin
+  if new.status = 'aguardando_estorno'
+     and old.status is distinct from 'aguardando_estorno'
+     and old.status is distinct from 'pausada_mp'
+     and new.estorno_reembolsado_antes_centavos is null then
+    select coalesce(t.valor_reembolsado_centavos, 0) into new.estorno_reembolsado_antes_centavos
+    from public.transacao_aluguel t
+    where t.idsolicitacao = new.idsolicitacao;
+    new.estorno_reembolsado_antes_centavos := coalesce(new.estorno_reembolsado_antes_centavos, 0);
+  end if;
+  return new;
+end;
+$$;
+revoke all on function privado.fn_reclamacao_reembolsado_antes() from public, anon, authenticated, service_role;
+
+drop trigger if exists trg_reclamacao_reembolsado_antes on public.reclamacao;
+create trigger trg_reclamacao_reembolsado_antes
+  before update of status on public.reclamacao
+  for each row execute function privado.fn_reclamacao_reembolsado_antes();
+
+-- Disputa (em_disputa, chargeback): pausa as reclamações abertas.
+-- Reembolso total (reembolsado): a reclamação pausada aberta pelo locatário
+-- termina como resolvida_no_mp; a aberta pelo locador retoma de onde parou.
+-- Fim da disputa sem reembolso (pago, reembolsado_parcial): retoma. A retomada
+-- dá 72 h novas para responder e para pagar.
+-- Reembolso que cobre o estorno do acordo (reembolsado, ou o reembolsado da
+-- transação >= base + valor acordado): reclamação do locatário aguardando o
+-- estorno -> acordo_cumprido; acordo descumprido -> quitado
+-- (registrar_resultado_estorno_server, como o estorno feito pelo app).
 create or replace function privado.fn_transacao_pausa_reclamacao()
 returns trigger
 language plpgsql security definer
 set search_path = ''
 as $$
 declare
-  r      record;
-  v_item text;
+  r             record;
+  v_item        text;
+  v_mudou       boolean;
+  v_disputa     boolean;
+  v_reembolso   boolean;
+  v_fim_disputa boolean;
+  v_status      text;
+  v_base        bigint;
+  v_pausadas    integer := 0;
+  v_retomadas   integer := 0;
 begin
+  v_mudou := new.status_pagamento is distinct from old.status_pagamento;
   if new.idsolicitacao is null
-     or new.status_pagamento is not distinct from old.status_pagamento
+     or (not v_mudou
+         and new.valor_reembolsado_centavos is not distinct from old.valor_reembolsado_centavos)
      or not exists (select 1 from public.reclamacao x
-                    where x.idsolicitacao = new.idsolicitacao and x.encerrada_em is null) then
+                    where x.idsolicitacao = new.idsolicitacao
+                      and (x.encerrada_em is null
+                           or (x.status = 'acordo_descumprido' and x.quitado_em is null))) then
     return null;
   end if;
+
+  v_disputa     := v_mudou and new.status_pagamento in ('em_disputa', 'chargeback');
+  v_reembolso   := v_mudou and new.status_pagamento = 'reembolsado';
+  v_fim_disputa := v_mudou and new.status_pagamento in ('pago', 'reembolsado_parcial')
+                   and old.status_pagamento in ('em_disputa', 'chargeback');
 
   -- Ordem das travas: pedido, depois reclamação.
   perform 1 from public.solicitacao_aluguel s where s.idsolicitacao = new.idsolicitacao for update;
   v_item := privado.nome_item_aluguel(new.idsolicitacao);
 
-  if new.status_pagamento in ('em_disputa', 'chargeback') then
-    for r in
-      select x.idreclamacao, x.status
-      from public.reclamacao x
-      where x.idsolicitacao = new.idsolicitacao
-        and x.status in ('aberta', 'aguardando_pagamento', 'aguardando_estorno')
-      order by x.idreclamacao
-      for update
-    loop
-      update public.reclamacao
-         set status = 'pausada_mp',
-             status_antes_pausa = r.status,
-             pausada_em = now()
-       where idreclamacao = r.idreclamacao;
-    end loop;
-    if found then
-      perform privado.notificar_partes(new.idsolicitacao, 'reclamacao_pausada',
-        'Reclamação pausada: "' || v_item || '"',
-        'Foi aberta uma disputa no Mercado Pago sobre o pagamento deste aluguel. A reclamação fica pausada, com os prazos congelados, até a disputa terminar.');
+  for r in
+    select x.idreclamacao, x.status, x.status_antes_pausa, x.aberta_por, x.valor_acordado_centavos,
+           x.quitado_em, x.estorno_reembolsado_antes_centavos
+    from public.reclamacao x
+    where x.idsolicitacao = new.idsolicitacao
+      and (x.encerrada_em is null or (x.status = 'acordo_descumprido' and x.quitado_em is null))
+    order by x.idreclamacao
+    for update
+  loop
+    if v_disputa then
+      if r.status in ('aberta', 'aguardando_pagamento', 'aguardando_estorno') then
+        update public.reclamacao
+           set status = 'pausada_mp',
+               status_antes_pausa = r.status,
+               pausada_em = now()
+         where idreclamacao = r.idreclamacao;
+        v_pausadas := v_pausadas + 1;
+      end if;
+      continue;
     end if;
 
-  elsif new.status_pagamento = 'reembolsado' then
-    for r in
-      select x.idreclamacao
-      from public.reclamacao x
-      where x.idsolicitacao = new.idsolicitacao
-        and x.status = 'pausada_mp'
-      order by x.idreclamacao
-    loop
-      perform privado.reclamacao_encerrar(r.idreclamacao, 'resolvida_no_mp');
-    end loop;
+    v_status := r.status;
 
-  elsif new.status_pagamento in ('pago', 'reembolsado_parcial')
-        and old.status_pagamento in ('em_disputa', 'chargeback') then
-    for r in
-      select x.idreclamacao, x.status_antes_pausa
-      from public.reclamacao x
-      where x.idsolicitacao = new.idsolicitacao
-        and x.status = 'pausada_mp'
-      order by x.idreclamacao
-      for update
-    loop
+    if r.status = 'pausada_mp' then
+      if v_reembolso and r.aberta_por = 'locatario' then
+        perform privado.reclamacao_encerrar(r.idreclamacao, 'resolvida_no_mp');
+        continue;
+      end if;
+      if not (v_reembolso or v_fim_disputa) then
+        continue;
+      end if;
+
       update public.reclamacao
          set status = r.status_antes_pausa,
              status_antes_pausa = null,
@@ -418,12 +486,42 @@ begin
          set prazo_em = now() + interval '72 hours'
        where idreclamacao = r.idreclamacao
          and resposta is null;
-    end loop;
-    if found then
-      perform privado.notificar_partes(new.idsolicitacao, 'reclamacao_retomada',
-        'Reclamação retomada: "' || v_item || '"',
-        'A disputa no Mercado Pago terminou sem reembolso. A reclamação continua de onde parou, com 72 horas novas para responder ou pagar.');
+
+      v_status := r.status_antes_pausa;
     end if;
+
+    -- O Mercado Pago já devolveu ao locatário o valor do estorno do acordo.
+    if r.aberta_por = 'locatario'
+       and (v_status = 'aguardando_estorno' or (v_status = 'acordo_descumprido' and r.quitado_em is null))
+       and new.status_pagamento in ('reembolsado', 'reembolsado_parcial') then
+      v_base := coalesce(
+        (select p.reembolsado_antes_centavos from public.reclamacao_pagamento p
+          where p.idreclamacao = r.idreclamacao and p.tipo = 'estorno_acordo'),
+        r.estorno_reembolsado_antes_centavos);
+      if new.status_pagamento = 'reembolsado'
+         or (v_base is not null
+             and coalesce(new.valor_reembolsado_centavos, 0) >= v_base + r.valor_acordado_centavos) then
+        perform public.registrar_resultado_estorno_server('reclamacao', r.idreclamacao, true, false, null);
+        continue;
+      end if;
+    end if;
+
+    if v_status is distinct from r.status then
+      v_retomadas := v_retomadas + 1;
+    end if;
+  end loop;
+
+  if v_pausadas > 0 then
+    perform privado.notificar_partes(new.idsolicitacao, 'reclamacao_pausada',
+      'Reclamação pausada: "' || v_item || '"',
+      'Foi aberta uma disputa no Mercado Pago sobre o pagamento deste aluguel. A reclamação fica pausada, com os prazos congelados, até a disputa terminar.');
+  end if;
+  if v_retomadas > 0 then
+    perform privado.notificar_partes(new.idsolicitacao, 'reclamacao_retomada',
+      'Reclamação retomada: "' || v_item || '"',
+      case when v_reembolso
+           then 'O Mercado Pago devolveu o pagamento do aluguel ao locatário. A reclamação aberta pelo locador continua de onde parou, com 72 horas novas para responder ou pagar.'
+           else 'A disputa no Mercado Pago terminou sem reembolso. A reclamação continua de onde parou, com 72 horas novas para responder ou pagar.' end);
   end if;
 
   return null;
@@ -433,7 +531,7 @@ revoke all on function privado.fn_transacao_pausa_reclamacao() from public, anon
 
 drop trigger if exists trg_transacao_pausa_reclamacao on public.transacao_aluguel;
 create trigger trg_transacao_pausa_reclamacao
-  after update of status_pagamento on public.transacao_aluguel
+  after update of status_pagamento, valor_reembolsado_centavos on public.transacao_aluguel
   for each row execute function privado.fn_transacao_pausa_reclamacao();
 
 -- -----------------------------------------------------------------------------
@@ -638,6 +736,10 @@ declare
   v_metodo_incompativel boolean := false;
   v_duplicado         boolean := false;
   v_outro_pagamento   boolean := false;
+  v_reprocesso        boolean := false;
+  v_rep_sol           integer;
+  v_rep_status        text;
+  v_rep_aprovado      text;
   v_novo_status_trans text;
   v_novo_status_sol   text;
   v_ultimos4          text;
@@ -658,7 +760,49 @@ begin
   returning id into v_inserted_event_id;
 
   if v_inserted_event_id is null then
-    return jsonb_build_object('ok', true, 'idempotent_noop', true, 'event_key', v_event_key);
+    -- (20261225) Chave já gravada: repetição do mesmo evento (nada a fazer) ou
+    -- mudança real que volta a um estado já visto. Com o pedido e a transação
+    -- travados (mesma ordem do processamento abaixo), só é mudança real no
+    -- pagamento aprovado do aluguel: approved com a transação em_disputa (a
+    -- mediação terminou sem reembolso), in_mediation com a transação paga (nova
+    -- disputa) ou charged_back com a transação paga ou em disputa. A mudança
+    -- ganha uma chave própria; repetição verdadeira continua sem efeito.
+    if coalesce(p_mp_status, '') not in ('approved', 'in_mediation', 'charged_back') then
+      return jsonb_build_object('ok', true, 'idempotent_noop', true, 'event_key', v_event_key);
+    end if;
+
+    select s.idsolicitacao into v_rep_sol
+    from public.solicitacao_aluguel s
+    where s.codigo_referencia::text = p_external_reference
+    for update;
+    if v_rep_sol is not null then
+      select t.status_pagamento, t.mp_payment_id_aprovado into v_rep_status, v_rep_aprovado
+      from public.transacao_aluguel t
+      where t.idsolicitacao = v_rep_sol
+      for update;
+    end if;
+
+    if v_rep_aprovado is null
+       or v_rep_aprovado is distinct from p_mp_payment_id
+       or not ((p_mp_status = 'approved' and v_rep_status = 'em_disputa')
+               or (p_mp_status = 'in_mediation' and v_rep_status in ('pago', 'reembolsado_parcial'))
+               or (p_mp_status = 'charged_back' and v_rep_status in ('pago', 'reembolsado_parcial', 'em_disputa'))) then
+      return jsonb_build_object('ok', true, 'idempotent_noop', true, 'event_key', v_event_key);
+    end if;
+
+    v_event_key := v_event_key || ':' || v_rep_status || ':'
+                   || to_char(clock_timestamp() at time zone 'UTC', 'YYYYMMDDHH24MISSUS');
+    insert into public.webhook_eventos (
+      provider, event_key, mp_payment_id, mp_status, refunded_centavos
+    ) values (
+      'mercadopago', v_event_key, p_mp_payment_id, p_mp_status, coalesce(p_refunded_centavos, 0)
+    )
+    on conflict (provider, event_key) do nothing
+    returning id into v_inserted_event_id;
+    if v_inserted_event_id is null then
+      return jsonb_build_object('ok', true, 'idempotent_noop', true, 'event_key', v_event_key);
+    end if;
+    v_reprocesso := true;
   end if;
 
   select s.*
@@ -743,9 +887,12 @@ begin
     end if;
   end if;
 
-  -- Valida valor em centavos inteiros e moeda BRL
-  if upper(coalesce(p_currency_id, '')) <> 'BRL'
-     or (p_amount_centavos <> v_trans.valor_esperado_centavos and not v_valor_de_preferencia) then
+  -- Valida valor em centavos inteiros e moeda BRL. (20261225) Pagamento que
+  -- não é o aprovado do aluguel não é conferido com o valor do aluguel: o
+  -- duplicado já tem o alerta pagamento_duplicado.
+  if not v_outro_pagamento
+     and (upper(coalesce(p_currency_id, '')) <> 'BRL'
+          or (p_amount_centavos <> v_trans.valor_esperado_centavos and not v_valor_de_preferencia)) then
     v_divergente := true;
     insert into public.mp_alertas (tipo, severidade, idsolicitacao, mp_payment_id, detalhes)
     values (
@@ -800,7 +947,8 @@ begin
     -- Pro do Pix mostra o saldo para quem está logado). Só avisa o admin, porque
     -- a tarifa do Mercado Pago para saldo pode ser diferente da do Pix.
     if v_metodo_ref = 'pix'
-       and (v_tipo_norm = 'account_money' or v_metodo_norm = 'account_money') then
+       and (v_tipo_norm = 'account_money' or v_metodo_norm = 'account_money')
+       and not v_reprocesso then
       insert into public.mp_alertas (tipo, severidade, idsolicitacao, mp_payment_id, detalhes)
       values (
         'pix_pago_com_saldo',
@@ -846,6 +994,7 @@ begin
     else v_trans.taxa_alugapp_centavos
   end;
   if p_mp_status = 'approved'
+     and not v_reprocesso
      and coalesce(p_refunded_centavos, 0) = 0
      and p_taxa_alugapp_real_centavos is not null
      and coalesce(v_taxa_esperada, 0) > 0
@@ -946,7 +1095,8 @@ begin
     if coalesce(p_refunded_centavos, 0) > 0 and coalesce(p_refunded_centavos, 0) < p_amount_centavos then
       v_novo_status_trans := 'reembolsado_parcial';
       -- (20261225) Estorno do acordo de uma reclamação: esperado, sem alerta.
-      if not exists (
+      -- No reprocessamento (fim da mediação), o reembolso já foi avisado.
+      if not v_reprocesso and not exists (
         select 1
         from public.reclamacao_pagamento rp
         where rp.tipo = 'estorno_acordo'
@@ -1548,9 +1698,10 @@ as $$
            s.idlocador,
            case when r.aberta_por = 'locatario' then t.mp_payment_id_aprovado end as mp_payment_id,
            r.valor_acordado_centavos as valor_centavos,
-           (select rp.reembolsado_antes_centavos
-              from public.reclamacao_pagamento rp
-             where rp.idreclamacao = r.idreclamacao and rp.tipo = 'estorno_acordo') as reembolsado_antes_centavos,
+           coalesce((select rp.reembolsado_antes_centavos
+                       from public.reclamacao_pagamento rp
+                      where rp.idreclamacao = r.idreclamacao and rp.tipo = 'estorno_acordo'),
+                    r.estorno_reembolsado_antes_centavos) as reembolsado_antes_centavos,
            r.prazo_pagamento_em as prazo
     from public.reclamacao r
     join public.solicitacao_aluguel s on s.idsolicitacao = r.idsolicitacao

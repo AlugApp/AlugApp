@@ -330,9 +330,10 @@ async function executarEstornos(service: SupabaseClient) {
       let reembolsadoAntes = 0;
 
       if (tipo === "reclamacao") {
-        // Registro do estorno do acordo com o reembolsado antes do pedido (gravado uma
-        // vez). Se já existe, confere no Mercado Pago antes de pedir de novo: um
-        // estorno que saiu numa execução anterior não é repetido.
+        // Base do estorno do acordo: o reembolsado do pagamento quando o acordo foi
+        // fechado (reclamacao.estorno_reembolsado_antes_centavos) ou o já gravado no
+        // registro do estorno. Se o valor acordado já voltou ao locatário (numa
+        // execução anterior ou pelo locador direto no Mercado Pago), não estorna de novo.
         const { data: anterior, error: antErr } = await service
           .from("reclamacao_pagamento")
           .select("id, reembolsado_antes_centavos")
@@ -348,19 +349,37 @@ async function executarEstornos(service: SupabaseClient) {
         }
         if (anterior) {
           reembolsadoAntes = Number(anterior.reembolsado_antes_centavos ?? 0);
-          if (estornoConfirmadoNoMp(reembolsadoAgora, reembolsadoAntes, valor)) {
-            if (await registrarResultado(service, tipo, id, true, false, null)) c.feitos++;
-            await sincronizarPagamento(service, pagamento);
+        } else {
+          const { data: recBase, error: baseErr } = await service
+            .from("reclamacao")
+            .select("estorno_reembolsado_antes_centavos")
+            .eq("idreclamacao", id)
+            .maybeSingle();
+          if (baseErr) {
+            console.error("acordos-executar: leitura da base do estorno falhou", id, baseErr.code);
+            c.indefinidos++;
             continue;
           }
-        } else {
-          reembolsadoAntes = reembolsadoAgora;
+          const base = recBase?.estorno_reembolsado_antes_centavos;
+          reembolsadoAntes = base === null || base === undefined ? reembolsadoAgora : Number(base);
+        }
+        if (!Number.isSafeInteger(reembolsadoAntes) || reembolsadoAntes < 0) {
+          console.error("acordos-executar: base do estorno do acordo inválida", id);
+          c.inconsistentes++;
+          continue;
+        }
+        if (estornoConfirmadoNoMp(reembolsadoAgora, reembolsadoAntes, valor)) {
+          if (await registrarResultado(service, tipo, id, true, false, null)) c.feitos++;
+          await sincronizarPagamento(service, pagamento);
+          continue;
+        }
+        if (!anterior) {
           const { error: insErr } = await service.from("reclamacao_pagamento").insert({
             idreclamacao: id,
             tipo: "estorno_acordo",
             mp_payment_id: mpPaymentId,
             valor_centavos: valor,
-            reembolsado_antes_centavos: reembolsadoAgora,
+            reembolsado_antes_centavos: reembolsadoAntes,
             status: "pendente",
           });
           if (insErr) {
@@ -370,7 +389,10 @@ async function executarEstornos(service: SupabaseClient) {
             continue;
           }
         }
-        resultado = await pedirEstorno(mpPaymentId, token, chave, valor);
+        // Só o que falta do valor acordado (o locador pode ter devolvido uma parte
+        // direto no Mercado Pago). Valor do banco e do Mercado Pago, nunca do cliente.
+        const falta = Math.min(valor, reembolsadoAntes + valor - reembolsadoAgora);
+        resultado = await pedirEstorno(mpPaymentId, token, chave, falta);
       } else {
         if (statusPg === "refunded") {
           if (await registrarResultado(service, tipo, id, true, false, null)) c.feitos++;
@@ -502,6 +524,11 @@ async function verificarEstorno(
   }
 
   const reembolsadoAgora = decimalToCents(pagamento.transaction_amount_refunded ?? 0);
+  // Estorno do acordo: a base vem do banco (reembolsado quando o acordo foi fechado).
+  // Sem base conhecida, não dá para dizer se o estorno saiu: nada é marcado.
+  if (l.tipo === "reclamacao" && (l.reembolsado_antes_centavos === null || l.reembolsado_antes_centavos === undefined)) {
+    return "sem_consulta";
+  }
   const antes = Number(l.reembolsado_antes_centavos ?? 0);
   const confirmado =
     (valorValido && estornoConfirmadoNoMp(reembolsadoAgora, Number.isFinite(antes) ? antes : 0, valor)) ||
