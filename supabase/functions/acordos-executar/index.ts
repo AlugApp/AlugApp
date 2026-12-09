@@ -52,6 +52,8 @@ interface LinhaVencida {
   mp_payment_id: string | null;
   valor_centavos: number;
   reembolsado_antes_centavos: number | null;
+  /** Estorno automático já descumprido: só confere se saiu fora do app (para quitar). */
+  ja_descumprido: boolean | null;
 }
 
 type Consulta =
@@ -240,8 +242,9 @@ async function conferirLinhaParaEstorno(
       return null;
     }
   } else if (est.origem === "desistencia") {
-    // Desistência antes da entrega, do pagamento aprovado do aluguel.
-    if (!["aprovado", "aguardando_entrega"].includes(String(sol.status)) || aprovado !== l.mp_payment_id) {
+    // Desistência: sempre o pagamento aprovado do aluguel. Vale em qualquer status do
+    // aluguel (com ela em aberto, o banco não deixa o aluguel seguir).
+    if (aprovado !== l.mp_payment_id) {
       return null;
     }
   } else {
@@ -592,7 +595,10 @@ async function executarVencidos(service: SupabaseClient) {
         decisao = await verificarEstorno(service, { ...l, id });
       }
 
-      if (decisao === "descumprido") {
+      if (decisao === "descumprido" && l.ja_descumprido === true) {
+        // Já descumprido e o estorno ainda não saiu: nada muda (a restrição continua).
+        aguardando++;
+      } else if (decisao === "descumprido") {
         const { error: marcarErr } = await service.rpc("marcar_descumprido_server", {
           p_tipo: l.tipo,
           p_id: id,

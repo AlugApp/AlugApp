@@ -1485,6 +1485,7 @@ declare
   m_rec_nf constant text := 'Reclamação não encontrada.';
   m_tipo constant text := 'Tipo inválido.';
   m_ja_app constant text := 'O estorno já está sendo feito pelo app.';
+  m_desist constant text := 'O estorno da desistência deste aluguel ainda não foi resolvido. O aluguel não pode seguir.';
 begin
   begin
     -- -------------------------------------------------------------- preparação
@@ -1784,6 +1785,92 @@ begin
                     (select e.status || ' / ' || case when e.quitado_em is null then 'sem quitação' else 'quitado' end
                      from public.estorno_automatico e where e.id = v_e)
                     || ' / ' || pg_temp.teste_restricao(b_id)];
+
+    -- ------------------ desistência em aberto: o aluguel não segue e o reembolso
+    -- ------------------ feito fora do app quita o estorno
+    v_sol := pg_temp.teste_aluguel(b_auth, b_id, a_id, 'aprovado');
+    perform pg_temp.teste_transacao(v_sol, 'pago', pg_temp.teste_pid(v_sol, 1));
+    v_j := pg_temp.teste_webhook(v_sol, pg_temp.teste_pid(v_sol, 1), 'approved', 7500, 0);
+    v_e := public.registrar_falha_estorno_server(v_sol, pg_temp.teste_pid(v_sol, 1), 'desistencia', 'conta_mp_revogada');
+    begin
+      update public.solicitacao_aluguel set status = 'aguardando_entrega' where idsolicitacao = v_sol;
+      r := r || array['servidor', 'Aluguel segue (aguardando_entrega) com o estorno da desistência em aberto', m_desist, 'seguiu'];
+    exception when others then
+      r := r || array['servidor', 'Aluguel segue (aguardando_entrega) com o estorno da desistência em aberto', m_desist, sqlerrm];
+    end;
+    begin
+      update public.solicitacao_aluguel set status = 'cancelado' where idsolicitacao = v_sol;
+      r := r || array['servidor', 'Cancelar o aluguel com o estorno da desistência em aberto', 'cancelado',
+                      (select s.status from public.solicitacao_aluguel s where s.idsolicitacao = v_sol)];
+    exception when others then
+      r := r || array['servidor', 'Cancelar o aluguel com o estorno da desistência em aberto', 'cancelado', sqlerrm];
+    end;
+    -- Viagem no tempo: o prazo de 72 h venceu há 2 h.
+    update public.estorno_automatico set prazo_em = now() - interval '2 hours' where id = v_e;
+    r := r || array['servidor', 'Desistência vencida com o aluguel cancelado (vencidos)', 'listado, valor 7500',
+                    pg_temp.teste_vencidos('estorno_automatico', v_e)];
+    perform public.marcar_descumprido_server('estorno_automatico', v_e);
+    r := r || array['servidor', 'Desistência descumprida com o aluguel cancelado (estorno / conta do locador / vencidos)',
+                    'descumprido / restrita / listado, valor 7500',
+                    (select e.status from public.estorno_automatico e where e.id = v_e)
+                    || ' / ' || pg_temp.teste_restricao(b_id)
+                    || ' / ' || pg_temp.teste_vencidos('estorno_automatico', v_e)];
+    v_j := pg_temp.teste_webhook(v_sol, pg_temp.teste_pid(v_sol, 1), 'refunded', 7500, 7500);
+    r := r || array['servidor', 'Reembolso pelo webhook (estorno / quitação / transação / aluguel / conta do locador)',
+                    'feito / quitado / reembolsado / cancelado / livre',
+                    (select e.status || ' / ' || case when e.quitado_em is null then 'sem quitação' else 'quitado' end
+                     from public.estorno_automatico e where e.id = v_e)
+                    || ' / ' || (select t.status_pagamento || ' / ' || s.status
+                                 from public.transacao_aluguel t
+                                 join public.solicitacao_aluguel s on s.idsolicitacao = t.idsolicitacao
+                                 where t.idsolicitacao = v_sol)
+                    || ' / ' || pg_temp.teste_restricao(b_id)];
+
+    v_sol := pg_temp.teste_aluguel(b_auth, b_id, a_id, 'aprovado');
+    perform pg_temp.teste_transacao(v_sol, 'pago', pg_temp.teste_pid(v_sol, 1));
+    -- (o alerta que mp-estornar-pagamento grava quando o estorno falha)
+    insert into public.mp_alertas (tipo, severidade, idsolicitacao, mp_payment_id, detalhes)
+    values ('estorno_falhou_recebedor', 'critical', v_sol, pg_temp.teste_pid(v_sol, 1), '{}'::jsonb);
+    v_e := public.registrar_falha_estorno_server(v_sol, pg_temp.teste_pid(v_sol, 1), 'desistencia', 'conta_mp_revogada');
+    v_j := pg_temp.teste_webhook(v_sol, pg_temp.teste_pid(v_sol, 1), 'refunded', 7500, 7500);
+    r := r || array['servidor', 'Desistência que falhou e saiu depois no MP (estorno / aluguel / alerta estorno_falhou resolvido)',
+                    'feito / cancelado / sem alerta aberto',
+                    (select e.status from public.estorno_automatico e where e.id = v_e)
+                    || ' / ' || (select s.status from public.solicitacao_aluguel s where s.idsolicitacao = v_sol)
+                    || ' / ' || case when exists (select 1 from public.mp_alertas a
+                                                  where a.idsolicitacao = v_sol and not a.resolvido
+                                                    and a.tipo in ('estorno_falhou_recebedor', 'pagamento_apos_cancelamento'))
+                                     then 'com alerta aberto' else 'sem alerta aberto' end];
+
+    -- Desistência paga por fora: o pedido termina cancelado e o pagamento não
+    -- gera outro estorno.
+    v_sol := pg_temp.teste_aluguel(b_auth, b_id, a_id, 'aguardando_entrega');
+    perform pg_temp.teste_transacao(v_sol, 'pago', pg_temp.teste_pid(v_sol, 1));
+    v_j := pg_temp.teste_webhook(v_sol, pg_temp.teste_pid(v_sol, 1), 'approved', 7500, 0);
+    v_e := public.registrar_falha_estorno_server(v_sol, pg_temp.teste_pid(v_sol, 1), 'desistencia', 'conta_mp_revogada');
+    perform pg_temp.teste_rpc(b_auth, b_email, format('select public.oferecer_pagamento_por_fora(''estorno_automatico'', %s)', v_e));
+    r := r || array['locatário A', 'Confirmar o recebimento por fora da desistência', 'ok',
+      pg_temp.teste_rpc(a_auth, a_email, format('select public.confirmar_recebimento_por_fora(''estorno_automatico'', %s)', v_e))];
+    r := r || array['servidor', 'Desistência paga por fora (estorno / aluguel / transação)', 'cumprido_por_fora / cancelado / pago',
+                    (select e.status from public.estorno_automatico e where e.id = v_e)
+                    || ' / ' || (select s.status || ' / ' || t.status_pagamento
+                                 from public.solicitacao_aluguel s
+                                 join public.transacao_aluguel t on t.idsolicitacao = s.idsolicitacao
+                                 where s.idsolicitacao = v_sol)];
+    v_j := pg_temp.teste_webhook(v_sol, pg_temp.teste_pid(v_sol, 1), 'in_mediation', 7500, 0);
+    v_j := pg_temp.teste_webhook(v_sol, pg_temp.teste_pid(v_sol, 1), 'approved', 7500, 0);
+    v_txt := pg_temp.teste_para_executar(b_id, null, null);
+    r := r || array['servidor', 'Mediação e approved depois do por fora (transação / alerta de pagamento após cancelamento / estornos do pagamento)',
+                    'pago / sem alerta / 1 cumprido_por_fora',
+                    (select t.status_pagamento from public.transacao_aluguel t where t.idsolicitacao = v_sol)
+                    || ' / ' || case when exists (select 1 from public.mp_alertas a
+                                                  where a.mp_payment_id = pg_temp.teste_pid(v_sol, 1)
+                                                    and a.tipo = 'pagamento_apos_cancelamento')
+                                     then 'com alerta' else 'sem alerta' end
+                    || ' / ' || case when v_txt <> 'ok' then v_txt
+                                     else (select count(*) || ' ' || string_agg(e.status, ', ')
+                                           from public.estorno_automatico e
+                                           where e.mp_payment_id = pg_temp.teste_pid(v_sol, 1)) end];
 
     -- ------------------------------------------ disputa no Mercado Pago
     -- O pagamento do aluguel passa antes pelo webhook (approved), como em
@@ -2119,6 +2206,25 @@ begin
                      from public.solicitacao_aluguel s where s.idsolicitacao in (v_s2, v_s3, v_s4))];
     r := r || array['servidor (job)', 'Confirmar recebimentos de novo', '0',
                     privado.confirmar_recebimentos_vencidos(v_lista)::text];
+
+    -- Estorno da desistência em aberto: o recebimento não é confirmado nem
+    -- lembrado.
+    v_sol := pg_temp.teste_aluguel(b_auth, b_id, a_id, 'aguardando_entrega');
+    perform pg_temp.teste_transacao(v_sol, 'pago', pg_temp.teste_pid(v_sol, 1));
+    v_e := public.registrar_falha_estorno_server(v_sol, pg_temp.teste_pid(v_sol, 1), 'desistencia', 'conta_mp_revogada');
+    update public.solicitacao_aluguel
+       set data_inicio_prevista = public.hoje_brasilia() - 3,
+           data_fim_prevista = public.hoje_brasilia() + 2,
+           entrega_registrada_em = now() - interval '30 hours'
+     where idsolicitacao = v_sol;
+    v_n := privado.lembrar_prazos(array[v_sol]);
+    r := r || array['servidor (job)', 'Lembrete do recebimento com o estorno da desistência em aberto (avisos ao locatário)', '0',
+                    pg_temp.teste_avisos(a_id, v_sol, 'confirmacao_automatica_24h')];
+    update public.solicitacao_aluguel set entrega_registrada_em = now() - interval '72 hours' where idsolicitacao = v_sol;
+    v_n := privado.confirmar_recebimentos_vencidos(array[v_sol]);
+    r := r || array['servidor (job)', 'Recebimento vencido com o estorno da desistência em aberto (confirmados / aluguel)',
+                    '0 / aguardando_entrega',
+                    v_n || ' / ' || (select s.status from public.solicitacao_aluguel s where s.idsolicitacao = v_sol)];
 
     -- --------------------------------- conclusão automática depois da devolução
     v_sol := pg_temp.teste_aluguel(b_auth, b_id, a_id, 'aguardando_devolucao');

@@ -44,6 +44,14 @@
 -- Gatilho privado.fn_reclamacao_reembolsado_antes (reclamacao): ao entrar em
 --   aguardando_estorno, guarda o reembolsado da transação em
 --   estorno_reembolsado_antes_centavos (a base do estorno do acordo).
+-- Desistência com o estorno em aberto (pendente, falhou ou descumprido sem
+--   quitação): o aluguel não segue, só pode ser cancelado (gatilho
+--   privado.fn_solicitacao_desistencia_pendente, para todos); o por fora
+--   confirmado cancela o pedido; a transação reembolsada (webhook) dá o
+--   estorno por feito (privado.fn_transacao_quita_desistencia). Vencidos e
+--   descumprimento valem em qualquer status do aluguel.
+-- public.fn_pagamento_apos_cancelamento (versão de 20261213) não avisa de novo
+--   pagamento que já tem estorno automático.
 --
 -- Prazos: estorno do acordo que falha por causa técnica (conta do locador sem
 -- acesso, prazo de estorno do MP vencido) ou pela 3ª vez -> pagamento por fora
@@ -267,6 +275,108 @@ drop policy if exists estorno_automatico_select_admin on public.estorno_automati
 create policy estorno_automatico_select_admin on public.estorno_automatico
   for select to authenticated
   using ((select public.is_admin()));
+
+-- Estorno da desistência ainda em aberto: pendente, falhou ou descumprido sem
+-- quitação. Enquanto isso, o aluguel não segue (só pode ser cancelado).
+create or replace function privado.desistencia_em_aberto(p_idsolicitacao integer)
+returns boolean
+language sql stable
+set search_path = ''
+as $$
+  select exists (
+    select 1
+    from public.estorno_automatico e
+    where e.idsolicitacao = p_idsolicitacao
+      and e.origem = 'desistencia'
+      and (e.status in ('pendente', 'falhou') or (e.status = 'descumprido' and e.quitado_em is null))
+  );
+$$;
+revoke all on function privado.desistencia_em_aberto(integer) from public, anon, authenticated, service_role;
+
+-- Aluguel aprovado ou aguardando a entrega com o estorno da desistência em
+-- aberto: nenhuma transição além de cancelado (nem a entrega, nem a
+-- confirmação do recebimento, manual ou automática, nem a reclamação). Vale
+-- para todos, inclusive o servidor. Invoker: as partes do aluguel e o
+-- administrador leem o estorno automático pelas políticas de leitura.
+create or replace function privado.fn_solicitacao_desistencia_pendente()
+returns trigger
+language plpgsql security invoker
+set search_path = ''
+as $$
+begin
+  if new.status is distinct from old.status
+     and old.status in ('aprovado', 'aguardando_entrega')
+     and new.status is distinct from 'cancelado'
+     and exists (
+       select 1
+       from public.estorno_automatico e
+       where e.idsolicitacao = new.idsolicitacao
+         and e.origem = 'desistencia'
+         and (e.status in ('pendente', 'falhou') or (e.status = 'descumprido' and e.quitado_em is null))
+     ) then
+    raise exception 'O estorno da desistência deste aluguel ainda não foi resolvido. O aluguel não pode seguir.'
+      using errcode = '22023';
+  end if;
+  return new;
+end;
+$$;
+revoke all on function privado.fn_solicitacao_desistencia_pendente() from public, anon, authenticated, service_role;
+
+drop trigger if exists trg_solicitacao_desistencia_pendente on public.solicitacao_aluguel;
+create trigger trg_solicitacao_desistencia_pendente
+  before update of status on public.solicitacao_aluguel
+  for each row execute function privado.fn_solicitacao_desistencia_pendente();
+
+-- Pagamento aprovado depois do cancelamento (versão de
+-- 20261213_varredura_seguranca.sql). (20261225) Pagamento que já tem estorno
+-- automático (desistência estornada, paga por fora ou ainda em aberto) não
+-- gera o alerta de novo: a devolução dele já é acompanhada no estorno
+-- automático, e o alerta criaria outro pedido de estorno do mesmo dinheiro
+-- (um approved depois de uma mediação, por exemplo).
+create or replace function public.fn_pagamento_apos_cancelamento()
+returns trigger
+language plpgsql security definer
+set search_path = public
+as $$
+declare
+  v_status_sol   text;
+  v_status_trans text;
+begin
+  if new.status_mp is distinct from 'approved'
+     or (tg_op = 'UPDATE' and old.status_mp is not distinct from 'approved') then
+    return new;
+  end if;
+
+  if exists (select 1 from public.estorno_automatico e where e.mp_payment_id = new.mp_payment_id) then
+    return new;
+  end if;
+
+  select s.status into v_status_sol
+  from public.solicitacao_aluguel s where s.idsolicitacao = new.idsolicitacao;
+
+  select t.status_pagamento into v_status_trans
+  from public.transacao_aluguel t where t.idtransacao = new.idtransacao;
+
+  if v_status_sol in ('cancelado', 'rejeitado') or v_status_trans = 'cancelado' then
+    insert into public.mp_alertas (tipo, severidade, idsolicitacao, mp_payment_id, detalhes)
+    values (
+      'pagamento_apos_cancelamento',
+      'critical',
+      new.idsolicitacao,
+      new.mp_payment_id,
+      jsonb_build_object(
+        'status_pedido', v_status_sol,
+        'status_transacao', v_status_trans,
+        'valor_centavos', new.valor_centavos,
+        'acao', 'Estornar pelo painel do Mercado Pago'
+      )
+    );
+  end if;
+
+  return new;
+end;
+$$;
+revoke all on function public.fn_pagamento_apos_cancelamento() from public, anon, authenticated;
 
 -- -----------------------------------------------------------------------------
 -- 3. Restrição da conta
@@ -533,6 +643,48 @@ drop trigger if exists trg_transacao_pausa_reclamacao on public.transacao_alugue
 create trigger trg_transacao_pausa_reclamacao
   after update of status_pagamento, valor_reembolsado_centavos on public.transacao_aluguel
   for each row execute function privado.fn_transacao_pausa_reclamacao();
+
+-- Pagamento do aluguel reembolsado (webhook ou reconciliação): o estorno da
+-- desistência desse pagamento que estava pendente, falhou ou foi descumprido
+-- está feito, mesmo que o reembolso tenha saído fora do acordos-executar (pelo
+-- mp-estornar-pagamento ou pelo locador direto no Mercado Pago). Mesmo efeito
+-- do estorno feito pelo app (registrar_resultado_estorno_server): quitação,
+-- restrição reavaliada e alertas resolvidos.
+create or replace function privado.fn_transacao_quita_desistencia()
+returns trigger
+language plpgsql security definer
+set search_path = ''
+as $$
+declare
+  e record;
+begin
+  if new.idsolicitacao is null
+     or new.mp_payment_id_aprovado is null
+     or new.status_pagamento is not distinct from old.status_pagamento
+     or new.status_pagamento <> 'reembolsado' then
+    return null;
+  end if;
+
+  for e in
+    select x.id
+    from public.estorno_automatico x
+    where x.idsolicitacao = new.idsolicitacao
+      and x.mp_payment_id = new.mp_payment_id_aprovado
+      and x.origem = 'desistencia'
+      and (x.status in ('pendente', 'falhou') or (x.status = 'descumprido' and x.quitado_em is null))
+    order by x.id
+  loop
+    perform public.registrar_resultado_estorno_server('estorno_automatico', e.id, true, false, null);
+  end loop;
+  return null;
+end;
+$$;
+revoke all on function privado.fn_transacao_quita_desistencia() from public, anon, authenticated, service_role;
+
+drop trigger if exists trg_transacao_quita_desistencia on public.transacao_aluguel;
+create trigger trg_transacao_quita_desistencia
+  after update of status_pagamento on public.transacao_aluguel
+  for each row execute function privado.fn_transacao_quita_desistencia();
 
 -- -----------------------------------------------------------------------------
 -- 5. Webhook da indenização ('ind-<idreclamacao>')
@@ -1315,7 +1467,6 @@ begin
     where e.status = 'pendente'
       and not (e.por_fora_oferecido_em is not null
                and e.recebido_confirmado_em is null and e.recebimento_negado_em is null)
-      and (e.origem <> 'desistencia' or s.status in ('aprovado', 'aguardando_entrega'))
       and not s.eh_moderacao
   ) x
   order by x.ordem, x.tipo, x.id
@@ -1391,7 +1542,7 @@ begin
         perform privado.notificar_partes(v_idsol, 'acordo_cumprido',
           'Acordo quitado: "' || v_item || '"',
           'O estorno de ' || public.formatar_brl_centavos(v_rec.valor_acordado_centavos)
-          || ' foi feito pelo app e o acordo foi quitado.',
+          || ' foi feito e o acordo foi quitado.',
           v_rec.valor_acordado_centavos);
       end if;
       return;
@@ -1440,7 +1591,8 @@ begin
   v_item := privado.nome_item_aluguel(v_idsol);
 
   if p_ok then
-    if v_est.status in ('pendente', 'falhou') then
+    -- (descumprido sem quitação: o estorno saiu fora do app depois do prazo.)
+    if v_est.status in ('pendente', 'falhou') or (v_est.status = 'descumprido' and v_est.quitado_em is null) then
       update public.estorno_automatico
          set status = 'feito',
              ultimo_erro = null,
@@ -1460,7 +1612,7 @@ begin
         perform privado.notificar_partes(v_idsol, 'acordo_cumprido',
           'Estorno feito: "' || v_item || '"',
           'O estorno de ' || public.formatar_brl_centavos(v_est.valor_centavos)
-          || ' foi feito pelo app e a pendência foi quitada.',
+          || ' foi feito e a pendência foi quitada.',
           v_est.valor_centavos);
       end if;
     end if;
@@ -1674,9 +1826,13 @@ $$;
 -- Mercado Pago. Reclamação: aguardando_pagamento (indenização) ou
 -- aguardando_estorno depois de o por fora ser liberado e sem "Tentar de novo"
 -- pendente (enquanto o app ainda tenta estornar sozinho, ninguém é cobrado).
--- Estorno automático: falhou. Nunca com por fora informado e sem resposta,
--- nem reclamação pausada (pausada_mp não entra), nem desistência de aluguel
--- que já seguiu adiante.
+-- Estorno automático: falhou com o prazo vencido, ou descumprido sem quitação
+-- (ja_descumprido: só confere se o estorno saiu fora do app, para quitar).
+-- A desistência entra em qualquer status do aluguel. Nunca com por fora
+-- informado e sem resposta, nem reclamação pausada (pausada_mp não entra).
+-- reembolsado_antes_centavos (estorno do acordo): o gravado no registro do
+-- estorno ou, sem registro, a base gravada quando o acordo foi fechado.
+drop function if exists public.acordos_vencidos_server(integer);
 create or replace function public.acordos_vencidos_server(p_limite integer)
 returns table (
   tipo                       text,
@@ -1685,12 +1841,14 @@ returns table (
   idlocador                  bigint,
   mp_payment_id              text,
   valor_centavos             bigint,
-  reembolsado_antes_centavos bigint
+  reembolsado_antes_centavos bigint,
+  ja_descumprido             boolean
 )
 language sql stable security definer
 set search_path = ''
 as $$
-  select x.tipo, x.id, x.idsolicitacao, x.idlocador, x.mp_payment_id, x.valor_centavos, x.reembolsado_antes_centavos
+  select x.tipo, x.id, x.idsolicitacao, x.idlocador, x.mp_payment_id, x.valor_centavos,
+         x.reembolsado_antes_centavos, x.ja_descumprido
   from (
     select 'reclamacao'::text as tipo,
            r.idreclamacao as id,
@@ -1702,6 +1860,7 @@ as $$
                        from public.reclamacao_pagamento rp
                       where rp.idreclamacao = r.idreclamacao and rp.tipo = 'estorno_acordo'),
                     r.estorno_reembolsado_antes_centavos) as reembolsado_antes_centavos,
+           false as ja_descumprido,
            r.prazo_pagamento_em as prazo
     from public.reclamacao r
     join public.solicitacao_aluguel s on s.idsolicitacao = r.idsolicitacao
@@ -1723,15 +1882,15 @@ as $$
            e.mp_payment_id,
            e.valor_centavos,
            0::bigint,
-           e.prazo_em
+           e.status = 'descumprido',
+           coalesce(e.prazo_em, e.descumprido_em)
     from public.estorno_automatico e
     join public.solicitacao_aluguel s on s.idsolicitacao = e.idsolicitacao
-    where e.status = 'falhou'
-      and e.prazo_em < now()
+    where ((e.status = 'falhou' and e.prazo_em < now())
+           or (e.status = 'descumprido' and e.quitado_em is null))
       and not s.eh_moderacao
       and not (e.por_fora_oferecido_em is not null
                and e.recebido_confirmado_em is null and e.recebimento_negado_em is null)
-      and (e.origem <> 'desistencia' or s.status in ('aprovado', 'aguardando_entrega', 'cancelado'))
   ) x
   order by x.prazo, x.tipo, x.id
   limit least(greatest(coalesce(p_limite, 20), 1), 100);
@@ -1789,12 +1948,13 @@ begin
   from public.solicitacao_aluguel s where s.idsolicitacao = v_idsol for update;
   select e.* into v_est from public.estorno_automatico e where e.id = p_id for update;
 
+  -- A desistência vale em qualquer status do aluguel (o aluguel não segue
+  -- enquanto ela está em aberto; ver trg_solicitacao_desistencia_pendente).
   if v_sol.eh_moderacao
      or v_est.status <> 'falhou'
      or v_est.prazo_em >= now()
      or (v_est.por_fora_oferecido_em is not null
-         and v_est.recebido_confirmado_em is null and v_est.recebimento_negado_em is null)
-     or (v_est.origem = 'desistencia' and v_sol.status not in ('aprovado', 'aguardando_entrega', 'cancelado')) then
+         and v_est.recebido_confirmado_em is null and v_est.recebimento_negado_em is null) then
     return;
   end if;
 
@@ -1904,10 +2064,6 @@ begin
      and v_est.recebido_confirmado_em is null and v_est.recebimento_negado_em is null then
     raise exception 'Você já informou o pagamento por fora. Aguarde a confirmação.' using errcode = '22023';
   end if;
-  if v_est.origem = 'desistencia' and v_sol.status not in ('aprovado', 'aguardando_entrega') then
-    raise exception 'O pagamento do aluguel não pode mais ser estornado pelo app. Pague por fora.' using errcode = '22023';
-  end if;
-
   update public.estorno_automatico
      set status = 'pendente'
    where id = p_id;
@@ -2112,6 +2268,15 @@ begin
               and tipo in ('pagamento_apos_cancelamento', 'pagamento_duplicado', 'estorno_falhou_recebedor')));
   if v_est.status = 'descumprido' then
     perform privado.atualizar_restricao(v_sol.idlocador);
+  end if;
+  -- Desistência resolvida por fora: o pedido termina cancelado (a transação
+  -- fica paga, porque o Mercado Pago não devolveu nada). O pagamento não vira
+  -- "pagamento após cancelamento": o estorno automático dele já existe.
+  if v_est.origem = 'desistencia' then
+    update public.solicitacao_aluguel
+       set status = 'cancelado'
+     where idsolicitacao = v_idsol
+       and status in ('aprovado', 'aguardando_entrega');
   end if;
   perform privado.notificar_partes(v_idsol, 'acordo_cumprido',
     'Estorno pago por fora: "' || v_item || '"',

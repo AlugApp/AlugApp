@@ -13,7 +13,9 @@
 --       devolução informada, sem confirmação nem reclamação -> concluido.
 --       Avisa as duas partes (aluguel_concluido_automatico).
 --     Os dois pulam aluguel com o pagamento em disputa no Mercado Pago
---     (em_disputa, chargeback: prazos congelados) e marcam
+--     (em_disputa, chargeback: prazos congelados); a confirmação do
+--     recebimento (e o lembrete dela) pula também o aluguel com o estorno da
+--     desistência em aberto (privado.desistencia_em_aberto, 20261225). Marcam
 --     alugapp.transicao_automatica = 'on' na transação, para o aviso genérico
 --     da mudança de status não sair junto (fn_notificar_solicitacao_update,
 --     20261223).
@@ -95,7 +97,8 @@ begin
      or to_regclass('public.reclamacao_pagamento') is null
      or to_regprocedure('privado.notificar_partes(integer, text, text, text, bigint)') is null
      or to_regprocedure('privado.reclamacao_encerrar(bigint, text)') is null
-     or to_regprocedure('privado.prazo_confirmar_recebimento(date, timestamptz)') is null then
+     or to_regprocedure('privado.prazo_confirmar_recebimento(date, timestamptz)') is null
+     or to_regprocedure('privado.desistencia_em_aberto(integer)') is null then
     raise exception 'Aplique antes 20261225_reclamacao_dinheiro.sql';
   end if;
   if not exists (
@@ -217,6 +220,7 @@ begin
       and (p_somente is null or s.idsolicitacao = any (p_somente))
       and now() >= privado.prazo_confirmar_recebimento(s.data_inicio_prevista, s.entrega_registrada_em)
       and not privado.transacao_em_disputa(s.idsolicitacao)
+      and not privado.desistencia_em_aberto(s.idsolicitacao)
     order by s.idsolicitacao
   loop
     -- Confere de novo com a linha travada: o locatário pode ter confirmado ou
@@ -408,6 +412,7 @@ begin
         and now() >= x.prazo - interval '24 hours'
         and now() < x.prazo
         and not privado.transacao_em_disputa(s.idsolicitacao)
+        and not privado.desistencia_em_aberto(s.idsolicitacao)
 
       union all
       -- Conclusão automática depois da devolução informada (locador).

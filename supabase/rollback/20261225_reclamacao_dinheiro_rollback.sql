@@ -5,8 +5,12 @@
 --   * remove o webhook da indenização, as funções do estorno, do por fora e
 --     do descumprimento, a restrição automática (privado.atualizar_restricao),
 --     o gatilho da disputa no Mercado Pago, a base do estorno do acordo
---     (reclamacao.estorno_reembolsado_antes_centavos e o gatilho que a grava)
---     e as tabelas reclamacao_pagamento e estorno_automatico.
+--     (reclamacao.estorno_reembolsado_antes_centavos e o gatilho que a grava),
+--     os gatilhos da desistência em aberto (o aluguel não segue; reembolso
+--     pelo webhook quita) e as tabelas reclamacao_pagamento e
+--     estorno_automatico;
+--   * public.fn_pagamento_apos_cancelamento volta à versão de
+--     20261213_varredura_seguranca.sql.
 --
 -- Para com erro se 20261227_restricao_conta ou 20261226_jobs_protecao ainda
 -- estiverem aplicadas (rode antes os rollbacks delas, nessa ordem), se já
@@ -486,6 +490,53 @@ drop function if exists public.mp_processar_indenizacao_server(text, text, text,
 
 drop trigger if exists trg_transacao_pausa_reclamacao on public.transacao_aluguel;
 drop function if exists privado.fn_transacao_pausa_reclamacao();
+drop trigger if exists trg_transacao_quita_desistencia on public.transacao_aluguel;
+drop function if exists privado.fn_transacao_quita_desistencia();
+drop trigger if exists trg_solicitacao_desistencia_pendente on public.solicitacao_aluguel;
+drop function if exists privado.fn_solicitacao_desistencia_pendente();
+drop function if exists privado.desistencia_em_aberto(integer);
+
+-- Pagamento aprovado depois do cancelamento: versão de 20261213_varredura_seguranca.sql.
+create or replace function public.fn_pagamento_apos_cancelamento()
+returns trigger
+language plpgsql security definer
+set search_path = public
+as $$
+declare
+  v_status_sol   text;
+  v_status_trans text;
+begin
+  if new.status_mp is distinct from 'approved'
+     or (tg_op = 'UPDATE' and old.status_mp is not distinct from 'approved') then
+    return new;
+  end if;
+
+  select s.status into v_status_sol
+  from public.solicitacao_aluguel s where s.idsolicitacao = new.idsolicitacao;
+
+  select t.status_pagamento into v_status_trans
+  from public.transacao_aluguel t where t.idtransacao = new.idtransacao;
+
+  if v_status_sol in ('cancelado', 'rejeitado') or v_status_trans = 'cancelado' then
+    insert into public.mp_alertas (tipo, severidade, idsolicitacao, mp_payment_id, detalhes)
+    values (
+      'pagamento_apos_cancelamento',
+      'critical',
+      new.idsolicitacao,
+      new.mp_payment_id,
+      jsonb_build_object(
+        'status_pedido', v_status_sol,
+        'status_transacao', v_status_trans,
+        'valor_centavos', new.valor_centavos,
+        'acao', 'Estornar pelo painel do Mercado Pago'
+      )
+    );
+  end if;
+
+  return new;
+end;
+$$;
+revoke all on function public.fn_pagamento_apos_cancelamento() from public, anon, authenticated;
 drop trigger if exists trg_reclamacao_reembolsado_antes on public.reclamacao;
 drop function if exists privado.fn_reclamacao_reembolsado_antes();
 alter table public.reclamacao drop column if exists estorno_reembolsado_antes_centavos;

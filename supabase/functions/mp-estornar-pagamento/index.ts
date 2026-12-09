@@ -55,6 +55,48 @@ async function travarERegistrarFalhaEstorno(
   );
 }
 
+/** Mensagem do 409 quando o pagamento já tem estorno automático registrado. */
+function mensagemEstornoJaRegistrado(status: string): string {
+  switch (status) {
+    case "pendente":
+      return "O estorno deste pagamento já está sendo feito pelo app. Acompanhe no Chat.";
+    case "falhou":
+    case "descumprido":
+      return "O estorno deste pagamento já falhou na conta do locador. No Chat, o locador pode usar \"Tentar de novo\" ou pagar por fora.";
+    case "feito":
+      return "Este pagamento já foi estornado.";
+    case "cumprido_por_fora":
+      return "O valor deste pagamento já foi devolvido por fora.";
+    default:
+      return "Já existe um estorno registrado para este pagamento. Veja no Chat.";
+  }
+}
+
+/** O estorno saiu: um estorno automático do mesmo pagamento que ainda conste em aberto fica feito. */
+async function marcarEstornoAutomaticoFeito(service: SupabaseClient, idsolicitacao: number, approvedId: string) {
+  const { data: est, error } = await service
+    .from("estorno_automatico")
+    .select("id, status, quitado_em")
+    .eq("idsolicitacao", idsolicitacao)
+    .eq("mp_payment_id", approvedId)
+    .maybeSingle();
+  if (error) {
+    console.error("mp-estornar-pagamento: leitura do estorno automático falhou", error.code);
+    return;
+  }
+  const emAberto =
+    est && (est.status === "pendente" || est.status === "falhou" || (est.status === "descumprido" && !est.quitado_em));
+  if (!emAberto) return;
+  const { error: regErr } = await service.rpc("registrar_resultado_estorno_server", {
+    p_tipo: "estorno_automatico",
+    p_id: est.id,
+    p_ok: true,
+    p_causa_tecnica: false,
+    p_erro: null,
+  });
+  if (regErr) console.error("mp-estornar-pagamento: registrar_resultado_estorno_server falhou", regErr.code);
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
@@ -138,6 +180,29 @@ Deno.serve(async (req) => {
 
     const mpAccessToken = Deno.env.get("MP_ACCESS_TOKEN") ?? "";
     const approvedId = String(trans.mp_payment_id_aprovado);
+
+    // Este pagamento já tem estorno automático (uma desistência que falhou, por
+    // exemplo): pedir de novo aqui poderia devolver o mesmo dinheiro duas vezes. A
+    // nova tentativa é só pelo "Tentar de novo" do Chat (tentar_estorno_de_novo).
+    const { data: estornoExistente, error: estornoErr } = await service
+      .from("estorno_automatico")
+      .select("id, status")
+      .eq("idsolicitacao", idsolicitacao)
+      .eq("mp_payment_id", approvedId)
+      .maybeSingle();
+    if (estornoErr) {
+      console.error("mp-estornar-pagamento: leitura do estorno automático falhou", estornoErr.code);
+      return jsonResponse(
+        { error: "Não foi possível conferir o estorno agora. Tente de novo em alguns minutos." },
+        503,
+      );
+    }
+    if (estornoExistente) {
+      return jsonResponse(
+        { error: mensagemEstornoJaRegistrado(String(estornoExistente.status)), codigo: "estorno_ja_registrado" },
+        409,
+      );
+    }
     const isOrder = approvedId.toUpperCase().startsWith("ORD");
     const idempotencyKey = `refund-${idsolicitacao}-${approvedId}`.slice(0, 64);
 
@@ -246,6 +311,9 @@ Deno.serve(async (req) => {
         const mpPayment = (await payRes.json()) as Record<string, unknown>;
         await processPaymentViaRpc(service, mpPayment);
       }
+      // Se, entre a conferência acima e o estorno, um estorno automático deste
+      // pagamento foi registrado, ele fica feito (o dinheiro já voltou).
+      await marcarEstornoAutomaticoFeito(service, idsolicitacao, approvedId);
     }
 
     return jsonResponse({ ok: true, status_pagamento: "reembolsado" });
