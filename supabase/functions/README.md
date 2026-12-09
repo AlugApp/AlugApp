@@ -244,4 +244,17 @@ Rodar no SQL Editor **depois** de publicar `evidencias-manutencao`. Mesmo padrã
 -- Desfazer:
 --   select cron.unschedule(jobid) from cron.job
 --   where jobname in ('evidencias-tsa', 'evidencias-apagar', 'evidencias-limpar-pendentes');
+
+## Dossiê da reclamação (Entrega 3)
+
+| Função | JWT Usuário | Descrição |
+| :--- | :---: | :--- |
+| `dossie-gerar` | Sim | Recebe `{ idreclamacao }` de uma das partes do aluguel (reclamação `sem_acordo` ou `acordo_descumprido`), lê os dados em `dados_dossie_server` (anexo de identificação com o CPF mascarado, contrato, linha do tempo, provas, propostas e mensagens do Chat), monta o PDF com `pdf-lib` (`https://esm.sh/pdf-lib@1.17.1`), grava o SHA-256 do PDF em `dossie_gerado` (`registrar_dossie_server`) e só então devolve `application/pdf` (`Content-Disposition: attachment; filename="dossie-reclamacao-<id>.pdf"`, cabeçalho `X-Dossie-Sha256` com o hash). Erros em JSON `{ error }`: 400 (id inválido), 401, 403 (não é parte ou conta bloqueada), 404 (reclamação não existe), 409 (reclamação ainda não terminou sem acordo), 429 (mais de 10 dossiês da mesma reclamação pela mesma pessoa na última hora), 500. |
+
+O texto do PDF sai de `_shared/dossie_secoes.ts` (sem imports, testado no Jest: `src/lib/__tests__/dossieSecoes.test.ts`). O texto "o que as provas provam" é cópia do de `src/lib/evidencias.ts` (`src/lib/__tests__/dossieTextoProvas.test.ts` trava os dois iguais).
+
+Antes do deploy: aplicar `20261228_dossie.sql` (depois das migrations da Entrega 3). Sem segredo novo. Publicar com a pasta `_shared` inteira (`mp.ts`, `split.ts`, `auth.ts`, `dossie_secoes.ts`):
+
+```bash
+npx supabase functions deploy dossie-gerar
 ```
