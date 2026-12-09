@@ -16,7 +16,9 @@
 -- nenhum arquivo), reclamações, propostas e, nas seções de dinheiro,
 -- transação, pagamentos e alertas de teste dos próprios pedidos (ids de
 -- pagamento de 20 dígitos começando por 7000000; os do Mercado Pago têm bem
--- menos). Na seção 4, também dossiês e avisos de prazo dos próprios pedidos;
+-- menos). Na seção 1, a conta Mercado Pago de teste do locador de teste
+-- (privado.contas_recebedor, sem token). Na seção 4, também dossiês e avisos
+-- de prazo dos próprios pedidos;
 -- as contas de teste são anonimizadas (privado.anonimizar_usuario) e os jobs
 -- rodam pelas funções internas com a lista dos próprios pedidos e contas; a
 -- guarda de 5 anos apaga só registros dos próprios pedidos (apagar prova e
@@ -41,8 +43,8 @@
 -- Pré-requisito: pelo menos 1 categoria.
 --
 -- Seções (cada uma é um bloco do $$ ... $$ e numera a partir de N*100):
---   1. Base: status, marcos, tetos, tabelas, disponibilidade, contrato v3
---      (20261223_reclamacao_base)
+--   1. Base: status, marcos, tetos, tabelas, disponibilidade, aceite com o
+--      item retido pela reclamação, contrato v3 (20261223_reclamacao_base)
 --   2. Rito: abrir, propor, aceitar, recusar, devolução contestável,
 --      acrescentar dano, pausa (20261224_reclamacao_rito)
 --   3. Dinheiro: indenização, estorno do acordo, por fora, descumprimento,
@@ -605,7 +607,7 @@ declare
   b_id bigint; b_auth uuid; b_email text; b_cpf text;   -- locador
   c_id bigint; c_auth uuid; c_email text; c_cpf text;   -- terceiro
   v_item integer; v_item2 integer; v_item3 integer;
-  v_sol integer; v_sol2 integer; v_sol_app integer;
+  v_sol integer; v_sol2 integer; v_sol_app integer; v_pend_c integer;
   v_rec bigint;
   v_prev jsonb;
   v_ini date := public.hoje_brasilia() + 10;
@@ -613,6 +615,7 @@ declare
   v_txt text;
   v_n integer;
   r text[] := '{}';
+  m_conflito constant text := 'Este item já possui outro aluguel ativo ou aguardando pagamento';
   m_marcos constant text := 'Não é permitido alterar os marcos do aluguel.';
   m_restricao constant text := 'Não é permitido alterar a restrição da conta.';
   m_excluir constant text := 'Não é possível excluir um anúncio com solicitações ou aluguéis ativos';
@@ -630,6 +633,9 @@ begin
     v_item := pg_temp.teste_item(b_auth, false);
     v_item2 := pg_temp.teste_item(b_auth, true);
     v_item3 := pg_temp.teste_item(b_auth, false);
+    -- Aceitar pedido exige conta Mercado Pago ativa do locador.
+    insert into privado.contas_recebedor (idusuario, gateway, external_account_id, status)
+    values (b_id, 'mercadopago', 'teste-reclamacao-' || b_id, 'ativa');
 
     -- -------------------------------------------------------------- servidor
     select coalesce(string_agg(m.versao || ' (' || m.numero || ')', ', '), 'nenhum')
@@ -661,6 +667,9 @@ begin
 
     -- Marcos gravados pelo servidor nas transições (qualquer papel).
     v_sol := pg_temp.teste_pedido(v_item, b_id, a_id);
+    -- Pedido de C no mesmo anúncio, feito enquanto o item estava livre: o
+    -- servidor aprova o de A sem rejeitar os outros, e o de C fica pendente.
+    v_pend_c := pg_temp.teste_pedido(v_item, b_id, c_id);
     update public.solicitacao_aluguel set status = 'aprovado' where idsolicitacao = v_sol;
     update public.solicitacao_aluguel set status = 'aguardando_entrega' where idsolicitacao = v_sol;
     select case when s.entrega_registrada_em is not null and s.recebido_em is null and s.devolucao_informada_em is null
@@ -835,6 +844,20 @@ begin
     r := r || array['servidor', 'Item com reclamação "não devolvido" em andamento (disponível / datas)',
                     'false / datas reservadas', v_txt];
 
+    -- O pedido de C, feito quando o item estava livre, não pode ser aceito
+    -- enquanto a reclamação retém o item (desfeito se aceitar).
+    perform pg_temp.teste_jwt(b_auth, b_email);
+    set role authenticated;
+    begin
+      update public.solicitacao_aluguel set status = 'aguardando_pagamento' where idsolicitacao = v_pend_c;
+      raise exception using errcode = 'P0001', message = case when found then 'aceitou' else 'nada mudou' end;
+    exception when others then
+      r := r || array['locador B', 'Aceitar outro pedido com o item retido pela reclamação (desfeito se aceitar)',
+                      m_conflito, sqlerrm];
+    end;
+    reset role;
+    perform pg_temp.teste_jwt(null, null);
+
     update public.reclamacao set motivos = array['dano'] where idreclamacao = v_rec;
     select i.disponivel::text
            || ' / ' || case when exists (select 1 from public.datas_reservadas_item(v_item) d
@@ -843,6 +866,20 @@ begin
       into v_txt
     from public.item i where i.iditem = v_item;
     r := r || array['servidor', 'Item com reclamação só de dano (disponível / datas)', 'true / datas livres', v_txt];
+
+    -- Controle: com o item de volta ao locador, o aceite passa do conflito
+    -- (desfeito).
+    perform pg_temp.teste_jwt(b_auth, b_email);
+    set role authenticated;
+    begin
+      update public.solicitacao_aluguel set status = 'aguardando_pagamento' where idsolicitacao = v_pend_c;
+      raise exception using errcode = 'P0001', message = 'passou do conflito';
+    exception when others then
+      r := r || array['locador B', 'Aceitar outro pedido com a reclamação só de dano (desfeito)', 'passou do conflito',
+                      case when sqlerrm = m_conflito then sqlerrm else 'passou do conflito' end];
+    end;
+    reset role;
+    perform pg_temp.teste_jwt(null, null);
 
     update public.reclamacao set motivos = array['nao_devolvido'] where idreclamacao = v_rec;
     update public.reclamacao set item_devolvido_em = now() where idreclamacao = v_rec;
