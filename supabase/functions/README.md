@@ -244,6 +244,7 @@ Rodar no SQL Editor **depois** de publicar `evidencias-manutencao`. Mesmo padrã
 -- Desfazer:
 --   select cron.unschedule(jobid) from cron.job
 --   where jobname in ('evidencias-tsa', 'evidencias-apagar', 'evidencias-limpar-pendentes');
+```
 
 ## Dossiê da reclamação (Entrega 3)
 
