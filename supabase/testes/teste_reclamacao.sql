@@ -16,8 +16,10 @@
 -- nenhum arquivo), reclamações, propostas e, nas seções de dinheiro,
 -- transação, pagamentos e alertas de teste dos próprios pedidos (ids de
 -- pagamento de 20 dígitos começando por 7000000; os do Mercado Pago têm bem
--- menos). Na seção 1, a conta Mercado Pago de teste do locador de teste
--- (privado.contas_recebedor, sem token). Na seção 4, também dossiês e avisos
+-- menos). Nas seções 1 e 3, a conta Mercado Pago de teste do locador de
+-- teste (privado.contas_recebedor, sem token); na 3, também notificações de
+-- teste na fila do webhook (mp_webhook_queue), com os ids de pagamento de
+-- teste, que nunca são gravadas. Na seção 4, também dossiês e avisos
 -- de prazo dos próprios pedidos;
 -- as contas de teste são anonimizadas (privado.anonimizar_usuario) e os jobs
 -- rodam pelas funções internas com a lista dos próprios pedidos e contas; a
