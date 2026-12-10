@@ -28,6 +28,8 @@ import {
 // É a única peça que marca descumprimento (nenhum job SQL faz isso). As duas listas
 // do banco reservam cada linha entregue (processando_ate): uma linha que não se
 // resolve não volta antes da reserva vencer e não trava o limite da execução.
+// Estorno com resultado indefinido não conta tentativa nem muda a chave; com 24 h
+// seguidas assim, o banco grava um alerta estorno_indefinido para o Admin.
 
 const LIMITE_POR_EXECUCAO = 20;
 const MP_API = "https://api.mercadopago.com";
@@ -162,6 +164,34 @@ async function registrarResultado(
     return false;
   }
   return true;
+}
+
+/**
+ * Resultado indefinido (não se sabe se o estorno saiu): não conta tentativa nem muda a
+ * chave de idempotência. O banco grava desde quando a linha está indefinida (cada
+ * resultado definido limpa) e, com 24 h seguidas, grava um alerta estorno_indefinido
+ * para o Admin. `motivo` é um código curto, sem token nem dado pessoal.
+ */
+async function registrarIndefinido(
+  service: SupabaseClient,
+  tipo: TipoDivida,
+  id: number,
+  motivo: string,
+): Promise<void> {
+  try {
+    const { data, error } = await service.rpc("registrar_estorno_indefinido_server", {
+      p_tipo: tipo,
+      p_id: id,
+      p_motivo: motivo,
+    });
+    if (error) {
+      console.error("acordos-executar: registrar_estorno_indefinido_server falhou", tipo, id, error.code);
+    } else if (data === true) {
+      console.error("acordos-executar: estorno indefinido há 24 h; alerta estorno_indefinido gravado", tipo, id);
+    }
+  } catch (err) {
+    console.error("acordos-executar: registro do estorno indefinido falhou", tipo, id, err instanceof Error ? err.name : "");
+  }
 }
 
 /** Sincroniza a transação do aluguel com o pagamento consultado (mesmo caminho do webhook). */
@@ -301,7 +331,9 @@ async function executarEstornos(service: SupabaseClient) {
       if (!cred.ok || !cred.accessToken) {
         const falhaConta = classificarFalhaConta(cred.motivo);
         if (falhaConta === "indefinido") {
-          // Erro ao ler a conta no banco: nada é registrado; a próxima execução tenta.
+          // Erro ao ler a conta no banco: nenhuma tentativa é registrada; a próxima
+          // execução tenta.
+          await registrarIndefinido(service, tipo, id, "conta_erro_leitura");
           c.indefinidos++;
           continue;
         }
@@ -327,6 +359,7 @@ async function executarEstornos(service: SupabaseClient) {
           await registrarResultado(service, tipo, id, false, true, `consulta_http_${consulta.httpStatus}`);
           c.falhas++;
         } else {
+          await registrarIndefinido(service, tipo, id, `consulta_http_${consulta.httpStatus}`);
           c.indefinidos++;
         }
         continue;
@@ -362,6 +395,7 @@ async function executarEstornos(service: SupabaseClient) {
           .maybeSingle();
         if (antErr) {
           console.error("acordos-executar: leitura do estorno anterior falhou", id, antErr.code);
+          await registrarIndefinido(service, tipo, id, "leitura_banco");
           c.indefinidos++;
           continue;
         }
@@ -375,6 +409,7 @@ async function executarEstornos(service: SupabaseClient) {
             .maybeSingle();
           if (baseErr) {
             console.error("acordos-executar: leitura da base do estorno falhou", id, baseErr.code);
+            await registrarIndefinido(service, tipo, id, "leitura_banco");
             c.indefinidos++;
             continue;
           }
@@ -403,6 +438,7 @@ async function executarEstornos(service: SupabaseClient) {
           if (insErr) {
             // Sem o reembolsado de antes gravado, não dá para conferir depois: não pede.
             console.error("acordos-executar: registro do estorno do acordo falhou", id, insErr.code);
+            await registrarIndefinido(service, tipo, id, "gravacao_banco");
             c.indefinidos++;
             continue;
           }
@@ -433,6 +469,7 @@ async function executarEstornos(service: SupabaseClient) {
               )
             : String(conf.pagamento.status ?? "").toLowerCase() === "refunded");
         if (!saiu) {
+          await registrarIndefinido(service, tipo, id, "estorno_sem_confirmacao");
           c.indefinidos++;
           continue;
         }
@@ -457,6 +494,10 @@ async function executarEstornos(service: SupabaseClient) {
       c.falhas++;
     } catch (err) {
       console.error("acordos-executar: erro no estorno", l?.tipo, l?.id, err instanceof Error ? err.name : "");
+      const idErro = Number(l?.id);
+      if (ehTipoDivida(l?.tipo) && Number.isSafeInteger(idErro) && idErro > 0) {
+        await registrarIndefinido(service, l.tipo, idErro, "erro_inesperado");
+      }
       c.indefinidos++;
     }
   }

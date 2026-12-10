@@ -8,7 +8,10 @@
 --     (reclamacao.estorno_reembolsado_antes_centavos e o gatilho que a grava),
 --     a reserva das listas (reclamacao.processando_ate e as funções
 --     privado.acordos_para_executar, privado.acordos_vencidos e
---     privado.webhook_pendente_do_acordo),
+--     privado.webhook_pendente_do_acordo), o estorno indefinido
+--     (reclamacao.estorno_indefinido_desde, registrar_estorno_indefinido_server
+--     e privado.limpar_estorno_indefinido; os alertas estorno_indefinido já
+--     gravados ficam em mp_alertas),
 --     os gatilhos da desistência em aberto (o aluguel não segue; reembolso
 --     pelo webhook quita) e as tabelas reclamacao_pagamento e
 --     estorno_automatico;
@@ -487,8 +490,10 @@ drop function if exists public.marcar_descumprido_server(text, bigint);
 drop function if exists public.acordos_vencidos_server(integer);
 drop function if exists privado.acordos_vencidos(integer, integer[]);
 drop function if exists public.liberar_por_fora_server(bigint);
+drop function if exists public.registrar_estorno_indefinido_server(text, bigint, text);
 drop function if exists public.registrar_falha_estorno_server(integer, text, text, text);
 drop function if exists public.registrar_resultado_estorno_server(text, bigint, boolean, boolean, text);
+drop function if exists privado.limpar_estorno_indefinido(text, bigint, integer);
 drop function if exists public.acordos_para_executar_server(integer);
 drop function if exists privado.acordos_para_executar(integer, integer[]);
 drop function if exists privado.webhook_pendente_do_acordo(text, bigint);
@@ -549,6 +554,7 @@ drop trigger if exists trg_reclamacao_reembolsado_antes on public.reclamacao;
 drop function if exists privado.fn_reclamacao_reembolsado_antes();
 alter table public.reclamacao drop column if exists estorno_reembolsado_antes_centavos;
 alter table public.reclamacao drop column if exists processando_ate;
+alter table public.reclamacao drop column if exists estorno_indefinido_desde;
 drop function if exists privado.avisar_possivel_pagamento_em_dobro(integer, bigint);
 drop function if exists privado.notificar_partes(integer, text, text, text, bigint);
 drop function if exists privado.atualizar_restricao(bigint);

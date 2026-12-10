@@ -1485,7 +1485,7 @@ declare
   v_r1 bigint; v_r2 bigint; v_r3 bigint; v_r4 bigint; v_r5 bigint;
   v_r6 bigint; v_r7 bigint; v_r8 bigint; v_r9 bigint; v_r10 bigint;
   v_r11 bigint; v_r12 bigint; v_r13 bigint; v_r14 bigint; v_r15 bigint;
-  v_r16 bigint; v_r17 bigint; v_r18 bigint;
+  v_r16 bigint; v_r17 bigint; v_r18 bigint; v_r19 bigint;
   v_sol integer;
   v_sol2 integer;
   v_e   bigint;
@@ -2467,6 +2467,75 @@ begin
     perform public.marcar_descumprido_server('reclamacao', v_r15);
     r := r || array['servidor', 'Marcar descumprido com só a notificação presa e a de outro aluguel na fila (reclamação)',
                     'acordo_descumprido', (select rc.status from public.reclamacao rc where rc.idreclamacao = v_r15)];
+
+    -- ------------------------------------- estorno com resultado indefinido
+    -- Não conta tentativa; 24 h seguidas indefinido geram um alerta
+    -- estorno_indefinido (um só por período); resultado definido limpa.
+    v_sol := pg_temp.teste_aluguel(b_auth, b_id, a_id, 'aprovado');
+    perform pg_temp.teste_transacao(v_sol, 'pago', pg_temp.teste_pid(v_sol, 1));
+    v_e := public.registrar_falha_estorno_server(v_sol, pg_temp.teste_pid(v_sol, 1), 'desistencia', 'conta_mp_revogada');
+    perform pg_temp.teste_rpc(b_auth, b_email, format('select public.tentar_estorno_de_novo(''estorno_automatico'', %s)', v_e));
+    select e.tentativas::text into v_txt from public.estorno_automatico e where e.id = v_e;
+    r := r || array['servidor', 'Estorno indefinido pela primeira vez (alerta / status / tentativas / desde)',
+                    'false / pendente / ' || v_txt || ' / gravado',
+                    public.registrar_estorno_indefinido_server('estorno_automatico', v_e, 'consulta_http_503')::text
+                    || ' / ' || (select e.status || ' / ' || e.tentativas || ' / '
+                                        || case when e.indefinido_desde is null then 'nulo' else 'gravado' end
+                                 from public.estorno_automatico e where e.id = v_e)];
+    select e.indefinido_desde into v_ts from public.estorno_automatico e where e.id = v_e;
+    perform public.registrar_estorno_indefinido_server('estorno_automatico', v_e, 'consulta_http_503');
+    r := r || array['servidor', 'Estorno indefinido de novo (desde não muda / alertas)', 'igual / 0',
+                    (select case when e.indefinido_desde = v_ts then 'igual' else 'mudou' end
+                     from public.estorno_automatico e where e.id = v_e)
+                    || ' / ' || (select count(*) from public.mp_alertas a
+                                 where a.idsolicitacao = v_sol and a.tipo = 'estorno_indefinido')::text];
+    -- Viagem no tempo: indefinido há 24 h e 1 min.
+    update public.estorno_automatico set indefinido_desde = now() - interval '24 hours 1 minute' where id = v_e;
+    r := r || array['servidor', 'Estorno indefinido há 24 h (alerta gravado / severidade / motivo)', 'true / warning / estorno_em_processamento',
+                    public.registrar_estorno_indefinido_server('estorno_automatico', v_e, 'estorno_em_processamento')::text
+                    || ' / ' || (select a.severidade || ' / ' || (a.detalhes ->> 'motivo') from public.mp_alertas a
+                                 where a.idsolicitacao = v_sol and a.tipo = 'estorno_indefinido')];
+    r := r || array['servidor', 'Estorno ainda indefinido depois do alerta (alerta gravado / alertas)', 'false / 1',
+                    public.registrar_estorno_indefinido_server('estorno_automatico', v_e, 'consulta_http_0')::text
+                    || ' / ' || (select count(*) from public.mp_alertas a
+                                 where a.idsolicitacao = v_sol and a.tipo = 'estorno_indefinido')::text];
+    perform public.registrar_resultado_estorno_server('estorno_automatico', v_e, false, false, 'erro');
+    r := r || array['servidor', 'Resultado definido depois do indefinido (desde / alerta aberto)', 'nulo / 0',
+                    (select case when e.indefinido_desde is null then 'nulo' else 'gravado' end
+                     from public.estorno_automatico e where e.id = v_e)
+                    || ' / ' || (select count(*) from public.mp_alertas a
+                                 where a.idsolicitacao = v_sol and a.tipo = 'estorno_indefinido' and not a.resolvido)::text];
+    r := r || array['servidor', 'Estorno que não está pendente (alerta gravado / desde)', 'false / nulo',
+                    public.registrar_estorno_indefinido_server('estorno_automatico', v_e, 'consulta_http_503')::text
+                    || ' / ' || (select case when e.indefinido_desde is null then 'nulo' else 'gravado' end
+                                 from public.estorno_automatico e where e.id = v_e)];
+
+    -- Estorno do acordo: reclamação do locatário aguardando o estorno.
+    v_r19 := pg_temp.teste_acordo_estorno(b_auth, b_id, b_email, a_auth, a_id, a_email, 1500);
+    select rc.idsolicitacao into v_sol from public.reclamacao rc where rc.idreclamacao = v_r19;
+    perform public.registrar_estorno_indefinido_server('reclamacao', v_r19, 'consulta_http_429');
+    update public.reclamacao set estorno_indefinido_desde = now() - interval '25 hours' where idreclamacao = v_r19;
+    r := r || array['servidor', 'Estorno do acordo indefinido há 25 h (alerta gravado / tentativas / dados do alerta)',
+                    'true / 0 / reclamacao, ' || v_r19 || ', 1500, ' || pg_temp.teste_pid(v_sol, 1),
+                    public.registrar_estorno_indefinido_server('reclamacao', v_r19, 'consulta_http_429')::text
+                    || ' / ' || (select rc.estorno_tentativas::text from public.reclamacao rc where rc.idreclamacao = v_r19)
+                    || ' / ' || (select (a.detalhes ->> 'tipo') || ', ' || (a.detalhes ->> 'id') || ', '
+                                        || (a.detalhes ->> 'valor_centavos') || ', ' || coalesce(a.mp_payment_id, 'nulo')
+                                 from public.mp_alertas a
+                                 where a.idsolicitacao = v_sol and a.tipo = 'estorno_indefinido')];
+    perform public.registrar_resultado_estorno_server('reclamacao', v_r19, true, false, null);
+    r := r || array['servidor', 'Estorno do acordo feito depois do indefinido (reclamação / desde / alerta aberto)',
+                    'acordo_cumprido / nulo / 0',
+                    (select rc.status || ' / ' || case when rc.estorno_indefinido_desde is null then 'nulo' else 'gravado' end
+                     from public.reclamacao rc where rc.idreclamacao = v_r19)
+                    || ' / ' || (select count(*) from public.mp_alertas a
+                                 where a.idsolicitacao = v_sol and a.tipo = 'estorno_indefinido' and not a.resolvido)::text];
+    r := r || array['servidor', 'Tipo desconhecido no estorno indefinido', m_tipo,
+                    pg_temp.teste_servidor('select public.registrar_estorno_indefinido_server(''outro'', 1, null)')];
+    r := r || array['locador B', 'Registrar estorno indefinido (função do servidor)',
+                    'permission denied for function registrar_estorno_indefinido_server',
+      pg_temp.teste_rpc(b_auth, b_email, format(
+        'select public.registrar_estorno_indefinido_server(''reclamacao'', %s, null)', v_r19))];
 
     -- ------------------------------------------------------ permissões
     r := r || array['locador B', 'Tipo desconhecido', m_tipo,

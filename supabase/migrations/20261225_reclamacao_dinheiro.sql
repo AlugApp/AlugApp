@@ -42,6 +42,9 @@
 --       informado e sem resposta -> alerta estorno_possivel_pagamento_em_dobro
 --       e aviso acordo_possivel_pagamento_em_dobro às duas partes),
 --   registrar_falha_estorno_server,
+--   registrar_estorno_indefinido_server (estorno com resultado indefinido:
+--       grava desde quando, sem contar tentativa; 24 h seguidas -> um alerta
+--       estorno_indefinido; cada resultado definido limpa),
 --   liberar_por_fora_server, acordos_vencidos_server,
 --   marcar_descumprido_server        (só a Edge Function acordos-executar marca
 --       descumprimento, depois de consultar o Mercado Pago; nenhum job SQL).
@@ -282,6 +285,7 @@ create table if not exists public.estorno_automatico (
   descumprido_em         timestamptz,
   quitado_em             timestamptz,
   processando_ate        timestamptz,
+  indefinido_desde       timestamptz,
   criado_em              timestamptz not null default now(),
   constraint estorno_automatico_descumprido_coerente
     check (status <> 'descumprido' or descumprido_em is not null),
@@ -1526,6 +1530,15 @@ comment on column public.reclamacao.processando_ate is
 comment on column public.estorno_automatico.processando_ate is
   'Reserva de acordos-executar: até quando o estorno não é listado de novo para executar ou conferir (privado.acordos_para_executar, privado.acordos_vencidos).';
 
+-- Estorno com resultado indefinido (registrar_estorno_indefinido_server):
+-- desde quando acordos-executar não consegue saber se o estorno saiu. Cada
+-- resultado definido limpa; 24 h seguidas geram um alerta estorno_indefinido.
+alter table public.reclamacao add column if not exists estorno_indefinido_desde timestamptz;
+comment on column public.reclamacao.estorno_indefinido_desde is
+  'Desde quando o estorno do acordo está com resultado indefinido em acordos-executar (falha de rede, 408, 409, 429, 5xx, estorno ainda em processamento no Mercado Pago). Limpo a cada resultado definido; 24 h seguidas geram um alerta estorno_indefinido.';
+comment on column public.estorno_automatico.indefinido_desde is
+  'Desde quando o estorno está com resultado indefinido em acordos-executar (falha de rede, 408, 409, 429, 5xx, estorno ainda em processamento no Mercado Pago). Limpo a cada resultado definido; 24 h seguidas geram um alerta estorno_indefinido.';
+
 -- Pagamento do acordo com webhook do Mercado Pago ainda na fila (pendente ou
 -- processando): o prazo vencido não é conferido nem vira descumprimento antes
 -- de a fila andar. Estorno automático: o pagamento estornado. Reclamação
@@ -1754,6 +1767,35 @@ as $$
   select * from privado.acordos_para_executar(p_limite, null);
 $$;
 
+-- Resultado definido de um estorno (feito ou falha): ele não está mais
+-- indefinido. Limpa o "indefinido desde" da linha e resolve o alerta
+-- estorno_indefinido ainda aberto dela. Chamar com o pedido travado.
+create or replace function privado.limpar_estorno_indefinido(p_tipo text, p_id bigint, p_idsol integer)
+returns void
+language plpgsql
+set search_path = ''
+as $$
+begin
+  if p_tipo = 'reclamacao' then
+    update public.reclamacao
+       set estorno_indefinido_desde = null
+     where idreclamacao = p_id and estorno_indefinido_desde is not null;
+  else
+    update public.estorno_automatico
+       set indefinido_desde = null
+     where id = p_id and indefinido_desde is not null;
+  end if;
+  update public.mp_alertas a
+     set resolvido = true
+   where not a.resolvido
+     and a.tipo = 'estorno_indefinido'
+     and a.idsolicitacao = p_idsol
+     and a.detalhes ->> 'tipo' = p_tipo
+     and a.detalhes ->> 'id' = p_id::text;
+end;
+$$;
+revoke all on function privado.limpar_estorno_indefinido(text, bigint, integer) from public, anon, authenticated, service_role;
+
 -- Resultado de um pedido de estorno (acordos-executar).
 -- ok: reclamação -> acordo_cumprido (ou quitado_em, se descumprida); estorno
 -- automático -> feito (quitado_em, se descumprido) e alertas resolvidos.
@@ -1766,6 +1808,8 @@ $$;
 -- ok com o por fora informado e sem resposta (estorno do acordo ou
 -- automático): alerta estorno_possivel_pagamento_em_dobro e aviso
 -- acordo_possivel_pagamento_em_dobro às duas partes.
+-- Todo resultado (definido) limpa o "indefinido desde" da linha
+-- (privado.limpar_estorno_indefinido).
 create or replace function public.registrar_resultado_estorno_server(
   p_tipo          text,
   p_id            bigint,
@@ -1806,6 +1850,7 @@ begin
       return;
     end if;
     v_item := privado.nome_item_aluguel(v_idsol);
+    perform privado.limpar_estorno_indefinido('reclamacao', p_id, v_idsol);
 
     if p_ok then
       update public.reclamacao_pagamento
@@ -1895,6 +1940,7 @@ begin
   from public.solicitacao_aluguel s where s.idsolicitacao = v_idsol for update;
   select e.* into v_est from public.estorno_automatico e where e.id = p_id for update;
   v_item := privado.nome_item_aluguel(v_idsol);
+  perform privado.limpar_estorno_indefinido('estorno_automatico', p_id, v_idsol);
 
   if p_ok then
     -- (descumprido sem quitação: o estorno saiu fora do app depois do prazo;
@@ -2099,8 +2145,96 @@ begin
        set tentativas = tentativas + 1, ultimo_erro = v_erro
      where id = v_est.id;
   end if;
+  -- Falha (resultado definido): não está mais indefinido.
+  perform privado.limpar_estorno_indefinido('estorno_automatico', v_est.id, p_idsolicitacao);
 
   return v_est.id;
+end;
+$$;
+
+-- Estorno com resultado indefinido em acordos-executar (falha de rede ou
+-- leitura, 408, 409, 429, 5xx, estorno ainda em processamento no Mercado
+-- Pago): não conta tentativa nem muda a chave de idempotência (repetir o
+-- pedido com a mesma chave não estorna duas vezes; tratar como falha poderia
+-- pagar em dobro). Grava desde quando o estorno está indefinido (a linha
+-- ainda à espera do estorno: reclamação do locatário aguardando_estorno ou
+-- descumprida sem quitação; estorno automático pendente). 24 h seguidas
+-- indefinido: um alerta estorno_indefinido (warning) para o Admin conferir no
+-- Mercado Pago, um só por período (cada resultado definido limpa o período e
+-- resolve o alerta). Devolve true quando grava o alerta. p_motivo: código
+-- curto da causa (sem token nem dado pessoal).
+create or replace function public.registrar_estorno_indefinido_server(p_tipo text, p_id bigint, p_motivo text)
+returns boolean
+language plpgsql security definer
+set search_path = ''
+as $$
+declare
+  v_motivo text := left(nullif(btrim(coalesce(p_motivo, '')), ''), 100);
+  v_idsol  integer;
+  v_desde  timestamptz;
+  v_valor  bigint;
+  v_pid    text;
+begin
+  if p_tipo is null or p_tipo not in ('reclamacao', 'estorno_automatico') then
+    raise exception 'Tipo inválido.' using errcode = '22023';
+  end if;
+
+  if p_tipo = 'reclamacao' then
+    select r.idsolicitacao into v_idsol from public.reclamacao r where r.idreclamacao = p_id;
+  else
+    select e.idsolicitacao into v_idsol from public.estorno_automatico e where e.id = p_id;
+  end if;
+  if v_idsol is null then
+    return false;
+  end if;
+
+  -- Ordem das travas: pedido, depois a linha (o alerta referencia o pedido).
+  perform 1 from public.solicitacao_aluguel s where s.idsolicitacao = v_idsol for update;
+
+  if p_tipo = 'reclamacao' then
+    update public.reclamacao r
+       set estorno_indefinido_desde = coalesce(r.estorno_indefinido_desde, now())
+     where r.idreclamacao = p_id
+       and r.aberta_por = 'locatario'
+       and (r.status = 'aguardando_estorno'
+            or (r.status = 'acordo_descumprido' and r.quitado_em is null))
+    returning r.estorno_indefinido_desde, r.valor_acordado_centavos into v_desde, v_valor;
+    if v_desde is not null then
+      v_pid := coalesce((select p.mp_payment_id from public.reclamacao_pagamento p
+                         where p.idreclamacao = p_id and p.tipo = 'estorno_acordo'
+                         order by p.id limit 1),
+                        (select t.mp_payment_id_aprovado from public.transacao_aluguel t
+                         where t.idsolicitacao = v_idsol));
+    end if;
+  else
+    update public.estorno_automatico e
+       set indefinido_desde = coalesce(e.indefinido_desde, now())
+     where e.id = p_id
+       and e.status = 'pendente'
+    returning e.indefinido_desde, e.valor_centavos, e.mp_payment_id into v_desde, v_valor, v_pid;
+  end if;
+
+  if v_desde is null or v_desde > now() - interval '24 hours' then
+    return false;
+  end if;
+  if exists (select 1 from public.mp_alertas a
+             where a.tipo = 'estorno_indefinido'
+               and a.idsolicitacao = v_idsol
+               and a.detalhes ->> 'tipo' = p_tipo
+               and a.detalhes ->> 'id' = p_id::text
+               and a.criado_em >= v_desde) then
+    return false;
+  end if;
+
+  insert into public.mp_alertas (tipo, severidade, idsolicitacao, mp_payment_id, detalhes)
+  values ('estorno_indefinido', 'warning', v_idsol, v_pid,
+          jsonb_build_object('tipo', p_tipo,
+                             'id', p_id,
+                             'valor_centavos', v_valor,
+                             'indefinido_desde', v_desde,
+                             'motivo', v_motivo,
+                             'acao', 'Há 24 h o app não consegue saber se o estorno saiu no Mercado Pago (sem resposta, erro do Mercado Pago ou estorno ainda em processamento). O app segue tentando com a mesma chave, sem contar tentativa. Confira o pagamento no painel do Mercado Pago.'));
+  return true;
 end;
 $$;
 
@@ -2385,12 +2519,14 @@ revoke all on function public.registrar_falha_estorno_server(integer, text, text
 revoke all on function public.liberar_por_fora_server(bigint) from public, anon, authenticated;
 revoke all on function public.acordos_vencidos_server(integer) from public, anon, authenticated;
 revoke all on function public.marcar_descumprido_server(text, bigint) from public, anon, authenticated;
+revoke all on function public.registrar_estorno_indefinido_server(text, bigint, text) from public, anon, authenticated;
 grant execute on function public.acordos_para_executar_server(integer) to service_role;
 grant execute on function public.registrar_resultado_estorno_server(text, bigint, boolean, boolean, text) to service_role;
 grant execute on function public.registrar_falha_estorno_server(integer, text, text, text) to service_role;
 grant execute on function public.liberar_por_fora_server(bigint) to service_role;
 grant execute on function public.acordos_vencidos_server(integer) to service_role;
 grant execute on function public.marcar_descumprido_server(text, bigint) to service_role;
+grant execute on function public.registrar_estorno_indefinido_server(text, bigint, text) to service_role;
 
 -- -----------------------------------------------------------------------------
 -- 8. RPCs do app: tentar de novo e pagamento por fora
