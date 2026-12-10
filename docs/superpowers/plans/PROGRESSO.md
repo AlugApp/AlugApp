@@ -185,12 +185,14 @@ Jest da Entrega 3: AUT-203 a 232 e 243 a 257.
   - "Jobs que citam descumprimento": `privado.lembrar_prazos` só lê o status `acordo_descumprido`, para o aviso de provas que serão apagadas. A conferência passou a procurar gravação: `set status`, `descumprido_em = now()`, `reclamacao_encerrar(..., 'acordo_descumprido')` ou `marcar_descumprido`.
   - Uma varredura comando a comando não achou o mesmo padrão nos outros scripts de teste nem nas migrations das Entregas 3 e 4.
 
+- O dono rodou de novo o `teste_reclamacao.sql` corrigido: as 5 seções voltaram todas OK.
+- O dono ligou os 6 agendamentos SQL do fim da `20261226`. A conferência em `cron.job` mostrou os 6 ativos, sem repetição.
+- "Última atualização" dos Termos e da Política passou para 10 de dezembro de 2026, o dia da publicação (roteiro 15.6).
+
 Próximos passos:
-1. O dono roda de novo o `teste_reclamacao.sql`.
-2. O dono liga os agendamentos SQL do fim da `20261226` e confere com a consulta que está lá.
-3. Roteiro de sandbox do Mercado Pago (DOCUMENTACAO 15.6, itens 1 a 7).
-4. Publicar as Edge Functions do dinheiro e o `dossie-gerar` pelo painel, conferindo o hash, e ligar os agendamentos HTTP do README.
-5. Entrega 4: rebase de `e4/reputacao` sobre a main, migrations `20261230` e `20270101`, `teste_reputacao.sql`.
+1. Roteiro de sandbox do Mercado Pago (DOCUMENTACAO 15.6, itens 1 a 7).
+2. Publicar as Edge Functions pelo painel, na ordem da 15.6, conferindo o hash, e ligar os agendamentos HTTP do README (`acordos-executar-estornos` e `acordos-executar-vencidos`). Até lá, "Pagar indenização" e "Gerar dossiê" dão erro no site, e ninguém é restringido automaticamente, porque só `acordos-executar` marca descumprimento.
+3. Entrega 4: a branch `e4/reputacao` já está rebaseada sobre a main e enviada ao GitHub, sem PR. Faltam as migrations `20261230` e `20270101` e o `teste_reputacao.sql`.
 
 ### Entrega 4 — reputação (Tasks 1 e 2)
 
