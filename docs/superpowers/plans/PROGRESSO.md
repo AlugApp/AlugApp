@@ -196,7 +196,7 @@ Próximos passos:
 
 ### Entrega 4 — reputação e Termos v4 (estado em 10/12/2026)
 
-A denúncia de avaliação (Task 3, `20261231`) já está em produção desde a Entrega 2. O resto está na branch `e4/reputacao`, rebaseada sobre a main com a Entrega 3 (`12a14a6`):
+A denúncia de avaliação (Task 3, `20261231`) já está em produção desde a Entrega 2. O resto está na branch `e4/reputacao`, rebaseada sobre a main com a Entrega 3 e a correção do `teste_reclamacao` (`6ef039a`):
 - reputação factual no banco: `20261230_reputacao_factual`, rollback e seção 1 do `teste_reputacao.sql`. A migration para com erro se faltarem as colunas da Entrega 3 (`reclamacao.idsolicitacao`, `aberta_por`, `status`, `quitado_em`, `solicitacao_aluguel.recebido_em`). Os nomes batem com a Entrega 3 aplicada;
 - selo de fatos no perfil público e no pedido pendente (AUT-233 a 236);
 - Termos `2026-12-v4` com as seções 9 "Reputação" e 10 "Avaliações e denúncias" (as seguintes passam a 11 a 14), Política 3.1 e 3.2, `20270101_termos_v4` com rollback, AUT-242 e DOCUMENTACAO 16. Os casos manuais são CT-065 a 067.
