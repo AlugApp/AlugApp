@@ -244,9 +244,9 @@ Varredura do código das telas em 10/12/2026 (5 frentes, só leitura): cerca de 
 - **Admin:** `loadData` apagava a mensagem de sucesso ou de erro de toda ação; agora só o botão "Atualizar" limpa.
 - **Admin, tarifas:** campo vazio virava 0% (`Number('')` é 0). Agora `lerRascunhoTarifa` recusa vazio, negativo, 3 casas decimais e valores acima dos limites de `admin_atualizar_tarifa_pagamento`, e a confirmação mostra o valor antigo e o novo (AUT-260).
 - **Detalhe do anúncio:** no PC a aba Visão Geral rola (antes o fim ficava cortado); a descrição tem "Ver mais" (`DescricaoAnuncio`, AUT-261).
-- **Biografia do Editar Perfil** (o `update` nunca enviou `bio`): **aguarda o dono** conferir se a coluna `users.bio` existe em produção. A `20261208_limites_campos` avisa que ela pode não existir; sem a coluna, incluir `bio` no `update` quebraria o salvar do perfil.
+- **Biografia do Editar Perfil:** o `update` nunca enviou `bio`, e o texto sumia depois de "Perfil atualizado com sucesso!". O dono conferiu no SQL Editor que a coluna `users.bio` não existe em produção (`tem_bio = false`) e decidiu tirar o campo da tela (AUT-262; AUT-144 passa a usar o Estado como último campo). O gatilho `fn_users_limites` continua lendo `bio` como jsonb e não depende da coluna.
 
-Suíte do app: 83 suítes, 292 testes passando; `tsc` limpo. O próximo AUT livre é o 262.
+Suíte do app: 83 suítes, 293 testes passando; `tsc` limpo. O próximo AUT livre é o 263.
 
 Lotes ainda não autorizados:
 - **Lote 2:** verificação em duas etapas que libera o acesso quando a checagem falha; X que apaga a foto do anúncio na hora; anúncio "publicado com sucesso" sem as fotos; "2.000" que vira R$ 2,00; erro de rede que manda para "Complete seu perfil"; modais do Perfil, do Admin e do Chat sem rolagem e sob a barra inferior; erro de rede mostrado como lista vazia; "Pagar" que não abre no iPhone e cria outro checkout a cada toque; e os médios do Chat.
