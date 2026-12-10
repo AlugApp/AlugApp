@@ -81,6 +81,43 @@ export function decidirAcordoVencido(p: {
   return "descumprido";
 }
 
+/** Status finais de um estorno na lista `refunds` do Mercado Pago. */
+const STATUS_ESTORNO_FINAL = new Set(["approved", "rejected", "cancelled", "canceled"]);
+
+/**
+ * Algum estorno do pagamento ainda em processamento no Mercado Pago: na resposta de
+ * `GET /v1/payments/{id}`, a lista `refunds` tem um estorno com status `pending`,
+ * `in_process` ou outro que não é final (`approved`, `rejected`, `cancelled`).
+ * Enquanto isso, `transaction_amount_refunded` não diz se o valor voltou: o resultado
+ * é indefinido (não pedir outro estorno, não contar tentativa, não dar por feito nem
+ * por descumprido). Conservador: sem a lista `refunds` (formato inesperado) ou com um
+ * estorno sem status, responde `true`.
+ */
+export function estornoEmProcessamentoNoMp(pagamento: unknown): boolean {
+  if (!pagamento || typeof pagamento !== "object") return true;
+  const refunds = (pagamento as Record<string, unknown>).refunds;
+  if (!Array.isArray(refunds)) return true;
+  return refunds.some((r) => {
+    if (!r || typeof r !== "object") return true;
+    const status = (r as Record<string, unknown>).status;
+    return typeof status !== "string" || !STATUS_ESTORNO_FINAL.has(status.toLowerCase());
+  });
+}
+
+/**
+ * Resposta 2xx do `POST /v1/payments/{id}/refunds`, pelo status do estorno criado:
+ * `approved` → feito; `rejected`/`cancelled` → recusado (nada saiu); outro status ou
+ * sem status (`in_process`, `pending`...) → indefinido (conferir depois no pagamento).
+ */
+export function resultadoEstornoCriado(corpo: unknown): "ok" | "recusado" | "indefinido" {
+  const status =
+    corpo && typeof corpo === "object" ? (corpo as Record<string, unknown>).status : undefined;
+  const s = typeof status === "string" ? status.toLowerCase() : "";
+  if (s === "approved") return "ok";
+  if (s === "rejected" || s === "cancelled" || s === "canceled") return "recusado";
+  return "indefinido";
+}
+
 /**
  * O estorno do acordo saiu no Mercado Pago quando o total reembolsado do pagamento
  * cresceu pelo menos o valor acordado desde antes do pedido de estorno.

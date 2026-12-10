@@ -14,7 +14,9 @@ import {
   decidirAcordoVencido,
   erroEstornoEhTecnico,
   estornoConfirmadoNoMp,
+  estornoEmProcessamentoNoMp,
   estornoHttpIndefinido,
+  resultadoEstornoCriado,
 } from "../_shared/acordo_regras.ts";
 
 // Executa o dinheiro dos acordos e dos estornos automáticos (só o servidor; nenhum
@@ -110,8 +112,9 @@ function resumoErroMp(errBody: Record<string, unknown>, httpStatus: number): str
 
 /**
  * Pede o estorno com a chave de idempotência da tentativa. Resultado "indefinido"
- * (timeout, falha de rede, 5xx) não conta como tentativa: a próxima execução usa a
- * mesma chave, e o Mercado Pago não repete um estorno que já fez.
+ * (timeout, falha de rede, 5xx, estorno criado ainda em processamento) não conta como
+ * tentativa: a próxima execução confere o pagamento e, se for o caso, usa a mesma
+ * chave, e o Mercado Pago não repete um estorno que já fez.
  */
 async function pedirEstorno(
   mpPaymentId: string,
@@ -134,7 +137,18 @@ async function pedirEstorno(
       },
       10000,
     );
-    if (res.ok) return { resultado: "ok" };
+    if (res.ok) {
+      // O estorno criado traz o status: approved saiu; rejected/cancelled não saiu
+      // (recusa); in_process, pending ou sem status → indefinido (conferir depois).
+      const corpo = await res.json().catch(() => null);
+      const criado = resultadoEstornoCriado(corpo);
+      if (criado === "ok") return { resultado: "ok" };
+      if (criado === "recusado") {
+        const status = String((corpo as Record<string, unknown> | null)?.status ?? "").toLowerCase();
+        return { resultado: "recusado", httpStatus: res.status, mensagem: `refund_${status}`.slice(0, 200) };
+      }
+      return { resultado: "indefinido" };
+    }
     // 408, 409, 429 e 5xx não dizem se o estorno saiu: não são recusa.
     if (estornoHttpIndefinido(res.status)) return { resultado: "indefinido" };
     const errBody = (await res.json().catch(() => ({}))) as Record<string, unknown>;
@@ -375,6 +389,15 @@ async function executarEstornos(service: SupabaseClient) {
         continue;
       }
 
+      if (estornoEmProcessamentoNoMp(pagamento)) {
+        // Estorno do pagamento ainda em processamento no Mercado Pago (pelo app ou
+        // direto no painel): o reembolsado ainda não diz se o valor voltou. Sem novo
+        // pedido e sem tentativa; a próxima execução confere de novo.
+        await registrarIndefinido(service, tipo, id, "estorno_em_processamento");
+        c.indefinidos++;
+        continue;
+      }
+
       const reembolsadoAgora = decimalToCents(pagamento.transaction_amount_refunded ?? 0);
       const chave = `${tipo}-${id}-${Number(l.tentativas ?? 0)}`;
       let resultado: ResultadoEstorno;
@@ -461,6 +484,7 @@ async function executarEstornos(service: SupabaseClient) {
         const conf = await consultarPagamento(mpPaymentId, token);
         const saiu =
           conf.ok &&
+          !estornoEmProcessamentoNoMp(conf.pagamento) &&
           (tipo === "reclamacao"
             ? estornoConfirmadoNoMp(
                 decimalToCents(conf.pagamento.transaction_amount_refunded ?? 0),
@@ -469,7 +493,12 @@ async function executarEstornos(service: SupabaseClient) {
               )
             : String(conf.pagamento.status ?? "").toLowerCase() === "refunded");
         if (!saiu) {
-          await registrarIndefinido(service, tipo, id, "estorno_sem_confirmacao");
+          await registrarIndefinido(
+            service,
+            tipo,
+            id,
+            conf.ok && estornoEmProcessamentoNoMp(conf.pagamento) ? "estorno_em_processamento" : "estorno_sem_confirmacao",
+          );
           c.indefinidos++;
           continue;
         }
@@ -581,6 +610,10 @@ async function verificarEstorno(
     if (l.tipo === "reclamacao") await sincronizarPagamento(service, pagamento);
     return "aguardar";
   }
+  // Estorno ainda em processamento no Mercado Pago (ou lista de estornos em formato
+  // inesperado): o reembolsado ainda não diz se o valor voltou. Nem cumprido nem
+  // descumprido; o próximo ciclo confere de novo.
+  if (estornoEmProcessamentoNoMp(pagamento)) return "aguardar";
 
   const reembolsadoAgora = decimalToCents(pagamento.transaction_amount_refunded ?? 0);
   // Estorno do acordo: a base vem do banco (reembolsado quando o acordo foi fechado).
@@ -592,14 +625,10 @@ async function verificarEstorno(
   const confirmado =
     (valorValido && estornoConfirmadoNoMp(reembolsadoAgora, Number.isFinite(antes) ? antes : 0, valor)) ||
     (l.tipo === "estorno_automatico" && statusPg === "refunded");
-  const refunds = Array.isArray(pagamento.refunds) ? (pagamento.refunds as Array<Record<string, unknown>>) : [];
-  const estornoEmAndamento = refunds.some((r) =>
-    ["pending", "in_process"].includes(String(r?.status ?? "").toLowerCase())
-  );
 
   const decisao = decidirAcordoVencido({
     pagamentoAprovadoEncontrado: confirmado,
-    pagamentoPendenteEncontrado: estornoEmAndamento,
+    pagamentoPendenteEncontrado: false,
   });
   if (decisao === "cumprido") {
     await registrarResultado(service, l.tipo, l.id, true, false, null);
