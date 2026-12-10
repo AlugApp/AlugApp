@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Clock } from 'lucide-react';
 import {
   DadosJanela,
@@ -13,6 +13,7 @@ import {
 } from '../../lib/reclamacaoRegras';
 import {
   buscarValoresContrato,
+  desistenciaEmAberto,
   EstornoAutomatico,
   listarReclamacoes,
   MENSAGEM_ERRO_CARREGAR,
@@ -47,6 +48,11 @@ interface ReclamacoesDoAluguelProps {
   meuId: number;
   /** Recarrega o aluguel (o status muda ao abrir ou encerrar reclamação). */
   onAtualizarAluguel: () => void;
+  /**
+   * Informa, a cada leitura, se o estorno da desistência está em aberto (o Chat
+   * não deixa começar a entrega nem o recebimento), com os estornos já lidos aqui.
+   */
+  onDesistenciaEmAberto?: (emAberto: boolean) => void;
 }
 
 /** Antes do pagamento não há reclamação nem estorno automático. */
@@ -56,7 +62,12 @@ const STATUS_COM_JANELA = new Set(['aguardando_entrega', 'em_andamento', 'aguard
 
 type Dados = { reclamacoes: Reclamacao[]; propostas: PropostaReclamacao[]; estornos: EstornoAutomatico[] };
 
-export default function ReclamacoesDoAluguel({ aluguel, meuId, onAtualizarAluguel }: ReclamacoesDoAluguelProps) {
+export default function ReclamacoesDoAluguel({
+  aluguel,
+  meuId,
+  onAtualizarAluguel,
+  onDesistenciaEmAberto,
+}: ReclamacoesDoAluguelProps) {
   const { idsolicitacao, status } = aluguel;
   const papel: Papel | null =
     meuId === aluguel.idlocador ? 'locador' : meuId === aluguel.idlocatario ? 'locatario' : null;
@@ -99,6 +110,14 @@ export default function ReclamacoesDoAluguel({ aluguel, meuId, onAtualizarAlugue
     };
   }, [carregar, carregaDados]);
 
+  // O Chat passa uma função nova a cada renderização: a última fica na ref, e o
+  // aviso só sai quando os estornos mudam.
+  const avisarDesistencia = useRef(onDesistenciaEmAberto);
+  avisarDesistencia.current = onDesistenciaEmAberto;
+  useEffect(() => {
+    if (dados) avisarDesistencia.current?.(desistenciaEmAberto(dados.estornos));
+  }, [dados]);
+
   const atualizar = () => {
     carregar();
     onAtualizarAluguel();
@@ -122,7 +141,9 @@ export default function ReclamacoesDoAluguel({ aluguel, meuId, onAtualizarAlugue
       }
     : null;
   const jaAbri = papel !== null && reclamacoes.some((r) => r.aberta_por === papel);
-  const motivos = v3 && janela && dados && !jaAbri ? motivosDisponiveis(janela) : [];
+  // Com o estorno da desistência em aberto, o aluguel não segue (nem para a reclamação).
+  const travado = desistenciaEmAberto(estornos);
+  const motivos = v3 && janela && dados && !jaAbri && !travado ? motivosDisponiveis(janela) : [];
 
   /** Teto de agora para cada reclamação, a partir dos valores congelados no contrato. */
   const tetoDe = (r: Reclamacao, comDano = false): number => {

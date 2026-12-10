@@ -88,6 +88,26 @@ export interface EstornoAutomatico {
   valor_centavos?: number | null;
 }
 
+/** Mesmo texto do banco (privado.fn_solicitacao_desistencia_pendente). */
+export const MENSAGEM_DESISTENCIA_EM_ABERTO =
+  'O estorno da desistência deste aluguel ainda não foi resolvido. O aluguel não pode seguir.';
+
+/**
+ * Estorno da desistência ainda em aberto (pendente, falhou, recebimento do por
+ * fora negado ou descumprido sem quitação): o aluguel não segue, só pode ser
+ * cancelado. A mesma regra de privado.desistencia_em_aberto (20261225).
+ */
+export function desistenciaEmAberto(estornos: EstornoAutomatico[]): boolean {
+  return estornos.some(
+    (e) =>
+      e.origem === 'desistencia' &&
+      (e.status === 'pendente' ||
+        e.status === 'falhou' ||
+        e.status === 'recebimento_negado' ||
+        (e.status === 'descumprido' && !e.quitado_em)),
+  );
+}
+
 /** De onde vem a dívida nas ações de dinheiro. */
 export type TipoDivida = 'reclamacao' | 'estorno_automatico';
 

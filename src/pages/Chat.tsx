@@ -102,6 +102,7 @@ import PerfilPublico from '../components/PerfilPublico';
 import { LIMITES_TEXTO } from '../lib/limites';
 import { validarImagem } from '../lib/validacoes';
 import ReclamacoesDoAluguel from '../components/reclamacao/ReclamacoesDoAluguel';
+import { MENSAGEM_DESISTENCIA_EM_ABERTO } from '../lib/reclamacoes';
 import FaixaContaRestrita from '../components/FaixaContaRestrita';
 import {
   MENSAGEM_CONTA_RESTRITA,
@@ -292,6 +293,18 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
   } | null>(null);
   const [listaProvasDe, setListaProvasDe] = useState<number | null>(null);
   const [abrindoProvas, setAbrindoProvas] = useState<number | null>(null);
+  // Aluguéis com o estorno da desistência em aberto (lidos por ReclamacoesDoAluguel):
+  // a entrega e o recebimento não começam, para nenhuma prova ser gravada à toa.
+  const [desistenciaAberta, setDesistenciaAberta] = useState<ReadonlySet<number>>(() => new Set());
+  const marcarDesistencia = useCallback((id: number, aberta: boolean) => {
+    setDesistenciaAberta((atual) => {
+      if (atual.has(id) === aberta) return atual;
+      const nova = new Set(atual);
+      if (aberta) nova.add(id);
+      else nova.delete(id);
+      return nova;
+    });
+  }, []);
 
   // Canal Direto de Moderação (issue #96): separado das solicitações de aluguel
   const [canalModeracao, setCanalModeracao] = useState<CanalModeracao | null>(null);
@@ -1048,6 +1061,10 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
   const abrirRegistroEstado = async (mode: 'antes' | 'recebimento' | 'devolucao', sol: Solicitacao) => {
     const id = sol.idsolicitacao;
     if (abrindoProvas !== null) return;
+    if (mode !== 'devolucao' && desistenciaAberta.has(id)) {
+      setActionError(MENSAGEM_DESISTENCIA_EM_ABERTO);
+      return;
+    }
     const resumo = contratos[id];
     if (!sol.hash_contrato_visto || (resumo && !usaProvasNovas(resumo))) {
       openFotoModal(mode, id);
@@ -1468,6 +1485,7 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
               const provasNovas = usaProvasNovas(resumoContrato);
               const comVideo = provasNovas && Boolean(resumoContrato?.exige_video);
               const abrindoEste = abrindoProvas === sol.idsolicitacao;
+              const travadoDesistencia = desistenciaAberta.has(sol.idsolicitacao);
 
               return (
                 <div
@@ -1777,9 +1795,14 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
                               ? `Pagamento confirmado! Antes da entrega, registre o estado do item com a câmera do app (foto${comVideo ? ' e vídeo' : ''}).`
                               : 'Pagamento confirmado! Registre o estado atual do item antes da entrega.'}
                           </p>
+                          {travadoDesistencia && (
+                            <p role="status" className="text-xs text-orange-800 bg-orange-50 py-2 px-3 rounded-lg">
+                              {MENSAGEM_DESISTENCIA_EM_ABERTO}
+                            </p>
+                          )}
                           <button
                             onClick={() => abrirRegistroEstado('antes', sol)}
-                            disabled={abrindoEste}
+                            disabled={abrindoEste || travadoDesistencia}
                             className="w-full py-2.5 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-xl transition flex items-center justify-center gap-2 disabled:opacity-50"
                           >
                             <Camera className="w-4 h-4" />{' '}
@@ -1852,9 +1875,14 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
                               ? `O locador registrou o estado do item. Ao receber, confirme o recebimento registrando o estado do item com a câmera do app (foto${comVideo ? ' e vídeo' : ''}).`
                               : 'O locador preparou o item. Confirme o recebimento com uma foto.'}
                           </p>
+                          {travadoDesistencia && (
+                            <p role="status" className="text-xs text-orange-800 bg-orange-50 py-2 px-3 rounded-lg">
+                              {MENSAGEM_DESISTENCIA_EM_ABERTO}
+                            </p>
+                          )}
                           <button
                             onClick={() => abrirRegistroEstado('recebimento', sol)}
-                            disabled={abrindoEste}
+                            disabled={abrindoEste || travadoDesistencia}
                             className="w-full py-2.5 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-xl transition flex items-center justify-center gap-2 disabled:opacity-50"
                           >
                             <Camera className="w-4 h-4" /> {abrindoEste ? 'Abrindo...' : 'Confirmar Recebimento'}
@@ -1967,7 +1995,12 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
 
                   {/* Reclamação (RF051, contrato v3 ou maior) e estornos automáticos */}
                   {!sol.eh_moderacao && profile?.id && (
-                    <ReclamacoesDoAluguel aluguel={sol} meuId={profile.id} onAtualizarAluguel={() => load(true)} />
+                    <ReclamacoesDoAluguel
+                      aluguel={sol}
+                      meuId={profile.id}
+                      onAtualizarAluguel={() => load(true)}
+                      onDesistenciaEmAberto={(aberta) => marcarDesistencia(sol.idsolicitacao, aberta)}
+                    />
                   )}
 
                   {/* Avaliação pós-aluguel (M11) */}

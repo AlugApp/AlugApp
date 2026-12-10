@@ -3611,6 +3611,16 @@
           "file": "src/components/__tests__/RegistroProvas.test.tsx"
         },
         {
+          "key": "AUT-249",
+          "title": "com o estorno da desistência em aberto, a entrega e o recebimento não começam (aviso, botão desabilitado, nada gravado)",
+          "rf": [
+            "RF051",
+            "RF052"
+          ],
+          "file": "src/pages/__tests__/ChatProvas.test.tsx",
+          "behavior": "negative"
+        },
+        {
           "key": "AUT-198",
           "title": "lista provas com momento, impressão digital curta, horário do servidor e carimbo",
           "rf": [
