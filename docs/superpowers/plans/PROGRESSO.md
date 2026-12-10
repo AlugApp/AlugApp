@@ -85,7 +85,7 @@ Pronta na integração, junto com a denúncia de avaliação da Entrega 4 (Task 
   - Merge AlugApp/AlugApp#63 (f34f461), com a Vercel publicada; espelho CAMPUSCEUB/alugApp#231.
   - Agendamentos entregues ao dono para rodar no SQL Editor.
 
-### Entrega 3 — Reclamação (estado em 09/12/2026)
+### Entrega 3 — Reclamação (estado em 10/12/2026)
 
 Integração nesta branch, por cherry-pick sobre a main com a Entrega 2:
 - Task 1 e Task 8: app da reclamação no Chat.
@@ -119,35 +119,61 @@ Notas de aplicação:
 - A guarda de 5 anos no teste só confere conectado como postgres (SQL Editor).
 - Depois da `20261223`, a seção 1 do `teste_provas.sql` mostra o contrato v3, como esperado.
 
-#### Ponto de parada (09/12/2026, pedido do dono)
+#### Revisões e correções (09 e 10/12/2026)
 
-Três revisões independentes (banco do dinheiro, Edge Functions do dinheiro, restrição) acharam problemas reais. Nada da Entrega 3 foi aplicado em produção nem publicado.
+Cinco revisões independentes, em duas voltas:
+- 1ª volta: banco do dinheiro, Edge Functions do dinheiro e restrição.
+- 2ª volta, sobre o resultado da 1ª: dinheiro; e restrição, app e testes.
 
-Feito:
-- **Restrição:** os 8 achados estão corrigidos e já integrados nesta branch: `f79175c`, `dff7627`, `16fd244` e `959dc16` (visual do aviso `pedido_locador_indisponivel`).
-- **Dinheiro:** 4 commits na branch local `e3/fix-dinheiro` (worktree `wtFixDin`), **ainda não integrados aqui**: `f3c2340` (achados 1, 4, 13, 14 e 15), `9395d22` (2, 3 e 5), `95ea44c` (6, 8 e 10) e `ba3f1b7` (7 e 9). Cada commit passou na suíte, `tsc`, pgcheck e denotc.
+Os achados reais foram corrigidos nesta branch.
 
-Falta (dinheiro):
-- **Achado 11 (indenização paga com saldo) e achado 12 (indenização paga pelo app com o por fora sem resposta):**
-  - O rascunho da nova `mp_processar_indenizacao_server` está só em `scratchpad/fixdin/e/ind.sql`, fora do repositório.
-  - Faltam:
-    - as colunas de meio pago e tarifa real em `reclamacao_pagamento`;
-    - o envio delas em `processPaymentViaRpc`;
-    - o rollback;
-    - os testes da seção 3;
-    - a documentação.
-- **Achado 16:** o rollback da `20261226` deve recusar rodar quando houver reclamação gravada.
-- **Achado 17:** incluir na seção 15.6 do DOCUMENTACAO o teste de sandbox "o token da plataforma lê um pagamento com split do vendedor?" e registrar a limitação do OAuth revogado na 15.7.
-- **Contrato v3 na `20261223` (perto da linha 968):** o texto "Se o Mercado Pago devolver o pagamento ao LOCATÁRIO, a reclamação termina" contradiz o achado 15 e precisa ser ajustado.
-- Achados menores para decidir:
-  - a folga de 1 h vale só na lista de vencidos; `marcar_descumprido_server` exige só o prazo vencido e nenhum webhook na fila;
-  - o desfecho `recebimento_negado` da desistência não trava o aluguel.
+Principais correções:
+- **Disputa no MP:** o `approved` que encerra a disputa era ignorado (mesma chave de idempotência da 1ª aprovação). Agora a disputa é reprocessada; isso também vale para aluguéis sem reclamação.
+- **Estorno em dobro:**
+  - `mp-estornar-pagamento` recusa (409) quando já existe estorno automático.
+  - O por fora confirmado na desistência cancela o pedido.
+  - Estorno feito fora do app quita a linha.
+  - Estorno ainda em processamento no MP não gera outro pedido.
+  - Pagamento em dobro possível (app e por fora) gera alerta e aviso às partes.
+- **Estados presos:**
+  - `aguardando_estorno` com reembolso total.
+  - Acordo de estorno com o pagamento já devolvido: o aceite é recusado, e a reclamação do locatário sem acordo vira `resolvida_no_mp`.
+  - Job do webhook parado em `processando` (ignorado depois de 2 h).
+  - Listas `LIMIT 20` com reserva (`processando_ate`, `for update skip locked`).
+  - Estorno indefinido por 24 h vira alerta `estorno_indefinido`.
+- **Desistência:** com estorno em aberto (pendente, falhou, recebimento negado ou descumprido sem quitação), o aluguel não segue e o Chat não começa entrega nem recebimento. Com recebimento negado, o locador pode tentar de novo ou informar outro por fora.
+- **Falhas:** erro de leitura do banco não é mais tratado como "locador sem MP". 408, 409, 429 e 5xx do MP são indefinidos. Descumprimento só 1 h depois do prazo, sem webhook na fila.
+- **Indenização:** grava o meio e a tarifa reais; alerta se o líquido ficar abaixo do acordado. A receita líquida (relatórios e painel) usa o valor recebido.
+- **Restrição:**
+  - A remoção pelo Admin dispensa as dívidas daquele momento (`restricao_dispensada_em`).
+  - O pedido de quem ficou restrito não é aceito.
+  - Quem está restrito não renova anúncio.
+  - Quem espera resposta é avisado (`pedido_locador_indisponivel`).
+  - O item retido na reclamação não aceita outro pedido.
+- **Textos:** contrato v3 (cláusulas 8, 11, 12 e 13), Termos 5 e 6 e avisos alinhados ao código antes de aplicar (o modelo v3 não muda depois de aplicado).
 
-Para retomar:
-1. Integrar `e3/fix-dinheiro` nesta branch por cherry-pick. Os possíveis conflitos estão no DOCUMENTACAO e nos Termos, que as duas rodadas mexeram.
-2. Terminar os achados 11, 12, 16 e 17 e o texto do contrato.
-3. Rodar as checagens completas.
-4. Abrir o PR e mandar ao dono o "pode rodar" das migrations `20261223` → `20261229` e dos 3 testes.
+Decisões tomadas por Claude, seguindo o spec (o dono pode rever):
+- Folga de 1 h também em `marcar_descumprido_server`.
+- `recebimento_negado` conta como em aberto na trava do aluguel. Na guarda de 5 anos, conta só por 5 anos a partir da negativa.
+
+Mudanças intencionais no fluxo que já está em produção (aluguéis v1/v2), para conferir no smoke test:
+- O Admin não estorna mais; a falha aparece só em `mp_alertas` (plano, Task 6).
+- Respostas novas de `mp-estornar-pagamento` (409 e 503, e o texto da conta desconectada).
+- `refunded` de pagamento duplicado não cancela mais o aluguel.
+- Renovação do token relê a credencial antes de marcar a conta como revogada.
+
+Limitações conhecidas novas (DOCUMENTACAO 15.7):
+- Corrida de segundos entre a conferência e um estorno manual no painel do MP.
+- Locador que revoga o OAuth e deve um estorno, se o token do AlugApp não ler o pagamento: depende do item de sandbox 6 da 15.6.
+- Formato da lista `refunds`: item de sandbox 7.
+
+Checagens finais (`ecdb12a`):
+- `tsc` OK.
+- 80 suítes e 280 testes.
+- pgcheck e corpos SQL OK nos 17 arquivos da Entrega 3.
+- Deno: só os 3 avisos antigos de `mp.ts` e os do pdf-lib.
+
+Jest da Entrega 3: AUT-203 a 232 e 243 a 257.
 
 ### Entrega 4 — reputação (Tasks 1 e 2)
 
