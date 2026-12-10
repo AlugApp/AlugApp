@@ -181,12 +181,12 @@ Jest da Entrega 3: AUT-203 a 232 e 243 a 257.
 - `teste_dossie.sql` e `teste_receita_liquida.sql`: tudo OK.
 - Merge no AlugApp/AlugApp#64 (`12a14a6`) e no espelho CAMPUSCEUB/alugApp#232 (`4fd1075`), com a mesma árvore (`ef9990c`). O site publicado já usa os Termos v3.
 - `teste_reclamacao.sql`: 8 linhas FALHOU, todas por erro do script, não do banco. Não foi preciso migration de correção.
-  - 7 casos chamavam a função e liam o estado no mesmo comando. O PostgreSQL lê com a foto do início do comando, então a leitura via o estado de antes da chamada. Os casos seguintes do script, que leem em outro comando, passaram, o que mostra que as funções gravaram certo. Correção: o resultado da chamada vai para `v_res` e a leitura fica no comando seguinte. Foram 10 comandos; em 3 deles o estado não mudava e por isso passavam.
+  - 7 casos chamavam a função e liam o estado no mesmo comando. O PostgreSQL lê com a foto do início do comando, então a leitura enxergava o estado de antes da chamada. Os casos seguintes do script, que leem em outro comando, passaram, o que mostra que as funções gravaram certo. Correção: o resultado da chamada vai para `v_res` e a leitura fica no comando seguinte. Foram 10 comandos; em 3 deles o estado não mudava e por isso passavam.
   - "Jobs que citam descumprimento": `privado.lembrar_prazos` só lê o status `acordo_descumprido`, para o aviso de provas que serão apagadas. A conferência passou a procurar gravação: `set status`, `descumprido_em = now()`, `reclamacao_encerrar(..., 'acordo_descumprido')` ou `marcar_descumprido`.
   - Uma varredura comando a comando não achou o mesmo padrão nos outros scripts de teste nem nas migrations das Entregas 3 e 4.
 
 - O dono rodou de novo o `teste_reclamacao.sql` corrigido: as 5 seções voltaram todas OK.
-- O dono ligou os 6 agendamentos SQL do fim da `20261226`. A conferência em `cron.job` mostrou os 6 ativos, sem repetição.
+- O dono ligou os 6 agendamentos SQL do fim da `20261226`. A conferência em `cron.job` mostrou os 6 ativos, sem repetição. Em `cron.job_run_details`, as primeiras execuções dos 5 jobs `reclamacao-*` (16h00 a 16h30 UTC) terminaram todas com `succeeded`; o `guarda-apagar-registros` roda só no dia 1 de cada mês.
 - "Última atualização" dos Termos e da Política passou para 10 de dezembro de 2026, o dia da publicação (roteiro 15.6).
 
 Próximos passos:
