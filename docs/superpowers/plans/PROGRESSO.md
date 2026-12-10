@@ -197,7 +197,7 @@ Jest da Entrega 3: AUT-203 a 232 e 243 a 257.
 
 Próximos passos:
 1. Roteiro de sandbox do Mercado Pago (DOCUMENTACAO 15.6, itens 1 a 7), adiado pelo dono. Até lá, acompanhar os primeiros estornos e indenizações reais.
-2. Entrega 4: PR AlugApp/AlugApp#66. Faltam as migrations `20261230` e `20270101`, a seção 1 do `teste_reputacao.sql` e o merge logo depois do SQL.
+2. Entrega 4: publicada em 10/12/2026 (ver abaixo). Falta o dono conferir no site o roteiro "Depois de publicar" da DOCUMENTACAO 16.5 e, se quiser, rodar de novo o `teste_reputacao.sql` corrigido.
 
 ### Entrega 4 — reputação e Termos v4 (estado em 10/12/2026)
 
@@ -214,7 +214,9 @@ Conferido depois do rebase:
 
 Aplicação em produção (10/12/2026): o dono aplicou a `20261230` e a `20270101` sem erro; a conferência mostrou `2026-12-v4`, `anon` e `logado` true e ninguém com a v4 aceita ainda. No `teste_reputacao.sql`, a seção 2 deu tudo OK e a seção 1 teve uma linha FALHOU, erro do script: o caso "Canal de moderação" inseria um pedido com `eh_moderacao`, e o gatilho `fn_solicitacao_validar_insert` grava o status `moderacao`, que a lista de status recusa (esse tipo de linha não entra no banco; o canal de moderação do app usa outro mecanismo). O caso passou a marcar como de moderação um aluguel concluído com `recebido_em`.
 
-Para o dono validar: a base legal da reputação na Política 3.1, legítimo interesse (art. 7º, IX, da LGPD), foi escolhida na execução.
+Merge do AlugApp/AlugApp#66 (`f4efec4`) logo depois do SQL, autorizado pelo dono. Publicação da Vercel conferida: a página dos Termos mostra a `2026-12-v4` com a data de 10 de dezembro de 2026, o JavaScript publicado só tem a `2026-12-v4` e a Política traz o legítimo interesse.
+
+A base legal da reputação na Política 3.1, legítimo interesse (art. 7º, IX, da LGPD), foi escolhida na execução; o dono autorizou publicá-la assim no merge.
 
 As Tasks 4, 5 e 6 foram feitas em paralelo, cada uma numa branch própria (`feat/protecao-t4`, `-t5`, `-t6`) a partir de `ef9de65`, revisadas e depois mescladas aqui.
 
