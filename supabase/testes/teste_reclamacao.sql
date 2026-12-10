@@ -1525,6 +1525,7 @@ declare
   v_j   jsonb;
   v_txt text;
   v_ts  timestamptz;
+  v_res text;   -- resultado de uma chamada, guardado antes de ler o estado (em outro comando)
   r text[] := '{}';
   m_ind_inconsistente constant text := 'Registro de indenização inconsistente.';
   m_est_inconsistente constant text := 'Registro de estorno do acordo inconsistente.';
@@ -2060,9 +2061,9 @@ begin
     -- recebimento_negado, sem prazo nem restrição.
     r := r || array['locatário A', 'Tentar de novo o estorno com o recebimento negado', m_so_locador_tentar,
       pg_temp.teste_rpc(a_auth, a_email, format('select public.tentar_estorno_de_novo(''estorno_automatico'', %s)', v_e))];
+    v_res := pg_temp.teste_rpc(b_auth, b_email, format('select public.tentar_estorno_de_novo(''estorno_automatico'', %s)', v_e));
     r := r || array['locador B', 'Tentar de novo o estorno com o recebimento negado (resposta / status)', 'ok / pendente',
-      pg_temp.teste_rpc(b_auth, b_email, format('select public.tentar_estorno_de_novo(''estorno_automatico'', %s)', v_e))
-      || ' / ' || (select e.status from public.estorno_automatico e where e.id = v_e)];
+      v_res || ' / ' || (select e.status from public.estorno_automatico e where e.id = v_e)];
     select case when count(*) > 0 then 'listado' else 'não listado' end into v_txt
     from privado.acordos_para_executar(100, array[v_sol]) x
     where x.tipo = 'estorno_automatico' and x.id = v_e;
@@ -2097,9 +2098,10 @@ begin
                     (select e.status from public.estorno_automatico e where e.id = v_e)];
     r := r || array['locatário A', 'Informar de novo o pagamento por fora sendo quem recebe', m_so_quem_paga,
       pg_temp.teste_rpc(a_auth, a_email, format('select public.oferecer_pagamento_por_fora(''estorno_automatico'', %s)', v_e))];
+    v_res := pg_temp.teste_rpc(b_auth, b_email, format('select public.oferecer_pagamento_por_fora(''estorno_automatico'', %s)', v_e));
     r := r || array['locador B', 'Informar de novo o pagamento por fora depois do recebimento negado (resposta / status / prazo / negativa anterior)',
                     'ok / falhou / 72 h / limpa',
-                    pg_temp.teste_rpc(b_auth, b_email, format('select public.oferecer_pagamento_por_fora(''estorno_automatico'', %s)', v_e))
+                    v_res
                     || ' / ' || (select e.status || ' / ' || pg_temp.teste_72h(e.prazo_em) || ' / '
                                         || case when e.recebimento_negado_em is null then 'limpa' else 'fica' end
                                  from public.estorno_automatico e where e.id = v_e)];
@@ -2115,14 +2117,16 @@ begin
                     pg_temp.teste_vencidos('estorno_automatico', v_e)
                     || ' / ' || (select e.status from public.estorno_automatico e where e.id = v_e)
                     || ' / ' || pg_temp.teste_restricao(b_id)];
+    v_res := pg_temp.teste_rpc(a_auth, a_email, format('select public.negar_recebimento_por_fora(''estorno_automatico'', %s)', v_e));
     r := r || array['locatário A', 'Negar de novo (resposta / status / conta do locador)', 'ok / recebimento_negado / livre',
-                    pg_temp.teste_rpc(a_auth, a_email, format('select public.negar_recebimento_por_fora(''estorno_automatico'', %s)', v_e))
+                    v_res
                     || ' / ' || (select e.status from public.estorno_automatico e where e.id = v_e)
                     || ' / ' || pg_temp.teste_restricao(b_id)];
     perform pg_temp.teste_rpc(b_auth, b_email, format('select public.oferecer_pagamento_por_fora(''estorno_automatico'', %s)', v_e));
+    v_res := pg_temp.teste_rpc(a_auth, a_email, format('select public.confirmar_recebimento_por_fora(''estorno_automatico'', %s)', v_e));
     r := r || array['locatário A', 'Confirmar o pagamento por fora informado pela terceira vez (resposta / estorno / aluguel)',
                     'ok / cumprido_por_fora / cancelado',
-                    pg_temp.teste_rpc(a_auth, a_email, format('select public.confirmar_recebimento_por_fora(''estorno_automatico'', %s)', v_e))
+                    v_res
                     || ' / ' || (select e.status from public.estorno_automatico e where e.id = v_e)
                     || ' / ' || (select s.status from public.solicitacao_aluguel s where s.idsolicitacao = v_sol)];
 
@@ -2367,12 +2371,15 @@ begin
     v_txt := pg_temp.teste_rpc(a_auth, a_email, format(
       'select public.abrir_reclamacao(%s, array[''nao_entregue''], ''Não recebi'', 3000, null)', v_sol));
     v_r17 := case when v_txt ~ '^[0-9]+$' then v_txt::bigint end;
+    if v_r17 is null then
+      v_res := 'abrir: ' || v_txt;
+    else
+      v_res := pg_temp.teste_rpc(b_auth, b_email, format(
+                 'select public.responder_proposta(%s, ''aceita'')', pg_temp.teste_proposta_aberta(v_r17)));
+      v_res := v_res || ' / ' || (select rc.status from public.reclamacao rc where rc.idreclamacao = v_r17);
+    end if;
     r := r || array['locador B', 'Aceitar o estorno com o pagamento já devolvido por inteiro (resposta / reclamação)',
-                    m_ja_devolvido || ' / aberta',
-                    case when v_r17 is null then 'abrir: ' || v_txt
-                         else pg_temp.teste_rpc(b_auth, b_email, format(
-                                'select public.responder_proposta(%s, ''aceita'')', pg_temp.teste_proposta_aberta(v_r17)))
-                              || ' / ' || (select rc.status from public.reclamacao rc where rc.idreclamacao = v_r17) end];
+                    m_ja_devolvido || ' / aberta', v_res];
 
     -- --------------------------------- pagamento que não é o do aluguel
     v_sol := pg_temp.teste_aluguel(b_auth, b_id, a_id, 'aguardando_entrega');
@@ -2507,9 +2514,10 @@ begin
     v_e := public.registrar_falha_estorno_server(v_sol, pg_temp.teste_pid(v_sol, 1), 'desistencia', 'conta_mp_revogada');
     perform pg_temp.teste_rpc(b_auth, b_email, format('select public.tentar_estorno_de_novo(''estorno_automatico'', %s)', v_e));
     select e.tentativas::text into v_txt from public.estorno_automatico e where e.id = v_e;
+    v_res := public.registrar_estorno_indefinido_server('estorno_automatico', v_e, 'consulta_http_503')::text;
     r := r || array['servidor', 'Estorno indefinido pela primeira vez (alerta / status / tentativas / desde)',
                     'false / pendente / ' || v_txt || ' / gravado',
-                    public.registrar_estorno_indefinido_server('estorno_automatico', v_e, 'consulta_http_503')::text
+                    v_res
                     || ' / ' || (select e.status || ' / ' || e.tentativas || ' / '
                                         || case when e.indefinido_desde is null then 'nulo' else 'gravado' end
                                  from public.estorno_automatico e where e.id = v_e)];
@@ -2522,12 +2530,14 @@ begin
                                  where a.idsolicitacao = v_sol and a.tipo = 'estorno_indefinido')::text];
     -- Viagem no tempo: indefinido há 24 h e 1 min.
     update public.estorno_automatico set indefinido_desde = now() - interval '24 hours 1 minute' where id = v_e;
+    v_res := public.registrar_estorno_indefinido_server('estorno_automatico', v_e, 'estorno_em_processamento')::text;
     r := r || array['servidor', 'Estorno indefinido há 24 h (alerta gravado / severidade / motivo)', 'true / warning / estorno_em_processamento',
-                    public.registrar_estorno_indefinido_server('estorno_automatico', v_e, 'estorno_em_processamento')::text
+                    v_res
                     || ' / ' || (select a.severidade || ' / ' || (a.detalhes ->> 'motivo') from public.mp_alertas a
                                  where a.idsolicitacao = v_sol and a.tipo = 'estorno_indefinido')];
+    v_res := public.registrar_estorno_indefinido_server('estorno_automatico', v_e, 'consulta_http_0')::text;
     r := r || array['servidor', 'Estorno ainda indefinido depois do alerta (alerta gravado / alertas)', 'false / 1',
-                    public.registrar_estorno_indefinido_server('estorno_automatico', v_e, 'consulta_http_0')::text
+                    v_res
                     || ' / ' || (select count(*) from public.mp_alertas a
                                  where a.idsolicitacao = v_sol and a.tipo = 'estorno_indefinido')::text];
     perform public.registrar_resultado_estorno_server('estorno_automatico', v_e, false, false, 'erro');
@@ -2536,8 +2546,9 @@ begin
                      from public.estorno_automatico e where e.id = v_e)
                     || ' / ' || (select count(*) from public.mp_alertas a
                                  where a.idsolicitacao = v_sol and a.tipo = 'estorno_indefinido' and not a.resolvido)::text];
+    v_res := public.registrar_estorno_indefinido_server('estorno_automatico', v_e, 'consulta_http_503')::text;
     r := r || array['servidor', 'Estorno que não está pendente (alerta gravado / desde)', 'false / nulo',
-                    public.registrar_estorno_indefinido_server('estorno_automatico', v_e, 'consulta_http_503')::text
+                    v_res
                     || ' / ' || (select case when e.indefinido_desde is null then 'nulo' else 'gravado' end
                                  from public.estorno_automatico e where e.id = v_e)];
 
@@ -2546,9 +2557,10 @@ begin
     select rc.idsolicitacao into v_sol from public.reclamacao rc where rc.idreclamacao = v_r19;
     perform public.registrar_estorno_indefinido_server('reclamacao', v_r19, 'consulta_http_429');
     update public.reclamacao set estorno_indefinido_desde = now() - interval '25 hours' where idreclamacao = v_r19;
+    v_res := public.registrar_estorno_indefinido_server('reclamacao', v_r19, 'consulta_http_429')::text;
     r := r || array['servidor', 'Estorno do acordo indefinido há 25 h (alerta gravado / tentativas / dados do alerta)',
                     'true / 0 / reclamacao, ' || v_r19 || ', 1500, ' || pg_temp.teste_pid(v_sol, 1),
-                    public.registrar_estorno_indefinido_server('reclamacao', v_r19, 'consulta_http_429')::text
+                    v_res
                     || ' / ' || (select rc.estorno_tentativas::text from public.reclamacao rc where rc.idreclamacao = v_r19)
                     || ' / ' || (select (a.detalhes ->> 'tipo') || ', ' || (a.detalhes ->> 'id') || ', '
                                         || (a.detalhes ->> 'valor_centavos') || ', ' || coalesce(a.mp_payment_id, 'nulo')
@@ -2886,7 +2898,7 @@ begin
                     || ' / ' || coalesce((select e.status from public.estorno_automatico e where e.id = v_e), 'nenhum')
                     || ' / ' || pg_temp.teste_restricao(a_id)
                     || ' / ' || pg_temp.teste_restricao(b_id)];
-    r := r || array['servidor', 'Jobs e funções internas deles que citam descumprimento', '0',
+    r := r || array['servidor', 'Jobs e funções internas deles que gravam descumprimento', '0',
                     (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
                      where ((n.nspname = 'public'
                              and p.proname in ('job_confirmar_recebimentos_vencidos', 'job_concluir_devolucoes_vencidas',
@@ -2896,7 +2908,10 @@ begin
                                 and p.proname in ('confirmar_recebimentos_vencidos', 'concluir_devolucoes_vencidas',
                                                   'validar_devolucoes_reclamacao', 'expirar_propostas',
                                                   'lembrar_prazos')))
-                       and p.prosrc ~* 'descumprid')::text];
+                       -- Gravação de descumprimento: set status, descumprido_em = now(),
+                       -- reclamacao_encerrar(..., 'acordo_descumprido') ou marcar_descumprido.
+                       -- Leituras do status (lembrar_prazos avisa as partes) não contam.
+                       and p.prosrc ~* '(set\s+(\w+\.)?status\s*=\s*''(acordo_)?descumprido''|descumprido_em\s*=\s*now|reclamacao_encerrar\s*\([^)]*descumprid|marcar_descumprido)')::text];
 
     -- ------------------------------------------------ guarda dos arquivos
     -- p1: sem reclamação; p2: sem acordo; p3: acordo cumprido.
