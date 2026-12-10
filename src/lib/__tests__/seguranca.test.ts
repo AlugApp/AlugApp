@@ -56,3 +56,23 @@ describe('Varredura de segurança no app (#205)', () => {
     }
   });
 });
+
+// Varredura do front-end: as provas do aluguel só são feitas com a câmera ao
+// vivo, e o cabeçalho do site desligava a câmera e o microfone no navegador.
+describe('Cabeçalhos do site (vercel.json)', () => {
+  test('[AUT-258] o próprio site pode usar câmera e microfone; outros sites embutidos, não', () => {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const fs = require('fs');
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const path = require('path');
+    const config = JSON.parse(fs.readFileSync(path.join(__dirname, '../../../vercel.json'), 'utf8'));
+    const politica: string = config.headers
+      .flatMap((h: { headers: { key: string; value: string }[] }) => h.headers)
+      .find((h: { key: string }) => h.key === 'Permissions-Policy').value;
+
+    expect(politica).toContain('camera=(self)');
+    expect(politica).toContain('microphone=(self)');
+    expect(politica).toContain('geolocation=(self)');
+    expect(politica).toContain('payment=()');
+  });
+});

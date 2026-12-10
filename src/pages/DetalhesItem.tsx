@@ -41,6 +41,7 @@ import {
 } from "../lib/contrato";
 import { formatarReais } from "../lib/historico";
 import ModalContrato from "../components/ModalContrato";
+import DescricaoAnuncio from "../components/DescricaoAnuncio";
 import { MENSAGEM_ANUNCIO_SEM_PEDIDOS, anuncioAceitaPedidos } from "../lib/restricao";
 
 interface DetalhesProps {
@@ -639,11 +640,13 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat, onOpenItem }: D
           </div>
 
           {/* CONTEÚDO DA ABA */}
-          <div className="flex-1 md:overflow-hidden px-4 md:px-6 py-4">
+          {/* md:overflow-y-auto: no PC a tela tem altura fixa; sem rolagem, o fim da
+              Visão Geral (dono, descrição, avaliações) ficava cortado. */}
+          <div className="flex-1 md:overflow-y-auto px-4 md:px-6 py-4">
 
             {/* ABA: VISÃO GERAL */}
             {tab === "info" && (
-              <div className="md:h-full flex flex-col gap-3">
+              <div className="md:min-h-full flex flex-col gap-3">
                 {/* Badges: categoria + estado */}
                 <div className="flex items-center gap-2 flex-wrap flex-shrink-0">
                   {item.categoria?.nome_categoria && (
@@ -804,7 +807,7 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat, onOpenItem }: D
                       {subtipo && (
                         <span className="inline-block bg-blue-50 text-blue-600 text-xs font-semibold px-2 py-0.5 rounded-full mb-1">{subtipo}</span>
                       )}
-                      {texto && <p className="text-gray-500 text-xs leading-relaxed line-clamp-3">{texto}</p>}
+                      {texto && <DescricaoAnuncio texto={texto} />}
                     </div>
                   );
                 })()}

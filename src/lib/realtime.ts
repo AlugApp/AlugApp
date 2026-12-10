@@ -6,6 +6,17 @@
 export type PapelSolicitacao = 'idlocador' | 'idlocatario';
 export type EventoSolicitacao = 'INSERT' | 'UPDATE';
 
+/**
+ * Nome de canal novo a cada assinatura. `removeChannel` só tira o canal da
+ * lista do cliente quando o servidor confirma a saída; até lá,
+ * `supabase.channel(<mesmo nome>)` devolve o canal que está saindo, e o
+ * `subscribe()` dele não faz nada. Quem fecha e reabre um canal no mesmo
+ * instante (efeito que roda de novo, tela remontada) ficaria sem eventos.
+ */
+export function nomeCanalUnico(base: string): string {
+  return `${base}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+}
+
 interface Opcoes {
   eventos?: EventoSolicitacao[];
   papeis?: PapelSolicitacao[];

@@ -1,5 +1,5 @@
 import { supabase } from './supabaseClient';
-import { extrairErroEdgeFunction } from './pagamentos';
+import { extrairErroEdgeFunction, formatarCentavosBRL, formatarPercentualBps } from './pagamentos';
 import { User } from '@supabase/supabase-js';
 import { UserProfile } from '../contexts/AuthContext';
 import type { MotivoDenuncia } from './avaliacoes';
@@ -695,6 +695,71 @@ export async function atualizarTarifaPagamento(params: {
   } catch (err: any) {
     return { success: false, message: err?.message || 'Erro inesperado ao atualizar tarifa.' };
   }
+}
+
+/** Campos da tarifa como o Admin digita: percentuais e reais em texto. */
+export interface RascunhoTarifa {
+  gatewayPct: string;
+  plataformaPct: string;
+  fixaReais: string;
+  ativo: boolean;
+}
+
+export interface TarifaLida {
+  gatewayBps: number;
+  plataformaBps: number;
+  fixaCentavos: number;
+}
+
+/** "4,99" ou "4.99" em centésimos (499). Vazio, negativo ou com 3 casas: null. */
+function lerCentesimos(texto: string): number | null {
+  const limpo = String(texto ?? '').trim().replace(',', '.');
+  if (!/^\d+(\.\d{1,2})?$/.test(limpo)) return null;
+  return Math.round(Number(limpo) * 100);
+}
+
+/**
+ * Confere os campos da tarifa antes de salvar, com os limites de
+ * admin_atualizar_tarifa_pagamento (20261206). Campo vazio é recusado:
+ * Number('') é 0, e um campo apagado para redigitar zerava a taxa.
+ */
+export function lerRascunhoTarifa(
+  rascunho: RascunhoTarifa,
+): { ok: true; tarifa: TarifaLida } | { ok: false; erro: string } {
+  const gatewayBps = lerCentesimos(rascunho.gatewayPct);
+  if (gatewayBps === null || gatewayBps > 3000) {
+    return { ok: false, erro: 'Mercado Pago (%): informe um número de 0 a 30, com até 2 casas decimais.' };
+  }
+  const plataformaBps = lerCentesimos(rascunho.plataformaPct);
+  if (plataformaBps === null || plataformaBps > 5000) {
+    return { ok: false, erro: 'AlugApp (%): informe um número de 0 a 50, com até 2 casas decimais.' };
+  }
+  const fixaCentavos = lerCentesimos(rascunho.fixaReais);
+  if (fixaCentavos === null || fixaCentavos > 50000) {
+    return { ok: false, erro: 'Fixa (R$): informe um valor de 0 a 500, com até 2 casas decimais.' };
+  }
+  return { ok: true, tarifa: { gatewayBps, plataformaBps, fixaCentavos } };
+}
+
+/** O que muda na tarifa, uma linha por campo ("AlugApp: 10% → 0%"), para a confirmação. */
+export function mudancasTarifa(
+  atual: Pick<TarifaPagamentoAdmin, 'aliquota_gateway_bps' | 'aliquota_plataforma_bps' | 'tarifa_fixa_centavos' | 'ativo'>,
+  nova: TarifaLida & { ativo: boolean },
+): string[] {
+  const linhas: string[] = [];
+  if (atual.aliquota_gateway_bps !== nova.gatewayBps) {
+    linhas.push(`Mercado Pago: ${formatarPercentualBps(atual.aliquota_gateway_bps)} → ${formatarPercentualBps(nova.gatewayBps)}`);
+  }
+  if (atual.aliquota_plataforma_bps !== nova.plataformaBps) {
+    linhas.push(`AlugApp: ${formatarPercentualBps(atual.aliquota_plataforma_bps)} → ${formatarPercentualBps(nova.plataformaBps)}`);
+  }
+  if (atual.tarifa_fixa_centavos !== nova.fixaCentavos) {
+    linhas.push(`Fixa: ${formatarCentavosBRL(atual.tarifa_fixa_centavos)} → ${formatarCentavosBRL(nova.fixaCentavos)}`);
+  }
+  if (atual.ativo !== nova.ativo) {
+    linhas.push(nova.ativo ? 'Volta a ser oferecida no pagamento' : 'Deixa de ser oferecida no pagamento');
+  }
+  return linhas;
 }
 
 /**

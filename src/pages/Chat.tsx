@@ -2,7 +2,7 @@ import React, { useEffect, useState, useCallback, useRef, useMemo } from 'react'
 import { supabase } from '../lib/supabaseClient';
 import LocalAluguel from '../components/LocalAluguel';
 import { Modalidade, ROTULO_MODALIDADE } from '../lib/localAluguel';
-import { ouvirSolicitacoes } from '../lib/realtime';
+import { nomeCanalUnico, ouvirSolicitacoes } from '../lib/realtime';
 import { useAuth } from '../contexts/AuthContext';
 import { censurarTexto } from '../lib/censura';
 import {
@@ -506,7 +506,7 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
   // Realtime para mudanças de status/novas solicitações (M8)
   useEffect(() => {
     if (!profile?.id) return;
-    const solChannel = supabase.channel(`chat-sols-realtime-${profile.id}`);
+    const solChannel = supabase.channel(nomeCanalUnico(`chat-sols-realtime-${profile.id}`));
     ouvirSolicitacoes(solChannel, profile.id, () => load(true));
     solChannel.subscribe();
 
@@ -1393,8 +1393,10 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
       .filter(Boolean)
       .join(' · ');
 
+    // z-[60]: a conversa é uma camada própria; sem z-index, a câmera, o contrato,
+    // as provas e a reclamação abertos aqui ficavam atrás da barra inferior (z-50).
     return (
-      <div className="fixed top-0 left-0 right-0 bottom-16 bg-gray-50 flex flex-col">
+      <div className="fixed top-0 left-0 right-0 bottom-16 z-[60] bg-gray-50 flex flex-col">
         <Cabecalho />
         {/* Header */}
         <header className="flex-shrink-0 bg-white border-b border-gray-200 px-4 py-3 flex items-center gap-3">

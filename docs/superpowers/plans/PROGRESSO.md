@@ -235,6 +235,23 @@ Um aluguel real ficou em "Aguardando pagamento" com o pagamento aprovado no Merc
 
 O modal não tinha altura máxima nem rolagem, e a barra inferior (z-50) ficava por cima dele, escondendo "Cancelar" e "Ver contrato e pedir". Agora ele fica em z-[80] (abaixo do contrato, z-[90]), tem altura limitada à tela, o conteúdo rola, os botões ficam fixos no rodapé, e um erro leva a rolagem de volta ao topo. Teste AUT-243 (a numeração 183–242 está reservada para as Entregas 2 a 4).
 
+### Varredura do front-end, lote 1 (10/12/2026)
+
+Varredura do código das telas em 10/12/2026 (5 frentes, só leitura): cerca de 140 achados, separados em 3 lotes. O dono autorizou só o lote 1, na branch `fix/lote1-varredura`:
+- **Câmera no site:** o `vercel.json` mandava `camera=()` e `microphone=()`, e as provas do contrato v2+ só são feitas com a câmera ao vivo; no navegador nenhum aluguel novo passava da entrega. Agora `camera=(self), microphone=(self)` (AUT-258).
+- **Câmera e janelas de baixo dentro do Chat** ficavam atrás da barra inferior: a conversa é um `fixed` sem z-index, que forma uma camada própria abaixo da BottomNav (z-50). Agora a conversa tem `z-[60]`; o aviso do topo (z-[200]), o diálogo (z-[100]) e o aviso de Favoritos (z-[150]) continuam por cima.
+- **Notificações em tempo real paravam na renovação do token (~1 h):** o efeito do App dependia do objeto `session` e reabria os canais com o mesmo nome enquanto os antigos ainda saíam (o realtime-js devolve o canal que está saindo, e o `subscribe()` dele não faz nada). Agora o efeito depende só de haver sessão, e os canais do App e do Chat usam `nomeCanalUnico` (AUT-259).
+- **Admin:** `loadData` apagava a mensagem de sucesso ou de erro de toda ação; agora só o botão "Atualizar" limpa.
+- **Admin, tarifas:** campo vazio virava 0% (`Number('')` é 0). Agora `lerRascunhoTarifa` recusa vazio, negativo, 3 casas decimais e valores acima dos limites de `admin_atualizar_tarifa_pagamento`, e a confirmação mostra o valor antigo e o novo (AUT-260).
+- **Detalhe do anúncio:** no PC a aba Visão Geral rola (antes o fim ficava cortado); a descrição tem "Ver mais" (`DescricaoAnuncio`, AUT-261).
+- **Biografia do Editar Perfil** (o `update` nunca enviou `bio`): **aguarda o dono** conferir se a coluna `users.bio` existe em produção. A `20261208_limites_campos` avisa que ela pode não existir; sem a coluna, incluir `bio` no `update` quebraria o salvar do perfil.
+
+Suíte do app: 83 suítes, 292 testes passando; `tsc` limpo. O próximo AUT livre é o 262.
+
+Lotes ainda não autorizados:
+- **Lote 2:** verificação em duas etapas que libera o acesso quando a checagem falha; X que apaga a foto do anúncio na hora; anúncio "publicado com sucesso" sem as fotos; "2.000" que vira R$ 2,00; erro de rede que manda para "Complete seu perfil"; modais do Perfil, do Admin e do Chat sem rolagem e sob a barra inferior; erro de rede mostrado como lista vazia; "Pagar" que não abre no iPhone e cria outro checkout a cada toque; e os médios do Chat.
+- **Lote 3 (Android):** botão voltar do Android, "Baixar dossiê" no app e área segura no Android 15+.
+
 ### Antes de aplicar (dono)
 
 - Ordem de aplicação da Entrega 1 (a mesma ordem dos nomes): `20261214_agendamentos_mp` (independente), `20261215_termos_uso`, `20261216_anuncio_protecao`, `20261217_cadastro_sem_oraculo_cpf`, `20261217_contrato_aluguel`, `20261218_guarda_exclusao`. **Não** reaplicar `20261215_entrega_retirada` nem `20261219_conta_mp_consulta_restrita` (já aplicadas em produção). A `20261218` para com erro se a `20261217_contrato_aluguel` ainda não tiver sido aplicada. Depois delas, a `20261220_taxa_paga_pelo_locador` (taxa do AlugApp descontada do locador; mesclada nesta branch em `e2e6af0`).
