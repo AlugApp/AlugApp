@@ -38,7 +38,10 @@
 --       acordos_para_executar; cada linha listada fica reservada em
 --       processando_ate, com trava, e a lista começa pelas não reservadas há
 --       mais tempo).
---   registrar_resultado_estorno_server, registrar_falha_estorno_server,
+--   registrar_resultado_estorno_server (estorno feito com o por fora
+--       informado e sem resposta -> alerta estorno_possivel_pagamento_em_dobro
+--       e aviso acordo_possivel_pagamento_em_dobro às duas partes),
+--   registrar_falha_estorno_server,
 --   liberar_por_fora_server, acordos_vencidos_server,
 --   marcar_descumprido_server        (só a Edge Function acordos-executar marca
 --       descumprimento, depois de consultar o Mercado Pago; nenhum job SQL).
@@ -76,7 +79,8 @@
 -- idempotência do estorno). Indenização sem a conta do locador -> por fora
 -- liberado e 72 h (liberar_por_fora_server, idempotente). Oferecer o por fora
 -- dá 72 h para quem recebe responder. Negar o recebimento -> sem_acordo (ou
--- recebimento_negado), sem restrição.
+-- recebimento_negado: o locador pode tentar o estorno de novo pelo app), sem
+-- restrição.
 --
 -- mp_processar_pagamento_server parte do texto de
 -- 20261220_z_pix_pago_com_saldo.sql (versão em produção; mantém o checkout de
@@ -504,6 +508,32 @@ $$;
 revoke all on function privado.notificar_partes(integer, text, text, text, bigint)
   from public, anon, authenticated, service_role;
 
+-- Aviso às duas partes de que o mesmo valor pode ter sido pago duas vezes:
+-- quem paga informou um pagamento por fora, quem recebe ainda não respondeu,
+-- e o valor também saiu pelo Mercado Pago (indenização paga pelo app, estorno
+-- do acordo ou estorno automático). O app não move esse dinheiro: a devolução,
+-- se houver, é combinada entre as partes. O alerta para o administrador fica
+-- com quem chama.
+create or replace function privado.avisar_possivel_pagamento_em_dobro(
+  p_idsolicitacao  integer,
+  p_valor_centavos bigint
+)
+returns void
+language plpgsql
+set search_path = ''
+as $$
+begin
+  perform privado.notificar_partes(p_idsolicitacao, 'acordo_possivel_pagamento_em_dobro',
+    'Possível pagamento em dobro: "' || privado.nome_item_aluguel(p_idsolicitacao) || '"',
+    'O valor de ' || public.formatar_brl_centavos(p_valor_centavos)
+    || ' foi pago pelo Mercado Pago, e quem paga também tinha informado um pagamento por fora, ainda sem resposta.'
+    || ' Se o valor foi pago das duas formas, combinem a devolução no Chat. O AlugApp foi avisado.',
+    p_valor_centavos);
+end;
+$$;
+revoke all on function privado.avisar_possivel_pagamento_em_dobro(integer, bigint)
+  from public, anon, authenticated, service_role;
+
 -- -----------------------------------------------------------------------------
 -- 4. Disputa no Mercado Pago pausa, encerra ou retoma a reclamação; reembolso
 --    que cobre o estorno do acordo cumpre o acordo
@@ -926,12 +956,7 @@ begin
                                  'valor_pago_centavos', p_amount_centavos,
                                  'por_fora_oferecido_em', v_rec.por_fora_oferecido_em,
                                  'acao', 'Indenização paga pelo app com um pagamento por fora informado e sem resposta: pode ter havido pagamento em dobro. As partes foram avisadas.'));
-      perform privado.notificar_partes(v_idsol, 'acordo_possivel_pagamento_em_dobro',
-        'Possível pagamento em dobro: "' || v_item || '"',
-        'A indenização de ' || public.formatar_brl_centavos(v_rec.valor_acordado_centavos)
-        || ' foi paga pelo app, e o locatário também tinha informado um pagamento por fora, ainda sem resposta.'
-        || ' Se o valor foi pago das duas formas, combinem a devolução no Chat. O AlugApp foi avisado.',
-        v_rec.valor_acordado_centavos);
+      perform privado.avisar_possivel_pagamento_em_dobro(v_idsol, v_rec.valor_acordado_centavos);
     end if;
     return v_result;
   end if;
@@ -1701,7 +1726,11 @@ $$;
 --   Reclamação: causa técnica ou 3ª falha -> por fora liberado e 72 h (só na
 --   primeira vez); "Tentar de novo" que falha só limpa quitacao_pedida_em.
 --   Estorno: causa técnica ou 3ª falha -> falhou, por fora e 72 h; nova
---   tentativa que falha volta a falhou (mesmo prazo) ou a descumprido.
+--   tentativa que falha volta a falhou (mesmo prazo), a descumprido ou a
+--   recebimento_negado.
+-- ok com o por fora informado e sem resposta (estorno do acordo ou
+-- automático): alerta estorno_possivel_pagamento_em_dobro e aviso
+-- acordo_possivel_pagamento_em_dobro às duas partes.
 create or replace function public.registrar_resultado_estorno_server(
   p_tipo          text,
   p_id            bigint,
@@ -1764,6 +1793,28 @@ begin
           'O estorno de ' || public.formatar_brl_centavos(v_rec.valor_acordado_centavos)
           || ' foi feito e o acordo foi quitado.',
           v_rec.valor_acordado_centavos);
+      else
+        return;
+      end if;
+
+      -- O locador tinha informado que devolveu por fora e o locatário ainda
+      -- não respondeu: o estorno também saiu pelo Mercado Pago (acordos-
+      -- executar ou reembolso pelo webhook) e o valor pode ter sido pago duas
+      -- vezes. Como na indenização: alerta e aviso às duas partes.
+      if v_rec.por_fora_oferecido_em is not null
+         and v_rec.recebido_confirmado_em is null and v_rec.recebimento_negado_em is null then
+        insert into public.mp_alertas (tipo, severidade, idsolicitacao, mp_payment_id, detalhes)
+        values ('estorno_possivel_pagamento_em_dobro', 'warning', v_idsol,
+                coalesce((select p.mp_payment_id from public.reclamacao_pagamento p
+                          where p.idreclamacao = p_id and p.tipo = 'estorno_acordo'),
+                         (select t.mp_payment_id_aprovado from public.transacao_aluguel t
+                          where t.idsolicitacao = v_idsol)),
+                jsonb_build_object('origem', 'estorno_acordo',
+                                   'idreclamacao', p_id,
+                                   'valor_centavos', v_rec.valor_acordado_centavos,
+                                   'por_fora_oferecido_em', v_rec.por_fora_oferecido_em,
+                                   'acao', 'Estorno do acordo feito pelo Mercado Pago com uma devolução por fora informada e sem resposta: pode ter havido pagamento em dobro. As partes foram avisadas.'));
+        perform privado.avisar_possivel_pagamento_em_dobro(v_idsol, v_rec.valor_acordado_centavos);
       end if;
       return;
     end if;
@@ -1837,6 +1888,21 @@ begin
           || ' foi feito e a pendência foi quitada.',
           v_est.valor_centavos);
       end if;
+
+      -- Devolução por fora informada e sem resposta do locatário, e o estorno
+      -- também saiu pelo Mercado Pago (desistência, por exemplo): o valor pode
+      -- ter sido pago duas vezes. Alerta e aviso às duas partes.
+      if v_est.por_fora_oferecido_em is not null
+         and v_est.recebido_confirmado_em is null and v_est.recebimento_negado_em is null then
+        insert into public.mp_alertas (tipo, severidade, idsolicitacao, mp_payment_id, detalhes)
+        values ('estorno_possivel_pagamento_em_dobro', 'warning', v_idsol, v_est.mp_payment_id,
+                jsonb_build_object('origem', v_est.origem,
+                                   'idestorno', p_id,
+                                   'valor_centavos', v_est.valor_centavos,
+                                   'por_fora_oferecido_em', v_est.por_fora_oferecido_em,
+                                   'acao', 'Estorno automático feito pelo Mercado Pago com uma devolução por fora informada e sem resposta: pode ter havido pagamento em dobro. As partes foram avisadas.'));
+        perform privado.avisar_possivel_pagamento_em_dobro(v_idsol, v_est.valor_centavos);
+      end if;
     end if;
     return;
   end if;
@@ -1850,6 +1916,12 @@ begin
     -- Nova tentativa de quitar um estorno descumprido.
     update public.estorno_automatico
        set status = 'descumprido', tentativas = v_tent, ultimo_erro = v_erro, por_fora_disponivel = true
+     where id = p_id;
+  elsif v_est.recebimento_negado_em is not null then
+    -- "Tentar de novo" depois do recebimento do por fora negado: volta a
+    -- recebimento_negado, sem prazo nem restrição (o caso fica registrado).
+    update public.estorno_automatico
+       set status = 'recebimento_negado', tentativas = v_tent, ultimo_erro = v_erro
      where id = p_id;
   elsif v_est.por_fora_disponivel then
     -- "Tentar de novo" depois da falha: volta a falhou, com o mesmo prazo.
@@ -1970,8 +2042,13 @@ begin
   end if;
 
   if v_est.status = 'pendente' then
+    -- Nova tentativa depois do recebimento do por fora negado volta a
+    -- recebimento_negado (sem prazo nem restrição), como em
+    -- registrar_resultado_estorno_server.
     update public.estorno_automatico
-       set status = case when descumprido_em is not null then 'descumprido' else 'falhou' end,
+       set status = case when descumprido_em is not null then 'descumprido'
+                         when recebimento_negado_em is not null then 'recebimento_negado'
+                         else 'falhou' end,
            tentativas = tentativas + 1,
            ultimo_erro = v_erro,
            por_fora_disponivel = true,
@@ -1982,7 +2059,7 @@ begin
       perform privado.notificar(v_sol.idlocador, p_idsolicitacao, 'estorno_automatico_falhou',
         'Estorno não saiu: "' || v_item || '"', v_msg, v_valor);
     end if;
-  elsif v_est.status in ('falhou', 'descumprido') then
+  elsif v_est.status in ('falhou', 'descumprido', 'recebimento_negado') then
     update public.estorno_automatico
        set tentativas = tentativas + 1, ultimo_erro = v_erro
      where id = v_est.id;
@@ -2285,8 +2362,10 @@ grant execute on function public.marcar_descumprido_server(text, bigint) to serv
 -- -----------------------------------------------------------------------------
 -- Só o locador. Reclamação aberta pelo locatário com o estorno falhando (por
 -- fora liberado) ou acordo descumprido sem quitação -> quitacao_pedida_em
--- (acordos-executar tenta de novo). Estorno automático falhou ou descumprido
--- -> pendente (a restrição continua até o estorno sair).
+-- (acordos-executar tenta de novo). Estorno automático falhou, descumprido ou
+-- com o recebimento do por fora negado -> pendente (a restrição, se houver,
+-- continua até o estorno sair; o recebimento negado continua sem restrição:
+-- se a nova tentativa falhar, volta a recebimento_negado).
 create or replace function public.tentar_estorno_de_novo(p_tipo text, p_id bigint)
 returns void
 language plpgsql security definer
@@ -2352,7 +2431,8 @@ begin
   end if;
 
   select e.* into v_est from public.estorno_automatico e where e.id = p_id for update;
-  if not (v_est.status = 'falhou' or (v_est.status = 'descumprido' and v_est.quitado_em is null)) then
+  if not (v_est.status in ('falhou', 'recebimento_negado')
+          or (v_est.status = 'descumprido' and v_est.quitado_em is null)) then
     if v_est.status = 'pendente' then
       raise exception 'O estorno já está sendo feito pelo app.' using errcode = '22023';
     end if;

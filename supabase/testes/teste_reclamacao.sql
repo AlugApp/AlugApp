@@ -48,10 +48,12 @@
 --   2. Rito: abrir, propor, aceitar, recusar, devolução contestável,
 --      acrescentar dano, pausa (20261224_reclamacao_rito)
 --   3. Dinheiro: indenização (meio e tarifa reais, líquido abaixo do acordo,
---      paga pelo app com o por fora sem resposta), estorno do acordo, por
---      fora, descumprimento (só com o prazo vencido há mais de 1 h),
---      restrição e quitação, estorno automático, desistência em aberto
---      (inclusive com o recebimento do por fora negado), disputa no MP,
+--      paga pelo app com o por fora sem resposta), estorno do acordo (feito
+--      pelo MP com o por fora sem resposta: pagamento em dobro), por fora,
+--      descumprimento (só com o prazo vencido há mais de 1 h), restrição e
+--      quitação, estorno automático, desistência em aberto (inclusive com o
+--      recebimento do por fora negado, que o locador pode tentar de novo, e
+--      com o reembolso no MP e o por fora sem resposta), disputa no MP,
 --      pagamento duplicado (20261225_reclamacao_dinheiro)
 --   4. Prazos e guarda: confirmação e conclusão automáticas, devolução não
 --      contestada, propostas vencidas, lembretes, nenhum job marca
@@ -1482,7 +1484,7 @@ declare
   c_id bigint; c_auth uuid; c_email text; c_cpf text;   -- terceira
   v_r1 bigint; v_r2 bigint; v_r3 bigint; v_r4 bigint; v_r5 bigint;
   v_r6 bigint; v_r7 bigint; v_r8 bigint; v_r9 bigint; v_r10 bigint;
-  v_r11 bigint; v_r12 bigint; v_r13 bigint;
+  v_r11 bigint; v_r12 bigint; v_r13 bigint; v_r14 bigint;
   v_sol integer;
   v_e   bigint;
   v_e2  bigint;
@@ -1843,6 +1845,35 @@ begin
                                           where n.idsolicitacao = v_sol and n.tipo = 'acordo_possivel_pagamento_em_dobro'),
                                          'nenhum')];
 
+    -- ------ estorno do acordo feito pelo Mercado Pago com a devolução por fora
+    -- ------ informada e sem resposta do locatário
+    v_r14 := pg_temp.teste_acordo_estorno(b_auth, b_id, b_email, a_auth, a_id, a_email, 3000);
+    select rc.idsolicitacao into v_sol from public.reclamacao rc where rc.idreclamacao = v_r14;
+    perform public.registrar_resultado_estorno_server('reclamacao', v_r14, false, true, 'conta desconectada');
+    r := r || array['locador B', 'Informar a devolução por fora do estorno do acordo', 'ok',
+      pg_temp.teste_rpc(b_auth, b_email, format('select public.oferecer_pagamento_por_fora(''reclamacao'', %s)', v_r14))];
+    -- O estorno sai pelo Mercado Pago antes da resposta (acordos-executar ou webhook).
+    perform public.registrar_resultado_estorno_server('reclamacao', v_r14, true, false, null);
+    r := r || array['servidor', 'Estorno do acordo feito com o por fora sem resposta (reclamação / alerta e severidade / avisos às partes)',
+                    'acordo_cumprido / estorno_possivel_pagamento_em_dobro warning / locador e locatário',
+                    (select rc.status from public.reclamacao rc where rc.idreclamacao = v_r14)
+                    || ' / ' || coalesce((select string_agg(a.tipo || ' ' || a.severidade, ', ') from public.mp_alertas a
+                                          where a.idsolicitacao = v_sol and a.tipo like '%pagamento_em_dobro'), 'sem alerta')
+                    || ' / ' || coalesce((select string_agg(case n.idusuario when b_id then 'locador'
+                                                                             when a_id then 'locatário'
+                                                                             else 'outro' end, ' e '
+                                                            order by case n.idusuario when b_id then 1 else 2 end)
+                                          from public.notificacoes_app n
+                                          where n.idsolicitacao = v_sol and n.tipo = 'acordo_possivel_pagamento_em_dobro'),
+                                         'nenhum')];
+    -- O mesmo estorno registrado de novo (o webhook depois do acordos-executar).
+    perform public.registrar_resultado_estorno_server('reclamacao', v_r14, true, false, null);
+    r := r || array['servidor', 'Mesmo estorno registrado de novo (alertas / avisos)', '1 / 2',
+                    (select count(*) from public.mp_alertas a
+                     where a.idsolicitacao = v_sol and a.tipo = 'estorno_possivel_pagamento_em_dobro')::text
+                    || ' / ' || (select count(*) from public.notificacoes_app n
+                                 where n.idsolicitacao = v_sol and n.tipo = 'acordo_possivel_pagamento_em_dobro')::text];
+
     -- ------------------------------------- desistência cujo estorno falhou
     v_sol := pg_temp.teste_aluguel(b_auth, b_id, a_id, 'aprovado');
     perform pg_temp.teste_transacao(v_sol, 'pago', pg_temp.teste_pid(v_sol, 1));
@@ -1990,12 +2021,55 @@ begin
     exception when others then
       r := r || array['servidor', 'Aluguel segue (aguardando_entrega) com o recebimento do por fora negado', m_desist, sqlerrm];
     end;
+    -- O locador pode tentar o estorno de novo; se falhar, volta a
+    -- recebimento_negado, sem prazo nem restrição.
+    r := r || array['locatário A', 'Tentar de novo o estorno com o recebimento negado', m_so_locador_tentar,
+      pg_temp.teste_rpc(a_auth, a_email, format('select public.tentar_estorno_de_novo(''estorno_automatico'', %s)', v_e))];
+    r := r || array['locador B', 'Tentar de novo o estorno com o recebimento negado (resposta / status)', 'ok / pendente',
+      pg_temp.teste_rpc(b_auth, b_email, format('select public.tentar_estorno_de_novo(''estorno_automatico'', %s)', v_e))
+      || ' / ' || (select e.status from public.estorno_automatico e where e.id = v_e)];
+    select case when count(*) > 0 then 'listado' else 'não listado' end into v_txt
+    from privado.acordos_para_executar(100, array[v_sol]) x
+    where x.tipo = 'estorno_automatico' and x.id = v_e;
+    r := r || array['servidor', 'Nova tentativa depois do recebimento negado listada para executar', 'listado', v_txt];
+    perform public.registrar_resultado_estorno_server('estorno_automatico', v_e, false, false, 'erro');
+    -- Viagem no tempo: o prazo antigo do por fora venceu há 2 h.
+    update public.estorno_automatico set prazo_em = now() - interval '2 hours' where id = v_e;
+    perform public.marcar_descumprido_server('estorno_automatico', v_e);
+    r := r || array['servidor', 'Nova tentativa que falha (status / vencidos / conta do locador)',
+                    'recebimento_negado / não listado / livre',
+                    (select e.status from public.estorno_automatico e where e.id = v_e)
+                    || ' / ' || pg_temp.teste_vencidos('estorno_automatico', v_e)
+                    || ' / ' || pg_temp.teste_restricao(b_id)];
     v_j := pg_temp.teste_webhook(v_sol, pg_temp.teste_pid(v_sol, 1), 'refunded', 7500, 7500);
     r := r || array['servidor', 'Reembolso no MP depois do recebimento negado (estorno / aluguel / conta do locador)',
                     'feito / cancelado / livre',
                     (select e.status from public.estorno_automatico e where e.id = v_e)
                     || ' / ' || (select s.status from public.solicitacao_aluguel s where s.idsolicitacao = v_sol)
                     || ' / ' || pg_temp.teste_restricao(b_id)];
+
+    -- Desistência com a devolução por fora informada e sem resposta, e o
+    -- reembolso sai pelo Mercado Pago (webhook): possível pagamento em dobro.
+    v_sol := pg_temp.teste_aluguel(b_auth, b_id, a_id, 'aprovado');
+    perform pg_temp.teste_transacao(v_sol, 'pago', pg_temp.teste_pid(v_sol, 1));
+    v_j := pg_temp.teste_webhook(v_sol, pg_temp.teste_pid(v_sol, 1), 'approved', 7500, 0);
+    v_e := public.registrar_falha_estorno_server(v_sol, pg_temp.teste_pid(v_sol, 1), 'desistencia', 'conta_mp_revogada');
+    r := r || array['locador B', 'Informar a devolução por fora da desistência', 'ok',
+      pg_temp.teste_rpc(b_auth, b_email, format('select public.oferecer_pagamento_por_fora(''estorno_automatico'', %s)', v_e))];
+    v_j := pg_temp.teste_webhook(v_sol, pg_temp.teste_pid(v_sol, 1), 'refunded', 7500, 7500);
+    r := r || array['servidor', 'Reembolso no MP com a devolução por fora sem resposta (estorno / aluguel / alerta / avisos às partes)',
+                    'feito / cancelado / estorno_possivel_pagamento_em_dobro / locador e locatário',
+                    (select e.status from public.estorno_automatico e where e.id = v_e)
+                    || ' / ' || (select s.status from public.solicitacao_aluguel s where s.idsolicitacao = v_sol)
+                    || ' / ' || coalesce((select string_agg(a.tipo, ', ') from public.mp_alertas a
+                                          where a.idsolicitacao = v_sol and a.tipo like '%pagamento_em_dobro'), 'sem alerta')
+                    || ' / ' || coalesce((select string_agg(case n.idusuario when b_id then 'locador'
+                                                                             when a_id then 'locatário'
+                                                                             else 'outro' end, ' e '
+                                                            order by case n.idusuario when b_id then 1 else 2 end)
+                                          from public.notificacoes_app n
+                                          where n.idsolicitacao = v_sol and n.tipo = 'acordo_possivel_pagamento_em_dobro'),
+                                         'nenhum')];
 
     -- Desistência paga por fora: o pedido termina cancelado e o pagamento não
     -- gera outro estorno.

@@ -9,7 +9,8 @@ import AcoesDinheiro from './AcoesDinheiro';
  * Estorno que o servidor faz sozinho (desistência antes da entrega, pagamento
  * depois do cancelamento, pagamento em duplicidade). Se falhar, o locador tem
  * 72 h para tentar de novo ou devolver por fora; depois, a conta fica
- * restrita até quitar. O Admin não estorna.
+ * restrita até quitar. Se o locatário negar o recebimento por fora, o locador
+ * ainda pode tentar de novo, sem prazo nem restrição. O Admin não estorna.
  */
 interface CartaoEstornoAutomaticoProps {
   estorno: EstornoAutomatico;
@@ -46,11 +47,14 @@ function textoDoEstado(e: EstornoAutomatico, papel: Papel | null): string {
         : 'O estorno falhou na conta do locador. Ele tem até o prazo para refazer o estorno ou devolver por fora.';
     case 'cumprido_por_fora':
       return 'O valor foi devolvido por fora e o recebimento foi confirmado.';
-    case 'recebimento_negado':
+    case 'recebimento_negado': {
       // Na desistência, o valor não voltou: o aluguel continua parado (só pode ser cancelado).
-      return e.origem === 'desistencia'
-        ? 'O locatário informou que não recebeu o pagamento por fora. O fato fica registrado e, enquanto o valor não voltar, o aluguel não segue: só pode ser cancelado.'
-        : 'O locatário informou que não recebeu o pagamento por fora. O fato fica registrado.';
+      const fato =
+        e.origem === 'desistencia'
+          ? 'O locatário informou que não recebeu o pagamento por fora. O fato fica registrado e, enquanto o valor não voltar, o aluguel não segue: só pode ser cancelado.'
+          : 'O locatário informou que não recebeu o pagamento por fora. O fato fica registrado.';
+      return locador ? `${fato} Você pode tentar o estorno de novo pelo Mercado Pago.` : fato;
+    }
     case 'descumprido':
       if (e.quitado_em) return `Quitado em ${formatarPrazo(e.quitado_em)}.`;
       return locador
@@ -63,6 +67,8 @@ function textoDoEstado(e: EstornoAutomatico, papel: Papel | null): string {
 
 export default function CartaoEstornoAutomatico({ estorno, papel, onAtualizar }: CartaoEstornoAutomaticoProps) {
   const devendo = estorno.status === 'falhou' || (estorno.status === 'descumprido' && !estorno.quitado_em);
+  // Recebimento do por fora negado: só o locador age, e só pelo "Tentar de novo" (sem prazo nem por fora).
+  const negadoLocador = estorno.status === 'recebimento_negado' && papel === 'locador';
   const lado = papel === 'locador' ? 'pagador' : papel === 'locatario' ? 'recebedor' : null;
   const valor = formatarValorCentavosBRL(estorno.valor_centavos ?? null);
   const tituloId = `estorno-automatico-${estorno.id}`;
@@ -92,6 +98,18 @@ export default function CartaoEstornoAutomatico({ estorno, papel, onAtualizar }:
           pagarPeloApp={{ rotulo: estorno.status === 'falhou' ? 'Tentar de novo' : 'Quitar agora', acao: 'tentar_de_novo' }}
           porForaDisponivel={estorno.por_fora_disponivel}
           porForaOferecidoEm={estorno.por_fora_oferecido_em}
+          onAtualizar={onAtualizar}
+        />
+      )}
+      {negadoLocador && (
+        <AcoesDinheiro
+          tipo="estorno_automatico"
+          id={estorno.id}
+          lado="pagador"
+          prazoEm={null}
+          pagarPeloApp={{ rotulo: 'Tentar de novo', acao: 'tentar_de_novo' }}
+          porForaDisponivel={false}
+          porForaOferecidoEm={null}
           onAtualizar={onAtualizar}
         />
       )}

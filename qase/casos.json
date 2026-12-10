@@ -3861,7 +3861,7 @@
         },
         {
           "key": "AUT-246",
-          "title": "desistência com o recebimento do por fora negado avisa que o aluguel não segue; outro estorno só registra o fato",
+          "title": "desistência com o recebimento do por fora negado avisa que o aluguel não segue e o locador vê só \"Tentar de novo\"; o locatário não vê ações",
           "rf": [
             "RF051",
             "RF052"

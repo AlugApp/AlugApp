@@ -318,7 +318,8 @@ describe('Cartão da reclamação no Chat (RF051)', () => {
     expect(botao('Paguei por fora')).toBeNull();
   });
 
-  test('[AUT-246] desistência com o recebimento do por fora negado avisa que o aluguel não segue; outro estorno só registra o fato', () => {
+  test('[AUT-246] desistência com o recebimento do por fora negado avisa que o aluguel não segue e o locador vê só "Tentar de novo"; o locatário não vê ações', async () => {
+    (tentarEstornoDeNovo as jest.Mock).mockResolvedValue({ ok: true });
     const negado: EstornoAutomatico = {
       id: 8,
       idsolicitacao: 30,
@@ -337,7 +338,19 @@ describe('Cartão da reclamação no Chat (RF051)', () => {
     render(<CartaoEstornoAutomatico estorno={negado} papel="locador" onAtualizar={jest.fn()} />);
     expect(screen.getByText('Recebimento negado')).toBeInTheDocument();
     expect(screen.getByText(/enquanto o valor não voltar, o aluguel não segue: só pode ser cancelado/)).toBeInTheDocument();
+    expect(screen.getByText(/Você pode tentar o estorno de novo pelo Mercado Pago/)).toBeInTheDocument();
+    // Sem prazo, sem "Paguei por fora" e sem o aviso do por fora antigo.
+    expect(botao('Paguei por fora')).toBeNull();
+    expect(screen.queryByText(/Prazo: até/)).toBeNull();
+    expect(screen.queryByText(/Você informou que pagou por fora/)).toBeNull();
+    fireEvent.click(botao('Tentar de novo')!);
+    await waitFor(() => expect(tentarEstornoDeNovo).toHaveBeenCalledWith('estorno_automatico', 8));
+    cleanup();
+
+    render(<CartaoEstornoAutomatico estorno={negado} papel="locatario" onAtualizar={jest.fn()} />);
     expect(botao('Tentar de novo')).toBeNull();
+    expect(botao('Recebi')).toBeNull();
+    expect(botao('Não recebi')).toBeNull();
     cleanup();
 
     render(

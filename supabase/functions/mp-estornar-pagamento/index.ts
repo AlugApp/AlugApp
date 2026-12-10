@@ -69,7 +69,7 @@ function mensagemEstornoJaRegistrado(status: string): string {
     case "cumprido_por_fora":
       return "O valor deste pagamento já foi devolvido por fora.";
     case "recebimento_negado":
-      return "O estorno deste pagamento continua em aberto: o locatário respondeu que não recebeu o valor por fora. Veja no Chat.";
+      return "O estorno deste pagamento continua em aberto: o locatário respondeu que não recebeu o valor por fora. No Chat, o locador pode usar \"Tentar de novo\".";
     default:
       return "Já existe um estorno registrado para este pagamento. Veja no Chat.";
   }

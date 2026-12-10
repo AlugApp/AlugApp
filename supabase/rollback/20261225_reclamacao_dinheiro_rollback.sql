@@ -549,6 +549,7 @@ drop trigger if exists trg_reclamacao_reembolsado_antes on public.reclamacao;
 drop function if exists privado.fn_reclamacao_reembolsado_antes();
 alter table public.reclamacao drop column if exists estorno_reembolsado_antes_centavos;
 alter table public.reclamacao drop column if exists processando_ate;
+drop function if exists privado.avisar_possivel_pagamento_em_dobro(integer, bigint);
 drop function if exists privado.notificar_partes(integer, text, text, text, bigint);
 drop function if exists privado.atualizar_restricao(bigint);
 
