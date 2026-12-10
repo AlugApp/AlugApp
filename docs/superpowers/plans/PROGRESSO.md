@@ -193,7 +193,7 @@ Jest da Entrega 3: AUT-203 a 232 e 243 a 257.
   - Antes de publicar, o código em produção do `mp-webhook-worker` e do `mp-reconcile` (`a3acafe`) e do `mp-estornar-pagamento` (`e513ff6`) foi conferido igual ao git.
   - Publicadas iguais à main `6ef039a`: `mp-webhook-worker`, `mp-reconcile`, `mp-estornar-pagamento`, `dossie-gerar` e `mp-criar-pagamento-indenizacao` (JWT ligado nas duas últimas) e `acordos-executar` (JWT desligado). Cada uma leva `../_shared/mp.ts`, `acordo_regras.ts` e `split.ts`, mais `auth.ts` e `dossie_secoes.ts` quando importa.
   - Depois de recarregar o painel, a impressão SHA-256 de cada arquivo bateu com a main, e cada função recusou a chamada sem login ou sem o segredo interno.
-- O dono ligou os agendamentos HTTP do README (`acordos-executar-estornos` e `acordos-executar-vencidos`), os 2 ativos. Na primeira execução do `vencidos` (17h30 UTC), a resposta foi 200 com `ok` e nada a verificar; o `mp-reconcile` novo já devolve os campos das indenizações.
+- O dono ligou os agendamentos HTTP do README (`acordos-executar-estornos` e `acordos-executar-vencidos`), os 2 ativos. Nas primeiras execuções, do `vencidos` (17h30 UTC) e do `estornos` (17h35 UTC), as respostas foram 200 com `ok` e nada a verificar; o `mp-reconcile` novo já devolve os campos das indenizações.
 
 Próximos passos:
 1. Roteiro de sandbox do Mercado Pago (DOCUMENTACAO 15.6, itens 1 a 7), adiado pelo dono. Até lá, acompanhar os primeiros estornos e indenizações reais.
