@@ -162,8 +162,11 @@ end;
 $$;
 
 -- Reclamação do locador com acordo cumprido (valor acordado p_valor) e um
--- checkout de indenização no status do Mercado Pago pedido.
-create or replace function pg_temp.teste_indenizacao(p_sol integer, p_valor bigint, p_status_mp text)
+-- checkout de indenização no status do Mercado Pago pedido (valor pago:
+-- p_valor + R$ 1,00 de tarifa cobrada; p_taxa: tarifa real gravada pelo
+-- webhook, ou nula).
+create or replace function pg_temp.teste_indenizacao(p_sol integer, p_valor bigint, p_status_mp text,
+                                                    p_taxa bigint default null)
 returns void
 language plpgsql
 as $$
@@ -177,9 +180,9 @@ begin
   returning idreclamacao into v_rec;
 
   insert into public.reclamacao_pagamento (idreclamacao, tipo, mp_preference_id, mp_payment_id,
-                                           valor_centavos, status)
+                                           valor_centavos, status, taxa_gateway_real_centavos)
   values (v_rec, 'indenizacao', 'teste-pref-' || v_rec,
-          '7000001' || lpad(v_rec::text, 13, '0'), p_valor + 100, p_status_mp);
+          '7000001' || lpad(v_rec::text, 13, '0'), p_valor + 100, p_status_mp, p_taxa);
 end;
 $$;
 
@@ -189,15 +192,18 @@ $$;
 -- A (locador) e B (locatário). Todos os aluguéis custam R$ 75,00 e o locador
 -- recebe R$ 67,50:
 --   p1 concluído, R$ 40,00 estornados       -> receita líquida R$ 27,50
---   p2 concluído, indenização R$ 50,00 paga -> receita líquida R$ 117,50
+--   p2 concluído, indenização R$ 50,00 paga, sem a tarifa real gravada
+--                                           -> receita líquida R$ 117,50 (o acordado)
 --   p3 em reclamação, pago                  -> "Em reclamação", aceito, sem receita
 --   p4 concluído, indenização ainda pendente -> receita líquida R$ 67,50
 --   p5 concluído, sem transação             -> receita líquida R$ 0,00
+--   p6 concluído, indenização R$ 50,00 paga com o saldo: R$ 51,00 pagos e
+--      tarifa real de R$ 1,50 -> R$ 49,50 recebidos -> receita líquida R$ 117,00
 do $$
 declare
   a_id bigint; a_auth uuid;
   b_id bigint; b_auth uuid;
-  v_p1 integer; v_p2 integer; v_p3 integer; v_p4 integer; v_p5 integer;
+  v_p1 integer; v_p2 integer; v_p3 integer; v_p4 integer; v_p5 integer; v_p6 integer;
   v_txt text;
   r text[] := '{}';
 begin
@@ -216,6 +222,7 @@ begin
     v_p3 := pg_temp.teste_aluguel(a_auth, a_id, b_id, 'em_reclamacao');
     v_p4 := pg_temp.teste_aluguel(a_auth, a_id, b_id, 'concluido');
     v_p5 := pg_temp.teste_aluguel(a_auth, a_id, b_id, 'concluido');
+    v_p6 := pg_temp.teste_aluguel(a_auth, a_id, b_id, 'concluido');
 
     perform pg_temp.teste_transacao(v_p1, 'reembolsado_parcial', 4000);
     perform pg_temp.teste_transacao(v_p2, 'pago', 0);
@@ -223,6 +230,8 @@ begin
     perform pg_temp.teste_transacao(v_p4, 'pago', 0);
     perform pg_temp.teste_indenizacao(v_p2, 5000, 'approved');
     perform pg_temp.teste_indenizacao(v_p4, 3000, 'pending');
+    perform pg_temp.teste_transacao(v_p6, 'pago', 0);
+    perform pg_temp.teste_indenizacao(v_p6, 5000, 'approved', 150);
 
     -- ---------------------------------------------------- v_receita_aluguel
     select coalesce(string_agg(format('%s/%s/%s/%s', v.valor_locador_centavos, v.reembolsado_centavos,
@@ -230,9 +239,9 @@ begin
                                ' ' order by v.idsolicitacao), '(nenhuma)')
       into v_txt
     from insights.v_receita_aluguel v
-    where v.idsolicitacao in (v_p1, v_p2, v_p3, v_p4, v_p5);
-    r := r || array['postgres', 'v_receita_aluguel (locador/estornado/indenização/líquida) de p1 a p4; p5 sem transação fica fora',
-                    '6750/4000/0/2750 6750/0/5000/11750 6750/0/0/6750 6750/0/0/6750', v_txt];
+    where v.idsolicitacao in (v_p1, v_p2, v_p3, v_p4, v_p5, v_p6);
+    r := r || array['postgres', 'v_receita_aluguel (locador/estornado/indenização/líquida) de p1 a p4 e p6; p5 sem transação fica fora',
+                    '6750/4000/0/2750 6750/0/5000/11750 6750/0/0/6750 6750/0/0/6750 6750/0/4950/11700', v_txt];
 
     -- -------------------------------------------------- v_fato_solicitacoes
     select coalesce(string_agg(format('%s|%s|%s|%s|%s|%s', f.status, f.resultado, f.aceitas,
@@ -241,11 +250,11 @@ begin
                                ' ; ' order by f.solicitacao_id), '(nenhuma)')
       into v_txt
     from insights.v_fato_solicitacoes f
-    where f.solicitacao_id in (v_p1, v_p2, v_p3, v_p4, v_p5);
-    r := r || array['postgres', 'v_fato_solicitacoes (status|resultado|aceitas|estornado|indenização|líquida) de p1 a p5',
+    where f.solicitacao_id in (v_p1, v_p2, v_p3, v_p4, v_p5, v_p6);
+    r := r || array['postgres', 'v_fato_solicitacoes (status|resultado|aceitas|estornado|indenização|líquida) de p1 a p6',
                     'Concluído|Aceito|1|40.00|0.00|27.50 ; Concluído|Aceito|1|0.00|50.00|117.50 ; '
                     || 'Em reclamação|Aceito|1|0.00|0.00|0.00 ; Concluído|Aceito|1|0.00|0.00|67.50 ; '
-                    || 'Concluído|Aceito|1|0.00|0.00|0.00',
+                    || 'Concluído|Aceito|1|0.00|0.00|0.00 ; Concluído|Aceito|1|0.00|49.50|117.00',
                     v_txt];
 
     select coalesce(string_agg(f.receita::numeric(12, 2)::text, ' ' order by f.solicitacao_id), '(nenhuma)')
@@ -260,9 +269,9 @@ begin
       into v_txt
     from insights.v_fato_itens fi
     join public.solicitacao_aluguel s on s.iditem = fi.item_id
-    where s.idsolicitacao in (v_p1, v_p2, v_p3, v_p4, v_p5);
-    r := r || array['postgres', 'v_fato_itens (aceitas|líquida) dos anúncios de p1 a p5',
-                    '1|27.50 ; 1|117.50 ; 1|0.00 ; 1|67.50 ; 1|0.00', v_txt];
+    where s.idsolicitacao in (v_p1, v_p2, v_p3, v_p4, v_p5, v_p6);
+    r := r || array['postgres', 'v_fato_itens (aceitas|líquida) dos anúncios de p1 a p6',
+                    '1|27.50 ; 1|117.50 ; 1|0.00 ; 1|67.50 ; 1|0.00 ; 1|117.00', v_txt];
 
     -- ------------------------------------------------------------- acesso
     perform set_config('request.jwt.claims',

@@ -10,10 +10,16 @@
 --                                pedido;
 --       reembolsado_centavos     estornado ao locatário (estorno parcial ou
 --                                estorno do acordo da reclamação);
---       indenizacao_centavos     valor acordado das reclamações abertas pelo
---                                locador com a indenização aprovada no Mercado
---                                Pago (reclamacao_pagamento 'indenizacao' em
---                                'approved'); pagamento por fora não entra;
+--       indenizacao_centavos     indenização recebida nas reclamações abertas
+--                                pelo locador com a indenização aprovada no
+--                                Mercado Pago (reclamacao_pagamento
+--                                'indenizacao' em 'approved'; um pagamento por
+--                                reclamação, o primeiro): o valor pago menos a
+--                                tarifa real do Mercado Pago, quando o webhook
+--                                a gravou (pago com o saldo da conta, a tarifa
+--                                pode ser maior que a cobrada); sem a tarifa,
+--                                o valor acordado. Pagamento por fora não
+--                                entra;
 --       receita_liquida_centavos valor_locador - reembolsado + indenização.
 --   * insights.v_fato_solicitacoes: parte da versão de
 --     20261125_mercadopago_pagamentos.sql (a vigente: 20261201 alinhou a
@@ -59,17 +65,21 @@ cross join lateral (
     coalesce(nullif(t.valor_locador_centavos, 0), round(sa.valor_total_previsto * 100)::bigint) as valor_locador_centavos,
     coalesce(t.valor_reembolsado_centavos, 0)::bigint                                          as reembolsado_centavos,
     coalesce((
-      select sum(r.valor_acordado_centavos)
+      -- Líquido recebido (pago - tarifa real) ou, sem a tarifa gravada, o acordado.
+      select sum(coalesce(pg.liquido_centavos, r.valor_acordado_centavos))
       from public.reclamacao r
+      cross join lateral (
+        select p.valor_centavos - p.taxa_gateway_real_centavos as liquido_centavos
+        from public.reclamacao_pagamento p
+        where p.idreclamacao = r.idreclamacao
+          and p.tipo = 'indenizacao'
+          and p.status = 'approved'
+        order by p.id
+        limit 1
+      ) pg
       where r.idsolicitacao = t.idsolicitacao
         and r.aberta_por = 'locador'
         and r.valor_acordado_centavos is not null
-        and exists (
-          select 1 from public.reclamacao_pagamento p
-          where p.idreclamacao = r.idreclamacao
-            and p.tipo = 'indenizacao'
-            and p.status = 'approved'
-        )
     ), 0)::bigint                                                                              as indenizacao_centavos
 ) v
 where t.idsolicitacao is not null
@@ -77,7 +87,7 @@ where t.idsolicitacao is not null
   and coalesce(sa.eh_moderacao, false) = false;
 
 comment on view insights.v_receita_aluguel is
-  'Receita líquida do locador por aluguel com pagamento aprovado, em centavos: valor do locador (sem a taxa do AlugApp) - estornado ao locatário + indenização do acordo paga pelo Mercado Pago (20261229).';
+  'Receita líquida do locador por aluguel com pagamento aprovado, em centavos: valor do locador (sem a taxa do AlugApp) - estornado ao locatário + indenização do acordo paga pelo Mercado Pago (o valor pago menos a tarifa real, quando gravada; sem ela, o acordado) (20261229).';
 
 -- -----------------------------------------------------------------------------
 -- 2. Fato: solicitações (mesmas colunas e ordem de 20261125_mercadopago_pagamentos.sql,
