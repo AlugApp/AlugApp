@@ -400,13 +400,15 @@ begin
     end;
 
     -- ------------------------------------------- canal de moderação concluído
+    -- Uma linha nova com eh_moderacao não entra no banco: o gatilho
+    -- fn_solicitacao_validar_insert grava o status 'moderacao', que a lista de
+    -- status recusa. Para conferir o filtro, um aluguel concluído (com
+    -- recebido_em, que contaria) é marcado como de moderação, como postgres.
     begin
       begin
-        insert into public.solicitacao_aluguel (iditem, idlocador, idlocatario, data_inicio_prevista,
-                                                data_fim_prevista, valor_total_previsto, status, eh_moderacao)
-        values (null, a_id, b_id, v_ini, v_fim, 0, 'pendente', true)
-        returning idsolicitacao into v_sol;
-        update public.solicitacao_aluguel set status = 'concluido' where idsolicitacao = v_sol;
+        v_sol := pg_temp.teste_pedir(v_item, a_id, b_id, b_auth, b_email, v_ini, v_fim);
+        perform pg_temp.teste_avancar(v_sol, 'concluido');
+        update public.solicitacao_aluguel set eh_moderacao = true where idsolicitacao = v_sol;
         raise exception using errcode = 'P0001',
           message = pg_temp.teste_rep_vista(array['A', 'B'], array[a_id, b_id], c_auth, c_email);
       end;

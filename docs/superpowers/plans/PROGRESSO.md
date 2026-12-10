@@ -212,6 +212,8 @@ Conferido depois do rebase:
 - a `20270101` usa a mesma trava de versão da `20261223` e só troca se a vigente for a v3 ou a v4;
 - o QASE tem 334 casos, sem duplicados.
 
+Aplicação em produção (10/12/2026): o dono aplicou a `20261230` e a `20270101` sem erro; a conferência mostrou `2026-12-v4`, `anon` e `logado` true e ninguém com a v4 aceita ainda. No `teste_reputacao.sql`, a seção 2 deu tudo OK e a seção 1 teve uma linha FALHOU, erro do script: o caso "Canal de moderação" inseria um pedido com `eh_moderacao`, e o gatilho `fn_solicitacao_validar_insert` grava o status `moderacao`, que a lista de status recusa (esse tipo de linha não entra no banco; o canal de moderação do app usa outro mecanismo). O caso passou a marcar como de moderação um aluguel concluído com `recebido_em`.
+
 Para o dono validar: a base legal da reputação na Política 3.1, legítimo interesse (art. 7º, IX, da LGPD), foi escolhida na execução.
 
 As Tasks 4, 5 e 6 foram feitas em paralelo, cada uma numa branch própria (`feat/protecao-t4`, `-t5`, `-t6`) a partir de `ef9de65`, revisadas e depois mescladas aqui.
