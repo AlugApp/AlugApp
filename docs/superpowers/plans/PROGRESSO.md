@@ -194,9 +194,20 @@ Próximos passos:
 2. Publicar as Edge Functions pelo painel, na ordem da 15.6, conferindo o hash, e ligar os agendamentos HTTP do README (`acordos-executar-estornos` e `acordos-executar-vencidos`). Até lá, "Pagar indenização" e "Gerar dossiê" dão erro no site, e ninguém é restringido automaticamente, porque só `acordos-executar` marca descumprimento.
 3. Entrega 4: a branch `e4/reputacao` já está rebaseada sobre a main e enviada ao GitHub, sem PR. Faltam as migrations `20261230` e `20270101` e o `teste_reputacao.sql`.
 
-### Entrega 4 — reputação (Tasks 1 e 2)
+### Entrega 4 — reputação e Termos v4 (estado em 10/12/2026)
 
-Na branch `e4/denuncia` (375b463, 8a923db), fora da publicação da Entrega 2. `20261230_reputacao_factual` depende das colunas da Entrega 3 (`reclamacao.idsolicitacao`, `aberta_por`, `status`, `quitado_em`, `solicitacao_aluguel.recebido_em`) e para com erro se faltarem. Conferir os nomes quando a Entrega 3 estiver pronta.
+A denúncia de avaliação (Task 3, `20261231`) já está em produção desde a Entrega 2. O resto está na branch `e4/reputacao`, rebaseada sobre a main com a Entrega 3 (`12a14a6`):
+- reputação factual no banco: `20261230_reputacao_factual`, rollback e seção 1 do `teste_reputacao.sql`. A migration para com erro se faltarem as colunas da Entrega 3 (`reclamacao.idsolicitacao`, `aberta_por`, `status`, `quitado_em`, `solicitacao_aluguel.recebido_em`). Os nomes batem com a Entrega 3 aplicada;
+- selo de fatos no perfil público e no pedido pendente (AUT-233 a 236);
+- Termos `2026-12-v4` com as seções 9 "Reputação" e 10 "Avaliações e denúncias" (as seguintes passam a 11 a 14), Política 3.1 e 3.2, `20270101_termos_v4` com rollback, AUT-242 e DOCUMENTACAO 16. Os casos manuais são CT-065 a 067.
+
+Conferido depois do rebase:
+- as referências internas dos Termos seguem a numeração nova;
+- fora da página, só há referências às seções 6 e 7, que não mudaram;
+- a `20270101` usa a mesma trava de versão da `20261223` e só troca se a vigente for a v3 ou a v4;
+- o QASE tem 334 casos, sem duplicados.
+
+Para o dono validar: a base legal da reputação na Política 3.1, legítimo interesse (art. 7º, IX, da LGPD), foi escolhida na execução.
 
 As Tasks 4, 5 e 6 foram feitas em paralelo, cada uma numa branch própria (`feat/protecao-t4`, `-t5`, `-t6`) a partir de `ef9de65`, revisadas e depois mescladas aqui.
 
