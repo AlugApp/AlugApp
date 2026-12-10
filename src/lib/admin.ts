@@ -505,6 +505,38 @@ export async function decidirDenunciaAvaliacao(
   }
 }
 
+// ─── Restrição da conta por acordo descumprido (RF052) ───────────────────────
+
+/**
+ * Tira a restrição pela RPC auditada admin_remover_restricao. As dívidas da
+ * pessoa continuam abertas (quitáveis no Chat), mas as dívidas dispensadas na
+ * remoção não restringem de novo; um descumprimento novo restringe.
+ */
+export async function removerRestricao(
+  idusuario: number,
+  motivo: string
+): Promise<{ success: boolean; message: string }> {
+  const texto = motivo.trim();
+  if (!texto) {
+    return { success: false, message: 'Informe o motivo.' };
+  }
+
+  try {
+    const { error } = await supabase.rpc('admin_remover_restricao', {
+      p_idusuario: idusuario,
+      p_motivo: texto,
+    });
+
+    if (error) {
+      return { success: false, message: error.message || 'Não foi possível remover a restrição.' };
+    }
+
+    return { success: true, message: 'Restrição removida. A pessoa foi avisada.' };
+  } catch (err: any) {
+    return { success: false, message: err?.message || 'Não foi possível remover a restrição.' };
+  }
+}
+
 // ─── Gestão de Preços e Descontos ─────────────────────────────────────────────
 
 /**

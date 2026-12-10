@@ -173,4 +173,19 @@ describe('Envio das provas (RF050)', () => {
     // Prova extra: nada é obrigatório.
     expect(provasPendentes([], 'livre', 2, true)).toEqual([]);
   });
+
+  test('[AUT-245] provasPendentes na reclamação exige prova nova e ignora a já usada por outra reclamação', () => {
+    expect(provasPendentes([], 'reclamacao', 2, true)).toEqual(['foto', 'video']);
+    const usada = prova({ momento: 'reclamacao', tipo: 'foto', autor: 2, idreclamacao: 7 });
+    expect(provasPendentes([usada], 'reclamacao', 2, false)).toEqual(['foto']);
+    const livre = prova({ momento: 'reclamacao', tipo: 'foto', autor: 2, idreclamacao: null });
+    expect(provasPendentes([usada, livre], 'reclamacao', 2, false)).toEqual([]);
+    // Sem o campo (lista antiga) conta como livre.
+    expect(provasPendentes([prova({ momento: 'devolucao_reclamacao', tipo: 'foto', autor: 2 })], 'devolucao_reclamacao', 2, false)).toEqual([]);
+    expect(
+      provasPendentes([prova({ momento: 'devolucao_reclamacao', tipo: 'foto', autor: 2, idreclamacao: 3 })], 'devolucao_reclamacao', 2, false),
+    ).toEqual(['foto']);
+    // Nos momentos do aluguel, a ligação com reclamação não muda nada.
+    expect(provasPendentes([prova({ momento: 'entrega', tipo: 'foto', autor: 2, idreclamacao: 3 })], 'entrega', 2, false)).toEqual([]);
+  });
 });

@@ -41,6 +41,7 @@ import {
 } from "../lib/contrato";
 import { formatarReais } from "../lib/historico";
 import ModalContrato from "../components/ModalContrato";
+import { MENSAGEM_ANUNCIO_SEM_PEDIDOS, anuncioAceitaPedidos } from "../lib/restricao";
 
 interface DetalhesProps {
   id: number;
@@ -215,6 +216,8 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat, onOpenItem }: D
   const [ownerRating, setOwnerRating] = useState<number | null>(null);
   const [ownerRatingCount, setOwnerRatingCount] = useState(0);
   const [reservasAtivas, setReservasAtivas] = useState<ReservaAtiva[]>([]);
+  // Dono restrito por acordo descumprido (RF052): o anúncio fica no ar, sem receber pedidos.
+  const [aceitaPedidos, setAceitaPedidos] = useState(true);
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState<"info" | "indisponibilidade" | "regras">("info");
   const [showAluguel, setShowAluguel] = useState(false);
@@ -292,6 +295,7 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat, onOpenItem }: D
       } catch {
         setReservasAtivas([]);
       }
+      setAceitaPedidos(await anuncioAceitaPedidos(id));
 
       if (itemResult?.idlocador) {
         const { data: ownerResult } = await supabase
@@ -775,7 +779,7 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat, onOpenItem }: D
                         <span>Conversar</span>
                       </button>
                     )}
-                    {user?.id !== item.idlocador && item.disponivel !== false && !removido && !expirado && (
+                    {user?.id !== item.idlocador && item.disponivel !== false && !removido && !expirado && aceitaPedidos && (
                       <button
                         onClick={() => { setShowAluguel(true); setSendMsg(null); }}
                         disabled={semReposicao}
@@ -879,6 +883,10 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat, onOpenItem }: D
         ) : item.disponivel === false ? (
           <span className="text-sm text-red-500 font-semibold flex items-center gap-1.5">
             <XCircle className="w-5 h-5" /> Item indisponível
+          </span>
+        ) : !aceitaPedidos ? (
+          <span className="text-sm text-gray-600 font-semibold flex items-center gap-1.5 text-right max-w-[60%]">
+            <XCircle className="w-5 h-5 flex-shrink-0" /> {MENSAGEM_ANUNCIO_SEM_PEDIDOS}
           </span>
         ) : semReposicao ? (
           <div className="flex flex-col items-end gap-1">

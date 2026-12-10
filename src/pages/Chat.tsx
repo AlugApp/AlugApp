@@ -101,6 +101,19 @@ import Cabecalho from '../components/Cabecalho';
 import PerfilPublico from '../components/PerfilPublico';
 import { LIMITES_TEXTO } from '../lib/limites';
 import { validarImagem } from '../lib/validacoes';
+import ReclamacoesDoAluguel from '../components/reclamacao/ReclamacoesDoAluguel';
+import { MENSAGEM_DESISTENCIA_EM_ABERTO } from '../lib/reclamacoes';
+import FaixaContaRestrita from '../components/FaixaContaRestrita';
+import {
+  DETALHE_RESTRICAO_LOCADOR,
+  DETALHE_RESTRICAO_LOCATARIO,
+  MENSAGEM_CONTA_RESTRITA,
+  MENSAGEM_PEDIDO_NAO_ACEITAVEL,
+  MinhaRestricao,
+  buscarMinhaRestricao,
+  pedidoPodeSerAceito,
+} from '../lib/restricao';
+import { TIPOS_AVISO_RESTRICAO } from '../lib/preferenciasNotificacao';
 
 interface Solicitacao {
   idsolicitacao: number;
@@ -120,6 +133,9 @@ interface Solicitacao {
   foto_devolucao_url?: string | null;
   /** Hash do contrato aceito no pedido (RF049); nulo em pedido antigo, sem contrato. */
   hash_contrato_visto?: string | null;
+  /** Marcos gravados pelo servidor (contrato v3): entrega registrada e devolução informada. */
+  entrega_registrada_em?: string | null;
+  devolucao_informada_em?: string | null;
   item?: {
     nome: string;
     foto_url?: string;
@@ -280,6 +296,25 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
   } | null>(null);
   const [listaProvasDe, setListaProvasDe] = useState<number | null>(null);
   const [abrindoProvas, setAbrindoProvas] = useState<number | null>(null);
+  // Aluguéis com o estorno da desistência em aberto (lidos por ReclamacoesDoAluguel):
+  // a entrega e o recebimento não começam, para nenhuma prova ser gravada à toa.
+  const [desistenciaAberta, setDesistenciaAberta] = useState<ReadonlySet<number>>(() => new Set());
+  const marcarDesistencia = useCallback((id: number, aberta: boolean) => {
+    setDesistenciaAberta((atual) => {
+      if (atual.has(id) === aberta) return atual;
+      const nova = new Set(atual);
+      if (aberta) nova.add(id);
+      else nova.delete(id);
+      return nova;
+    });
+  }, []);
+  // Pedido de leitura nova das reclamações e estornos de um aluguel (refreshKey
+  // de ReclamacoesDoAluguel): estorno da desistência que falhou não muda o
+  // status do aluguel, então nada chega pela assinatura de solicitacao_aluguel.
+  const [releituras, setReleituras] = useState<Record<number, number>>({});
+  const relerReclamacoes = useCallback((id: number) => {
+    setReleituras((atual) => ({ ...atual, [id]: (atual[id] ?? 0) + 1 }));
+  }, []);
 
   // Canal Direto de Moderação (issue #96): separado das solicitações de aluguel
   const [canalModeracao, setCanalModeracao] = useState<CanalModeracao | null>(null);
@@ -299,11 +334,41 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
   const [menuConversa, setMenuConversa] = useState(false);
   // Perfil público (#200): tocar na foto ou no nome no topo da conversa.
   const [perfilAberto, setPerfilAberto] = useState<number | null>(null);
+  // Restrição por acordo descumprido (RF052): quem está restrito não aceita pedido.
+  const [restricao, setRestricao] = useState<MinhaRestricao | null>(null);
+  const contaRestrita = Boolean(restricao?.restrito);
+  // Relida a cada carga do Chat, ao voltar para o app, quando as reclamações de
+  // um aluguel são relidas e com os avisos de restrição aplicada ou removida.
+  // Os pedidos feitos juntos viram uma leitura só, e só a resposta da leitura
+  // mais recente vale (uma resposta atrasada não traz de volta a faixa).
+  const leituraRestricao = useRef(0);
+  const restricaoAgendada = useRef<number | null>(null);
+  const relerRestricao = useCallback(() => {
+    if (restricaoAgendada.current !== null) return;
+    restricaoAgendada.current = window.setTimeout(() => {
+      restricaoAgendada.current = null;
+      const esta = ++leituraRestricao.current;
+      buscarMinhaRestricao().then((r) => {
+        if (esta === leituraRestricao.current) setRestricao(r);
+      });
+    }, 0);
+  }, []);
+  useEffect(
+    () => () => {
+      if (restricaoAgendada.current !== null) window.clearTimeout(restricaoAgendada.current);
+      restricaoAgendada.current = null;
+      // Resposta que chegue depois de sair do Chat não grava nada.
+      leituraRestricao.current += 1;
+    },
+    []
+  );
 
   // ── Carregar todas as solicitações ─────────────────────────────────────────
   const load = useCallback(async (silent = false) => {
     if (!profile?.id) return;
     if (!silent) setLoading(true);
+    // Em paralelo e sem segurar a tela.
+    relerRestricao();
 
     const [solRes, convRes] = await Promise.all([
       supabase
@@ -430,7 +495,7 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
     setAvaliadasSet(avaliadas);
     setSolicitacoes(merged);
     setLoading(false);
-  }, [profile?.id]);
+  }, [profile?.id, relerRestricao]);
 
   useEffect(() => {
     load();
@@ -458,6 +523,39 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
       supabase.removeChannel(convChannel);
     };
   }, [profile?.id, load]);
+
+  // Avisos que não mudam o status do aluguel (RF051, RF052). Aviso de um
+  // aluguel (por exemplo, o estorno da desistência que falhou, avisado ao
+  // locador quando quem alugou desiste) relê as reclamações e os estornos dele;
+  // aviso de restrição aplicada ou removida relê a restrição. Ao voltar para o
+  // app, a restrição também é relida (as reclamações já se releem sozinhas).
+  useEffect(() => {
+    if (!profile?.id) return;
+    const meuId = profile.id;
+    const avisosChannel = supabase
+      .channel(`chat-avisos-${meuId}`)
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'notificacoes_app', filter: `idusuario=eq.${meuId}` },
+        (payload) => {
+          const aviso = payload.new as { idusuario?: number; idsolicitacao?: number | null; tipo?: string } | null;
+          if (!aviso || Number(aviso.idusuario) !== meuId) return;
+          if (aviso.tipo && TIPOS_AVISO_RESTRICAO.has(aviso.tipo)) relerRestricao();
+          if (aviso.idsolicitacao) relerReclamacoes(Number(aviso.idsolicitacao));
+        }
+      )
+      .subscribe();
+
+    const aoVoltar = () => {
+      if (document.visibilityState === 'visible') relerRestricao();
+    };
+    document.addEventListener('visibilitychange', aoVoltar);
+
+    return () => {
+      supabase.removeChannel(avisosChannel);
+      document.removeEventListener('visibilitychange', aoVoltar);
+    };
+  }, [profile?.id, relerRestricao, relerReclamacoes]);
 
   // Preferências das conversas (#199). A conversa apagada reaparece quando o
   // banco desliga "oculta" (mensagem, pedido ou conversa nova).
@@ -680,11 +778,10 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
     if (conversaFechada && abrirRascunhoCom === null) setRascunho(null);
   }, [conversaFechada]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Abre a conversa do aluguel escolhido na tela Histórico ("Abrir conversa").
-  useEffect(() => {
-    const alvo = Number(sessionStorage.getItem('open_chat_sol_id'));
-    if (!alvo || loading || !profile?.id) return;
-    sessionStorage.removeItem('open_chat_sol_id');
+  // Abre a conversa de um aluguel: o escolhido no Histórico ou em Criar
+  // Anúncio ("Abrir conversa", sessionStorage) e o do acordo da conta restrita.
+  const abrirAluguel = (alvo: number) => {
+    if (!profile?.id) return;
     const sol = solicitacoes.find((s) => s.idsolicitacao === alvo);
     if (!sol) return;
     const souLocador = sol.idlocador === profile.id;
@@ -693,6 +790,13 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
     if (!grupo) return;
     setActiveTab(souLocador ? 'pedidos' : 'requisicoes');
     openConversa(grupo);
+  };
+
+  useEffect(() => {
+    const alvo = Number(sessionStorage.getItem('open_chat_sol_id'));
+    if (!alvo || loading || !profile?.id) return;
+    sessionStorage.removeItem('open_chat_sol_id');
+    abrirAluguel(alvo);
   }, [loading, solicitacoes, pedidos, requisicoes, profile?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Apagar e silenciar (#199) ───────────────────────────────────────────────
@@ -789,6 +893,19 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
     setActionError(null);
 
     if (novoStatus === 'aguardando_pagamento') {
+      // Conta restrita (RF052): nem abre o contrato; o servidor também recusa.
+      if (contaRestrita) {
+        setActionError(MENSAGEM_CONTA_RESTRITA);
+        setResponding(null);
+        return;
+      }
+      // Quem pediu ficou restrito depois do pedido: o servidor recusa o aceite.
+      // Avisa antes de abrir o contrato, sem dizer o motivo.
+      if (!(await pedidoPodeSerAceito(id))) {
+        setActionError(MENSAGEM_PEDIDO_NAO_ACEITAVEL);
+        setResponding(null);
+        return;
+      }
       const contaAtual = await buscarMinhaContaRecebedor('mercadopago');
       setMinhaContaMp(contaAtual);
       if (!contaAtual.conectada) {
@@ -932,6 +1049,11 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
         return;
       }
       if (codigo === 'estorno_bloqueado_moderacao' || !refundErr.toLowerCase().includes('nenhum pagamento')) {
+        // O estorno que falhou pode ter virado um estorno automático em aberto
+        // sem mudar o status do aluguel: relê o Chat e os estornos deste
+        // aluguel, para a entrega e o recebimento não começarem.
+        await load(true);
+        relerReclamacoes(sol.idsolicitacao);
         setActionError(refundErr);
         setResponding(null);
         return;
@@ -1012,6 +1134,10 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
   const abrirRegistroEstado = async (mode: 'antes' | 'recebimento' | 'devolucao', sol: Solicitacao) => {
     const id = sol.idsolicitacao;
     if (abrindoProvas !== null) return;
+    if (mode !== 'devolucao' && desistenciaAberta.has(id)) {
+      setActionError(MENSAGEM_DESISTENCIA_EM_ABERTO);
+      return;
+    }
     const resumo = contratos[id];
     if (!sol.hash_contrato_visto || (resumo && !usaProvasNovas(resumo))) {
       openFotoModal(mode, id);
@@ -1432,6 +1558,7 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
               const provasNovas = usaProvasNovas(resumoContrato);
               const comVideo = provasNovas && Boolean(resumoContrato?.exige_video);
               const abrindoEste = abrindoProvas === sol.idsolicitacao;
+              const travadoDesistencia = desistenciaAberta.has(sol.idsolicitacao);
 
               return (
                 <div
@@ -1547,6 +1674,14 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
                   {!isTerminal && !sol.eh_moderacao && (
                     <div className="px-4 pb-4 space-y-2">
                       {/* PENDENTE */}
+                      {/* Conta restrita (RF052): o locador não aceita; o pedido de quem alugou fica parado. */}
+                      {sol.status === 'pendente' && contaRestrita && (
+                        <FaixaContaRestrita
+                          restricao={restricao}
+                          onAbrirAluguel={abrirAluguel}
+                          detalhe={isLocador ? DETALHE_RESTRICAO_LOCADOR : DETALHE_RESTRICAO_LOCATARIO}
+                        />
+                      )}
                       {sol.status === 'pendente' && isLocador && (
                         <div className="flex gap-2">
                           <button
@@ -1558,7 +1693,8 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
                           </button>
                           <button
                             onClick={() => handleResponder(sol, 'aguardando_pagamento')}
-                            disabled={isResponding}
+                            disabled={isResponding || contaRestrita}
+                            title={contaRestrita ? MENSAGEM_CONTA_RESTRITA : undefined}
                             className="flex-1 py-2 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-xl transition disabled:opacity-50"
                           >
                             {isResponding ? '...' : 'Aceitar'}
@@ -1737,9 +1873,14 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
                               ? `Pagamento confirmado! Antes da entrega, registre o estado do item com a câmera do app (foto${comVideo ? ' e vídeo' : ''}).`
                               : 'Pagamento confirmado! Registre o estado atual do item antes da entrega.'}
                           </p>
+                          {travadoDesistencia && (
+                            <p role="status" className="text-xs text-orange-800 bg-orange-50 py-2 px-3 rounded-lg">
+                              {MENSAGEM_DESISTENCIA_EM_ABERTO}
+                            </p>
+                          )}
                           <button
                             onClick={() => abrirRegistroEstado('antes', sol)}
-                            disabled={abrindoEste}
+                            disabled={abrindoEste || travadoDesistencia}
                             className="w-full py-2.5 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-xl transition flex items-center justify-center gap-2 disabled:opacity-50"
                           >
                             <Camera className="w-4 h-4" />{' '}
@@ -1812,16 +1953,21 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
                               ? `O locador registrou o estado do item. Ao receber, confirme o recebimento registrando o estado do item com a câmera do app (foto${comVideo ? ' e vídeo' : ''}).`
                               : 'O locador preparou o item. Confirme o recebimento com uma foto.'}
                           </p>
+                          {travadoDesistencia && (
+                            <p role="status" className="text-xs text-orange-800 bg-orange-50 py-2 px-3 rounded-lg">
+                              {MENSAGEM_DESISTENCIA_EM_ABERTO}
+                            </p>
+                          )}
                           <button
                             onClick={() => abrirRegistroEstado('recebimento', sol)}
-                            disabled={abrindoEste}
+                            disabled={abrindoEste || travadoDesistencia}
                             className="w-full py-2.5 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-xl transition flex items-center justify-center gap-2 disabled:opacity-50"
                           >
                             <Camera className="w-4 h-4" /> {abrindoEste ? 'Abrindo...' : 'Confirmar Recebimento'}
                           </button>
                           <p className="text-xs text-gray-500 text-center">
                             Se o item não for entregue, peça ao locador para cancelar. Nesta etapa o
-                            estorno é feito pelo locador ou pela equipe do AlugApp.
+                            estorno é feito pelo locador.
                           </p>
                         </div>
                       )}
@@ -1923,6 +2069,19 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
                         </div>
                       )}
                     </div>
+                  )}
+
+                  {/* Reclamação (RF051, contrato v3 ou maior) e estornos automáticos */}
+                  {!sol.eh_moderacao && profile?.id && (
+                    <ReclamacoesDoAluguel
+                      aluguel={sol}
+                      meuId={profile.id}
+                      onAtualizarAluguel={() => load(true)}
+                      onDesistenciaEmAberto={(aberta) => marcarDesistencia(sol.idsolicitacao, aberta)}
+                      refreshKey={releituras[sol.idsolicitacao] ?? 0}
+                      versaoContrato={contratos[sol.idsolicitacao]?.versao_numero ?? null}
+                      onRecarregar={relerRestricao}
+                    />
                   )}
 
                   {/* Avaliação pós-aluguel (M11) */}

@@ -32,4 +32,27 @@ describe('Helpers de notificações da plataforma', () => {
     expect(ehNotificacaoFinanceira('estorno_confirmado')).toBe(true);
     expect(ehNotificacaoFinanceira('solicitacao_nova')).toBe(false);
   });
+
+  // RF051/RF052/RF053 — todos os tipos que as migrations 20261223 a 20261228 gravam em notificacoes_app.
+  test('[AUT-229] todos os tipos novos da reclamação têm visual', () => {
+    const tipos = [
+      'reclamacao_aberta', 'reclamacao_proposta', 'reclamacao_acordo', 'reclamacao_sem_acordo',
+      'reclamacao_devolucao_registrada', 'reclamacao_devolucao_contestada', 'reclamacao_pausada',
+      'reclamacao_retomada', 'reclamacao_resolvida_mp', 'acordo_pagamento_pendente', 'acordo_cumprido',
+      'acordo_descumprido', 'por_fora_oferecido', 'por_fora_negado', 'restricao_aplicada', 'restricao_removida',
+      'pedido_locador_indisponivel', 'acordo_possivel_pagamento_em_dobro',
+      'estorno_automatico_falhou', 'recebimento_confirmado_automatico', 'aluguel_concluido_automatico',
+      'prazo_reclamacao_24h', 'prazo_reclamacao_vencido', 'confirmacao_automatica_24h', 'provas_serao_apagadas',
+    ];
+    tipos.forEach((tipo) => {
+      const v = NOTIFICACAO_VISUAL_CONFIG[tipo];
+      expect(v).toBeDefined();
+      expect(v.label).not.toBe('');
+      expect(v.badgeBg).toMatch(/^bg-/);
+      expect(v.badgeText).toMatch(/^text-/);
+      expect(v.dotColor).toMatch(/^bg-/);
+    });
+    expect(NOTIFICACAO_VISUAL_CONFIG.reclamacao_aberta.label).toBe('Reclamação');
+    expect(NOTIFICACAO_VISUAL_CONFIG.acordo_descumprido.toastType).toBe('warning');
+  });
 });

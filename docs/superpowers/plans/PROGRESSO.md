@@ -63,6 +63,10 @@ Pronta na integração, junto com a denúncia de avaliação da Entrega 4 (Task 
   - Banco: Termos e modelo só trocam se o vigente for anterior; cabeçalho avisa que rodar de novo só vale antes da Entrega 3; trava `for no key update` ao iniciar; o teste do bucket grava um arquivo de teste (desfeito) antes de conferir que ninguém o vê.
   - Denúncia: `for key share` + FK tratada ("Avaliação não encontrada."); `nota_copia` sem NOT NULL; a cópia guarda `idsolicitacao`; no Admin, o erro da decisão fica no modal com o motivo e a lista recarrega, e aparece aviso quando as denúncias não carregam (AUT-244).
 - Decisões:
+- Os avisos `restricao_aplicada` e `restricao_removida` não têm categoria: aparecem sempre, como os avisos de prazo.
+- Quem está restrito ainda grava o aceite do contrato, mas o pedido não muda de status. O aceite repetido é idempotente, então depois de quitar a pessoa aceita normalmente.
+- Os anúncios que já existem continuam editáveis, mas não recebem pedidos enquanto a conta estiver restrita. O Admin não remove a restrição da própria conta.
+- `20261229` parte da `v_fato_solicitacoes` de `20261125_mercadopago_pagamentos`. O dono confirmou em produção, em 09/12/2026, que ela filtra moderação e tem `aguardando_devolucao`.
   - O registro da prova não confere de novo a etapa nem o bloqueio da conta depois de iniciada. Um cancelamento ou banimento dentro dos 15 minutos só deixa uma prova a mais, sem mudar status nem completar etapa.
   - O job de 5 anos das denúncias decididas fica para uma migration **posterior a 20261231**, que redefine `job_apagar_registros_vencidos()` da Entrega 3, junto com o teste "decidida há 5 anos e 1 dia some no job".
 - Depois da 20261221, `teste_base_legal.sql` seção 1 falha de propósito (os Termos vigentes passam a ser v2).
@@ -72,6 +76,104 @@ Pronta na integração, junto com a denúncia de avaliação da Entrega 4 (Task 
   3. Edge Functions.
   4. Merge.
   5. Agendamentos.
+- **Publicada em 09/12/2026:**
+  - SQL aplicado.
+  - Testes: 97 linhas OK em `teste_provas.sql` e 33 em `teste_reputacao.sql` (seção 2).
+  - Edge Functions publicadas pelo painel, iguais ao commit 07ef67b:
+    - JWT ligado nas três do app;
+    - JWT desligado na `evidencias-manutencao`.
+  - Merge AlugApp/AlugApp#63 (f34f461), com a Vercel publicada; espelho CAMPUSCEUB/alugApp#231.
+  - Agendamentos entregues ao dono para rodar no SQL Editor.
+
+### Entrega 3 — Reclamação (estado em 10/12/2026)
+
+Integração nesta branch, por cherry-pick sobre a main com a Entrega 2:
+- Task 1 e Task 8: app da reclamação no Chat.
+- Tasks 2 a 5: banco (`20261223` a `20261226`).
+- Task 6: Edge Functions do dinheiro.
+- Task 9: dossiê (`20261228`).
+- Correção AUT-245: provas da reclamação são obrigatórias e só contam as ainda sem reclamação, como em `conferir_provas_reclamacao`.
+- Aviso `provas_serao_apagadas` às duas partes 30 dias antes da regra de 1 ano, prometido na Política da Entrega 2 (`privado.lembrar_prazos`, de hora em hora, uma vez por aluguel e parte).
+
+- Task 7: restrição (`20261227`, AUT-212/213).
+- Task 10: avisos (23 tipos), Admin em leitura, receita líquida e Termos v3 (`20261229`, AUT-228 a 232).
+- Checagens na integração completa: `tsc` OK, 76 suítes e 268 testes, pgcheck OK em todas as migrations, rollbacks e testes. Nas Edge Functions só ficam os 2 erros antigos de `mp.ts` e os do pdf-lib, cujos tipos não são baixados no verificador offline.
+
+Decisões:
+- A remoção da restrição pelo Admin marca as dívidas daquele momento como dispensadas (`restricao_dispensada_em`), sem comparar relógios. Um descumprimento novo restringe de novo.
+- Reembolso do aluguel no MP: só as reclamações do locatário viram `resolvida_no_mp`. A de dano do locador retoma com 72 h novas.
+- A limpeza de 5 anos das denúncias decididas ficou na `20261226`, com `to_regclass` e SQL dinâmico. Em produção a `20261231` já existe, e numa instalação nova a tabela é procurada só na hora do job.
+
+Limitações conhecidas (do agente do banco, a confirmar com o dono):
+1. Pagamento por fora sem resposta de quem recebe: o caso fica parado, com um aviso só. **Decisão do dono (09/12/2026): manter assim** (silêncio não confirma nem nega).
+2. Locador que nunca reconecta o Mercado Pago: a indenização nunca vira descumprida (`sem_consulta`).
+3. Chargeback final: a reclamação fica pausada.
+4. Indenização paga com valor diferente: continua na lista de vencidos.
+5. Disputa no pagamento da indenização: só gera alerta.
+6. Aluguel encerrado antes de `20261221`: `encerrado_em` nulo e fora da guarda automática. Sem efeito antes de 2031; corrigir com um preenchimento antes disso.
+7. Dívida em aberto com mais de 5 anos: o registro fica.
+
+Notas de aplicação:
+- Ordem: `20261223` → `20261229`.
+- O rollback da `20261225` recusa rodar com a `20261226` aplicada.
+- A guarda de 5 anos no teste só confere conectado como postgres (SQL Editor).
+- Depois da `20261223`, a seção 1 do `teste_provas.sql` mostra o contrato v3, como esperado.
+
+#### Revisões e correções (09 e 10/12/2026)
+
+Cinco revisões independentes, em duas voltas:
+- 1ª volta: banco do dinheiro, Edge Functions do dinheiro e restrição.
+- 2ª volta, sobre o resultado da 1ª: dinheiro; e restrição, app e testes.
+
+Os achados reais foram corrigidos nesta branch.
+
+Principais correções:
+- **Disputa no MP:** o `approved` que encerra a disputa era ignorado (mesma chave de idempotência da 1ª aprovação). Agora a disputa é reprocessada; isso também vale para aluguéis sem reclamação.
+- **Estorno em dobro:**
+  - `mp-estornar-pagamento` recusa (409) quando já existe estorno automático.
+  - O por fora confirmado na desistência cancela o pedido.
+  - Estorno feito fora do app quita a linha.
+  - Estorno ainda em processamento no MP não gera outro pedido.
+  - Pagamento em dobro possível (app e por fora) gera alerta e aviso às partes.
+- **Estados presos:**
+  - `aguardando_estorno` com reembolso total.
+  - Acordo de estorno com o pagamento já devolvido: o aceite é recusado, e a reclamação do locatário sem acordo vira `resolvida_no_mp`.
+  - Job do webhook parado em `processando` (ignorado depois de 2 h).
+  - Listas `LIMIT 20` com reserva (`processando_ate`, `for update skip locked`).
+  - Estorno indefinido por 24 h vira alerta `estorno_indefinido`.
+- **Desistência:** com estorno em aberto (pendente, falhou, recebimento negado ou descumprido sem quitação), o aluguel não segue e o Chat não começa entrega nem recebimento. Com recebimento negado, o locador pode tentar de novo ou informar outro por fora.
+- **Falhas:** erro de leitura do banco não é mais tratado como "locador sem MP". 408, 409, 429 e 5xx do MP são indefinidos. Descumprimento só 1 h depois do prazo, sem webhook na fila.
+- **Indenização:** grava o meio e a tarifa reais; alerta se o líquido ficar abaixo do acordado. A receita líquida (relatórios e painel) usa o valor recebido.
+- **Restrição:**
+  - A remoção pelo Admin dispensa as dívidas daquele momento (`restricao_dispensada_em`).
+  - O pedido de quem ficou restrito não é aceito.
+  - Quem está restrito não renova anúncio.
+  - Quem espera resposta é avisado (`pedido_locador_indisponivel`).
+  - O item retido na reclamação não aceita outro pedido.
+- **Textos:** contrato v3 (cláusulas 8, 11, 12 e 13), Termos 5 e 6 e avisos alinhados ao código antes de aplicar (o modelo v3 não muda depois de aplicado).
+
+Decisões tomadas por Claude, seguindo o spec (o dono pode rever):
+- Folga de 1 h também em `marcar_descumprido_server`.
+- `recebimento_negado` conta como em aberto na trava do aluguel. Na guarda de 5 anos, conta só por 5 anos a partir da negativa.
+
+Mudanças intencionais no fluxo que já está em produção (aluguéis v1/v2), para conferir no smoke test:
+- O Admin não estorna mais; a falha aparece só em `mp_alertas` (plano, Task 6).
+- Respostas novas de `mp-estornar-pagamento` (409 e 503, e o texto da conta desconectada).
+- `refunded` de pagamento duplicado não cancela mais o aluguel.
+- Renovação do token relê a credencial antes de marcar a conta como revogada.
+
+Limitações conhecidas novas (DOCUMENTACAO 15.7):
+- Corrida de segundos entre a conferência e um estorno manual no painel do MP.
+- Locador que revoga o OAuth e deve um estorno, se o token do AlugApp não ler o pagamento: depende do item de sandbox 6 da 15.6.
+- Formato da lista `refunds`: item de sandbox 7.
+
+Checagens finais (`ecdb12a`):
+- `tsc` OK.
+- 80 suítes e 280 testes.
+- pgcheck e corpos SQL OK nos 17 arquivos da Entrega 3.
+- Deno: só os 3 avisos antigos de `mp.ts` e os do pdf-lib.
+
+Jest da Entrega 3: AUT-203 a 232 e 243 a 257.
 
 ### Entrega 4 — reputação (Tasks 1 e 2)
 

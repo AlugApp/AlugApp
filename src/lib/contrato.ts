@@ -78,6 +78,9 @@ const MENSAGENS_DO_SERVIDOR = [
   'O contrato só pode ser aceito enquanto o pedido está pendente.',
   'Leia e aceite o contrato antes de aceitar o pedido.',
   'Não é permitido alterar o contrato aceito.',
+  // Restrição por acordo descumprido (20261227_restricao_conta.sql): na prévia e no pedido.
+  'Sua conta está restrita até você quitar um acordo. Veja no Chat.',
+  'Este anúncio não está recebendo pedidos no momento.',
 ];
 
 /** A mensagem pode vir com prefixo ou contexto junto; basta conter uma das conhecidas. */

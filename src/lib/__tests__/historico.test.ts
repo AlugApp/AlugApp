@@ -14,7 +14,9 @@ import {
   resumirPagamentos,
   situacaoPagamentoAluguel,
   traduzirMotivoPagamento,
+  STATUS_POR_FILTRO_ALUGUEL,
 } from '../historico';
+import { STATUS_ALUGUEL_ATIVOS_E_PENDENTES, STATUS_ALUGUEL_CONFIG } from '../aluguel';
 
 const aluguel = (id: number, extra: Partial<AluguelHistorico> = {}): AluguelHistorico => ({
   idsolicitacao: id,
@@ -113,5 +115,16 @@ describe('Histórico de aluguéis e pagamentos (RF024, RF039)', () => {
 
     expect(diasDoPeriodo('2026-12-01', '2026-12-03')).toBe(2);
     expect(diasDoPeriodo('2026-12-01', '2026-12-01')).toBe(1);
+  });
+
+  // RF051 — reclamação: o aluguel continua em andamento enquanto ela não acaba.
+  test('[AUT-231] histórico mostra "Em reclamação" entre os aluguéis em andamento', () => {
+    const lista = [aluguel(1, { status: 'em_reclamacao' }), aluguel(2, { status: 'concluido' })];
+    expect(STATUS_POR_FILTRO_ALUGUEL.andamento).toContain('em_reclamacao');
+    expect(filtrarAlugueis(lista, 'andamento').map((s) => s.idsolicitacao)).toEqual([1]);
+    expect(contarPorFiltroAluguel(lista)).toEqual({ todos: 2, pendentes: 0, andamento: 1, concluidos: 1, encerrados: 0 });
+    expect(STATUS_ALUGUEL_CONFIG.em_reclamacao.label).toBe('Em reclamação');
+    // Conta como aluguel em aberto: o anúncio e a conversa não podem ser apagados.
+    expect(STATUS_ALUGUEL_ATIVOS_E_PENDENTES).toContain('em_reclamacao');
   });
 });

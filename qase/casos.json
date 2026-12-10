@@ -1208,6 +1208,157 @@
               "expected_result": "A câmera abre e a foto pode ser registrada"
             }
           ]
+        },
+        {
+          "key": "CT-061",
+          "title": "Locador reclama de dano e locatário aceita e paga",
+          "rf": [
+            "RF051"
+          ],
+          "severity": "critical",
+          "priority": "high",
+          "type": "functional",
+          "behavior": "positive",
+          "tags": [
+            "alfa"
+          ],
+          "preconditions": "Migrations 20261223 a 20261229 aplicadas, Edge Functions da Entrega 3 publicadas e site novo no ar. Duas contas de teste, locador e locatário, com os Termos 2026-12-v3 aceitos; o locador com a conta Mercado Pago vinculada. Aluguel com contrato v3, valor de reposição R$ 200,00, recebido pelo locatário e com a devolução informada há menos de 48 horas.",
+          "steps": [
+            {
+              "action": "Como locador, abrir o aluguel no Chat e tocar em \"Reclamar\"",
+              "expected_result": "Aparecem os motivos da janela (dano e não devolvido; atraso só se a devolução veio depois do último dia) e o teto de cada um"
+            },
+            {
+              "action": "Escolher dano, propor R$ 80,00 sem registrar prova",
+              "expected_result": "O botão \"Abrir reclamação\" fica desabilitado até registrar a foto (e o vídeo, se o anúncio pede)"
+            },
+            {
+              "action": "Registrar a foto do dano e tocar em \"Abrir reclamação\"",
+              "expected_result": "O aluguel passa a \"Em reclamação\"; o locatário recebe o aviso da reclamação com a proposta e o prazo de 72 horas"
+            },
+            {
+              "action": "Como locatário, abrir o cartão da reclamação e tocar em \"Aceitar\"",
+              "expected_result": "O cartão mostra \"Acordo: aguardando pagamento\" e, só para o locatário, o botão de pagar com o prazo de 72 horas"
+            },
+            {
+              "action": "Tocar em \"Pagar pelo Mercado Pago\" e pagar no checkout",
+              "expected_result": "O checkout mostra R$ 80,00 mais a tarifa do meio de pagamento; depois da aprovação, o cartão mostra \"Acordo cumprido\", as duas partes recebem o aviso e o aluguel é concluído"
+            },
+            {
+              "action": "Como locador, abrir o Dashboard",
+              "expected_result": "A receita do aluguel soma os R$ 80,00 da indenização"
+            }
+          ]
+        },
+        {
+          "key": "CT-062",
+          "title": "Locatário recebe com problema e locador recusa (dossiê)",
+          "rf": [
+            "RF051",
+            "RF053"
+          ],
+          "severity": "critical",
+          "priority": "high",
+          "type": "functional",
+          "behavior": "negative",
+          "tags": [
+            "alfa"
+          ],
+          "preconditions": "Migrations 20261223 a 20261229 aplicadas, Edge Functions da Entrega 3 publicadas e site novo no ar. Duas contas de teste, locador e locatário, com os Termos 2026-12-v3 aceitos; o locador com a conta Mercado Pago vinculada. Aluguel com contrato v3 e valor de R$ 120,00, com a entrega registrada pelo locador e o recebimento ainda não confirmado.",
+          "steps": [
+            {
+              "action": "Como locatário, tocar em \"Recebi com problema\", escolher \"não funciona\", registrar a foto e propor R$ 120,01",
+              "expected_result": "Aparece a mensagem de valor acima do teto (o teto é o valor do aluguel, R$ 120,00) e a reclamação não é aberta"
+            },
+            {
+              "action": "Propor R$ 60,00 e tocar em \"Abrir reclamação\"",
+              "expected_result": "O aluguel passa a \"Em reclamação\"; o locador recebe o aviso"
+            },
+            {
+              "action": "Como locador, tocar em \"Recusar\" e confirmar",
+              "expected_result": "O cartão mostra \"Sem acordo\" para as duas partes, sem nenhum estorno, e o aluguel é concluído"
+            },
+            {
+              "action": "Como locatário, tocar em \"Baixar dossiê\"",
+              "expected_result": "Aparece \"Gerando o dossiê...\" e o PDF é baixado com: identificação das partes com o CPF parcialmente oculto, contrato e datas dos aceites (sem IP), linha do tempo, provas, propostas e respostas e as mensagens do Chat"
+            },
+            {
+              "action": "Repetir no lado do locador",
+              "expected_result": "O locador também baixa o dossiê"
+            }
+          ]
+        },
+        {
+          "key": "CT-063",
+          "title": "Acordo não pago gera restrição e quitação tira",
+          "rf": [
+            "RF051",
+            "RF052"
+          ],
+          "severity": "critical",
+          "priority": "high",
+          "type": "functional",
+          "behavior": "negative",
+          "tags": [
+            "alfa"
+          ],
+          "preconditions": "Migrations 20261223 a 20261229 aplicadas, Edge Functions da Entrega 3 publicadas e site novo no ar. Duas contas de teste, locador e locatário, com os Termos 2026-12-v3 aceitos; o locador com a conta Mercado Pago vinculada. Reclamação do locador com acordo aceito pelo locatário e o prazo de 72 horas para pagar vencido sem pagamento (agendamentos acordos-executar ativos).",
+          "steps": [
+            {
+              "action": "Esperar a próxima execução de acordos-executar-vencidos (a cada 30 minutos)",
+              "expected_result": "O cartão mostra \"Acordo não cumprido\"; o locatário recebe o aviso de acordo descumprido e o de conta restrita"
+            },
+            {
+              "action": "Como locatário, tentar pedir um aluguel e criar um anúncio",
+              "expected_result": "As duas ações são recusadas com o aviso da restrição; o Chat continua funcionando"
+            },
+            {
+              "action": "Como outro usuário, tentar pedir um item anunciado pelo locatário restrito",
+              "expected_result": "O anúncio não aceita pedidos"
+            },
+            {
+              "action": "Como locatário, tocar em \"Quitar agora\" e pagar no Mercado Pago",
+              "expected_result": "Depois da aprovação, o cartão mostra \"Acordo cumprido\", a restrição sai sozinha e o locatário recebe o aviso de restrição removida"
+            },
+            {
+              "action": "Tentar pedir um aluguel de novo",
+              "expected_result": "O pedido é aceito normalmente"
+            }
+          ]
+        },
+        {
+          "key": "CT-064",
+          "title": "Desistência com estorno que falha: locador paga por fora",
+          "rf": [
+            "RF051",
+            "RF052"
+          ],
+          "severity": "critical",
+          "priority": "high",
+          "type": "functional",
+          "behavior": "negative",
+          "tags": [
+            "alfa"
+          ],
+          "preconditions": "Migrations 20261223 a 20261229 aplicadas, Edge Functions da Entrega 3 publicadas e site novo no ar. Duas contas de teste, locador e locatário, com os Termos 2026-12-v3 aceitos; o locador com a conta Mercado Pago vinculada. Aluguel pago com contrato v3, sem entrega registrada, e o estorno ao locatário falhando no Mercado Pago (por exemplo, conta do locador sem saldo).",
+          "steps": [
+            {
+              "action": "Como locatário, desistir do aluguel antes da entrega",
+              "expected_result": "O estorno total é pedido; ao falhar, o locador recebe o aviso de estorno automático que falhou, com o prazo de 72 horas"
+            },
+            {
+              "action": "Como locador, abrir o cartão do estorno",
+              "expected_result": "Mostra \"O estorno falhou\", \"Tentar de novo\" e \"Paguei por fora\", com o prazo"
+            },
+            {
+              "action": "Devolver o valor por Pix ao locatário e tocar em \"Paguei por fora\"",
+              "expected_result": "O locatário recebe o aviso e vê \"Recebi\" e \"Não recebi\""
+            },
+            {
+              "action": "Como locatário, tocar em \"Recebi\"",
+              "expected_result": "O cartão mostra \"Devolvido por fora\"; nenhuma restrição é aplicada ao locador"
+            }
+          ]
         }
       ]
     },
@@ -3294,6 +3445,24 @@
           "file": "src/lib/__tests__/pagamentos.test.ts"
         },
         {
+          "key": "AUT-247",
+          "title": "estorno já registrado: mostra o texto do servidor e, sem ele, \"O estorno deste pagamento já está registrado\"",
+          "rf": [
+            "RF039"
+          ],
+          "file": "src/lib/__tests__/estornoPagamento.test.ts",
+          "behavior": "negative"
+        },
+        {
+          "key": "AUT-248",
+          "title": "503 sem texto do servidor mostra \"Não foi possível consultar agora\"; nenhum erro sai com a mensagem genérica em inglês",
+          "rf": [
+            "RF039"
+          ],
+          "file": "src/lib/__tests__/estornoPagamento.test.ts",
+          "behavior": "negative"
+        },
+        {
           "key": "AUT-181",
           "title": "usa a taxa lida das tarifas: se muda por meio de pagamento, mostra a maior e o mínimo que o locador recebe",
           "rf": [
@@ -3400,6 +3569,14 @@
           "file": "src/lib/__tests__/evidencias.test.ts"
         },
         {
+          "key": "AUT-245",
+          "title": "provasPendentes na reclamação exige prova nova e ignora a já usada por outra reclamação",
+          "rf": [
+            "RF050"
+          ],
+          "file": "src/lib/__tests__/evidencias.test.ts"
+        },
+        {
           "key": "AUT-194",
           "title": "permissão negada mostra a mensagem e não captura",
           "rf": [
@@ -3434,6 +3611,88 @@
           "file": "src/components/__tests__/RegistroProvas.test.tsx"
         },
         {
+          "key": "AUT-249",
+          "title": "com o estorno da desistência em aberto, a entrega e o recebimento não começam (aviso, botão desabilitado, nada gravado)",
+          "rf": [
+            "RF051",
+            "RF052"
+          ],
+          "file": "src/pages/__tests__/ChatProvas.test.tsx",
+          "behavior": "negative"
+        },
+        {
+          "key": "AUT-251",
+          "title": "o estorno da desistência falha: quem cancelou e a outra parte veem o estorno em aberto e a entrega e o recebimento não começam",
+          "rf": [
+            "RF051",
+            "RF052"
+          ],
+          "file": "src/pages/__tests__/ChatEstornoDesistencia.test.tsx",
+          "behavior": "negative"
+        },
+        {
+          "key": "AUT-252",
+          "title": "no status aprovado, o erro de leitura dos estornos aparece pela versão do contrato do aluguel, sem travar a tela",
+          "rf": [
+            "RF051",
+            "RF052"
+          ],
+          "file": "src/components/__tests__/ReclamacoesDoAluguel.test.tsx",
+          "behavior": "negative"
+        },
+        {
+          "key": "AUT-253",
+          "title": "a faixa \"Conta restrita\" e o Aceitar acompanham a restrição com o Chat aberto (avisos, volta ao app e releitura das reclamações)",
+          "rf": [
+            "RF052"
+          ],
+          "file": "src/pages/__tests__/ChatRestricao.test.tsx"
+        },
+        {
+          "key": "AUT-254",
+          "title": "conta restrita: o locador vê a faixa e o Aceitar desabilitado; quem pediu vê a faixa no pedido parado",
+          "rf": [
+            "RF052"
+          ],
+          "file": "src/pages/__tests__/ChatRestricao.test.tsx",
+          "behavior": "negative"
+        },
+        {
+          "key": "AUT-255",
+          "title": "quem pediu ficou restrito (pedidoPodeSerAceito = false): o Chat avisa antes de abrir o contrato e não aceita",
+          "rf": [
+            "RF052"
+          ],
+          "file": "src/pages/__tests__/ChatRestricao.test.tsx",
+          "behavior": "negative"
+        },
+        {
+          "key": "AUT-256",
+          "title": "por fora negado: no acordo ou estorno descumprido quem paga informa de novo; cada \"Não recebi\" diz o que acontece",
+          "rf": [
+            "RF051",
+            "RF052"
+          ],
+          "file": "src/components/__tests__/CartaoReclamacao.test.tsx"
+        },
+        {
+          "key": "AUT-257",
+          "title": "estorno ainda em processamento no Mercado Pago não gera outro pedido; status do estorno criado decide feito, recusado ou indefinido",
+          "rf": [
+            "RF051"
+          ],
+          "file": "src/lib/__tests__/acordoRegras.test.ts"
+        },
+        {
+          "key": "AUT-250",
+          "title": "indenização recebida é o valor pago menos a tarifa real; sem a tarifa, o acordado",
+          "rf": [
+            "RF031",
+            "RF051"
+          ],
+          "file": "src/lib/__tests__/dashboard.test.ts"
+        },
+        {
           "key": "AUT-198",
           "title": "lista provas com momento, impressão digital curta, horário do servidor e carimbo",
           "rf": [
@@ -3443,7 +3702,7 @@
         },
         {
           "key": "AUT-199",
-          "title": "VERSAO_TERMOS é '2026-12-v2' e quem aceitou a v1 aceita de novo",
+          "title": "VERSAO_TERMOS é posterior à '2026-12-v1' e quem aceitou a v1 aceita de novo",
           "rf": [
             "RF047"
           ],
@@ -3497,6 +3756,267 @@
             "RF055"
           ],
           "file": "src/lib/__tests__/admin.test.ts"
+        },
+        {
+          "key": "AUT-203",
+          "title": "locatário vê \"não funciona\" no recebimento e \"não entregue\" a partir do início",
+          "rf": [
+            "RF051"
+          ],
+          "file": "src/lib/__tests__/reclamacaoRegras.test.ts"
+        },
+        {
+          "key": "AUT-204",
+          "title": "locador vê dano, atraso e não devolvido nas 48 h da devolução informada",
+          "rf": [
+            "RF051"
+          ],
+          "file": "src/lib/__tests__/reclamacaoRegras.test.ts"
+        },
+        {
+          "key": "AUT-205",
+          "title": "não devolvido sem devolução informada só a partir de 7 dias após o fim",
+          "rf": [
+            "RF051"
+          ],
+          "file": "src/lib/__tests__/reclamacaoRegras.test.ts",
+          "behavior": "negative"
+        },
+        {
+          "key": "AUT-206",
+          "title": "teto do locador soma reposição (dano/não devolvido) e atraso; do locatário é o aluguel",
+          "rf": [
+            "RF051"
+          ],
+          "file": "src/lib/__tests__/reclamacaoRegras.test.ts"
+        },
+        {
+          "key": "AUT-207",
+          "title": "valida valor da proposta",
+          "rf": [
+            "RF051"
+          ],
+          "file": "src/lib/__tests__/reclamacaoRegras.test.ts",
+          "behavior": "negative"
+        },
+        {
+          "key": "AUT-208",
+          "title": "prova obrigatória e rodadas",
+          "rf": [
+            "RF051"
+          ],
+          "file": "src/lib/__tests__/reclamacaoRegras.test.ts"
+        },
+        {
+          "key": "AUT-209",
+          "title": "reconhece referência de indenização",
+          "rf": [
+            "RF051"
+          ],
+          "file": "src/lib/__tests__/acordoRegras.test.ts"
+        },
+        {
+          "key": "AUT-210",
+          "title": "erro técnico de estorno e confirmação no MP",
+          "rf": [
+            "RF051",
+            "RF052"
+          ],
+          "file": "src/lib/__tests__/acordoRegras.test.ts"
+        },
+        {
+          "key": "AUT-211",
+          "title": "acordo vencido só é descumprido sem pagamento no MP",
+          "rf": [
+            "RF051",
+            "RF052"
+          ],
+          "file": "src/lib/__tests__/acordoRegras.test.ts"
+        },
+        {
+          "key": "AUT-212",
+          "title": "lê a restrição e se o anúncio aceita pedidos pelas RPCs",
+          "rf": [
+            "RF052"
+          ],
+          "file": "src/lib/__tests__/restricao.test.ts"
+        },
+        {
+          "key": "AUT-213",
+          "title": "removerRestricao exige motivo",
+          "rf": [
+            "RF052"
+          ],
+          "file": "src/lib/__tests__/admin.test.ts"
+        },
+        {
+          "key": "AUT-214",
+          "title": "abrirReclamacao envia motivos, valor em centavos e provas para abrir_reclamacao",
+          "rf": [
+            "RF051"
+          ],
+          "file": "src/lib/__tests__/reclamacoes.test.ts"
+        },
+        {
+          "key": "AUT-215",
+          "title": "pagarIndenizacao devolve o link do checkout ou indica pagamento por fora",
+          "rf": [
+            "RF051"
+          ],
+          "file": "src/lib/__tests__/reclamacoes.test.ts"
+        },
+        {
+          "key": "AUT-216",
+          "title": "só oferece os motivos da janela e mostra o teto",
+          "rf": [
+            "RF051"
+          ],
+          "file": "src/components/__tests__/ModalAbrirReclamacao.test.tsx"
+        },
+        {
+          "key": "AUT-217",
+          "title": "exige prova em dano/não funciona antes de habilitar \"Abrir reclamação\"",
+          "rf": [
+            "RF051"
+          ],
+          "file": "src/components/__tests__/ModalAbrirReclamacao.test.tsx",
+          "behavior": "negative"
+        },
+        {
+          "key": "AUT-218",
+          "title": "bloqueia valor acima do teto com a mensagem exata",
+          "rf": [
+            "RF051"
+          ],
+          "file": "src/components/__tests__/ModalAbrirReclamacao.test.tsx",
+          "behavior": "negative"
+        },
+        {
+          "key": "AUT-219",
+          "title": "quem recebe a proposta vê Aceitar, Contrapropor e Recusar; na 3ª rodada não vê Contrapropor",
+          "rf": [
+            "RF051"
+          ],
+          "file": "src/components/__tests__/CartaoReclamacao.test.tsx"
+        },
+        {
+          "key": "AUT-220",
+          "title": "acordo em que o locatário paga mostra \"Pagar R$ X\" só para o locatário, com o prazo",
+          "rf": [
+            "RF051"
+          ],
+          "file": "src/components/__tests__/CartaoReclamacao.test.tsx"
+        },
+        {
+          "key": "AUT-221",
+          "title": "com por fora disponível, quem paga vê \"Paguei por fora\" e quem recebe vê \"Recebi\" e \"Não recebi\"",
+          "rf": [
+            "RF051"
+          ],
+          "file": "src/components/__tests__/CartaoReclamacao.test.tsx"
+        },
+        {
+          "key": "AUT-222",
+          "title": "sem acordo mostra \"Baixar dossiê\" para as duas partes",
+          "rf": [
+            "RF051",
+            "RF053"
+          ],
+          "file": "src/components/__tests__/CartaoReclamacao.test.tsx"
+        },
+        {
+          "key": "AUT-223",
+          "title": "reclamação pausada mostra \"Pausada: há uma disputa no Mercado Pago\" e nenhuma ação",
+          "rf": [
+            "RF051"
+          ],
+          "file": "src/components/__tests__/CartaoReclamacao.test.tsx"
+        },
+        {
+          "key": "AUT-224",
+          "title": "acordo descumprido mostra \"Quitar agora\" a quem deve; estorno automático que falhou mostra \"Tentar de novo\" e \"Paguei por fora\" ao locador",
+          "rf": [
+            "RF051",
+            "RF052"
+          ],
+          "file": "src/components/__tests__/CartaoReclamacao.test.tsx"
+        },
+        {
+          "key": "AUT-246",
+          "title": "desistência com o recebimento do por fora negado avisa que o aluguel não segue e o locador vê \"Tentar de novo\" e \"Paguei por fora\"; o locatário não vê ações",
+          "rf": [
+            "RF051",
+            "RF052"
+          ],
+          "file": "src/components/__tests__/CartaoReclamacao.test.tsx"
+        },
+        {
+          "key": "AUT-225",
+          "title": "dossiê tem as 8 seções na ordem e repete o texto do que as provas provam (o texto do Edge é o mesmo de src/lib/evidencias)",
+          "rf": [
+            "RF053"
+          ],
+          "file": "src/lib/__tests__/dossieSecoes.test.ts"
+        },
+        {
+          "key": "AUT-226",
+          "title": "provas aparecem com momento, impressão digital completa, horário do servidor e carimbo",
+          "rf": [
+            "RF053"
+          ],
+          "file": "src/lib/__tests__/dossieSecoes.test.ts"
+        },
+        {
+          "key": "AUT-227",
+          "title": "texto passa por normalização para a fonte do PDF",
+          "rf": [
+            "RF053"
+          ],
+          "file": "src/lib/__tests__/dossieSecoes.test.ts"
+        },
+        {
+          "key": "AUT-228",
+          "title": "avisos de prazo não têm categoria e sempre aparecem",
+          "rf": [
+            "RF046",
+            "RF051"
+          ],
+          "file": "src/lib/__tests__/preferenciasNotificacao.test.ts"
+        },
+        {
+          "key": "AUT-229",
+          "title": "todos os tipos novos da reclamação têm visual",
+          "rf": [
+            "RF030",
+            "RF051"
+          ],
+          "file": "src/lib/__tests__/notificacoes.test.ts"
+        },
+        {
+          "key": "AUT-230",
+          "title": "receita líquida desconta estorno e soma indenização",
+          "rf": [
+            "RF031",
+            "RF051"
+          ],
+          "file": "src/lib/__tests__/dashboard.test.ts"
+        },
+        {
+          "key": "AUT-231",
+          "title": "histórico mostra \"Em reclamação\" entre os aluguéis em andamento",
+          "rf": [
+            "RF039",
+            "RF051"
+          ],
+          "file": "src/lib/__tests__/historico.test.ts"
+        },
+        {
+          "key": "AUT-232",
+          "title": "VERSAO_TERMOS é '2026-12-v3' e quem aceitou a v2 aceita de novo",
+          "rf": [
+            "RF047"
+          ],
+          "file": "src/lib/__tests__/termos.test.ts"
         }
       ]
     }

@@ -1,4 +1,5 @@
 import { createClient, SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.57.4";
+import { ehReferenciaIndenizacao } from "./acordo_regras.ts";
 
 export const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -308,7 +309,37 @@ export function resolveSafeOAuthReturnBase(requestedOrigin?: unknown): string {
   return base;
 }
 
-/** Obtém e renova automaticamente (via refresh_token) o token OAuth do locador no Vault. */
+type CredencialLocador = {
+  external_account_id: string;
+  access_token: string | null;
+  refresh_token: string | null;
+  token_expira_em: string | null;
+  status: string;
+};
+
+/** Lê a credencial do locador no Vault. `erro`: o banco não respondeu (não é "sem conta"). */
+async function lerCredencialLocador(
+  supabase: SupabaseClient,
+  idLocador: number,
+): Promise<{ erro: boolean; cred: CredencialLocador | null }> {
+  const { data: rows, error } = await supabase.rpc("mp_obter_credencial_recebedor_server", {
+    p_idusuario: idLocador,
+    p_gateway: "mercadopago",
+  });
+  if (error) {
+    console.error("obterAccessTokenLocador: leitura da credencial falhou", error.code);
+    return { erro: true, cred: null };
+  }
+  if (!Array.isArray(rows) || rows.length === 0) return { erro: false, cred: null };
+  return { erro: false, cred: rows[0] as CredencialLocador };
+}
+
+/**
+ * Obtém e renova automaticamente (via refresh_token) o token OAuth do locador no Vault.
+ * `motivo` quando não há token: `locador_sem_mp`, `token_revogado`, `token_expirado`
+ * (sem conta), `falha_refresh_oauth` (renovação falhou) ou `erro_leitura` (o banco não
+ * respondeu; quem chama trata como indefinido). Ver `classificarFalhaConta`.
+ */
 export async function obterAccessTokenLocador(
   supabase: SupabaseClient,
   idLocador: number,
@@ -318,22 +349,16 @@ export async function obterAccessTokenLocador(
   externalAccountId?: string;
   motivo?: string;
 }> {
-  const { data: rows, error } = await supabase.rpc("mp_obter_credencial_recebedor_server", {
-    p_idusuario: idLocador,
-    p_gateway: "mercadopago",
-  });
-
-  if (error || !Array.isArray(rows) || rows.length === 0) {
+  const lida = await lerCredencialLocador(supabase, idLocador);
+  if (lida.erro) {
+    // Erro ao ler o banco não é "locador sem conta": quem chama não libera o "por fora"
+    // nem registra falha (motivo erro_leitura); tenta de novo depois.
+    return { ok: false, motivo: "erro_leitura" };
+  }
+  const cred = lida.cred;
+  if (!cred) {
     return { ok: false, motivo: "locador_sem_mp" };
   }
-
-  const cred = rows[0] as {
-    external_account_id: string;
-    access_token: string | null;
-    refresh_token: string | null;
-    token_expira_em: string | null;
-    status: string;
-  };
 
   if (cred.status !== "ativa" || !cred.access_token) {
     return { ok: false, motivo: cred.status === "revogada" ? "token_revogado" : "locador_sem_mp" };
@@ -358,23 +383,46 @@ export async function obterAccessTokenLocador(
       : { ok: false, motivo: "token_expirado" };
   }
 
-  const refreshRes = await fetchWithTimeout(
-    "https://api.mercadopago.com/oauth/token",
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        client_id: clientId,
-        client_secret: clientSecret,
-        grant_type: "refresh_token",
-        refresh_token: cred.refresh_token,
-      }),
-    },
-    6000,
-  );
+  let refreshRes: Response;
+  try {
+    refreshRes = await fetchWithTimeout(
+      "https://api.mercadopago.com/oauth/token",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          client_id: clientId,
+          client_secret: clientSecret,
+          grant_type: "refresh_token",
+          refresh_token: cred.refresh_token,
+        }),
+      },
+      6000,
+    );
+  } catch {
+    // Sem resposta do Mercado Pago: segue com o token atual enquanto ele vale.
+    return expiraMs > Date.now()
+      ? { ok: true, accessToken: cred.access_token, externalAccountId: cred.external_account_id }
+      : { ok: false, motivo: "falha_refresh_oauth" };
+  }
 
   if (!refreshRes.ok) {
     if (refreshRes.status === 400 || refreshRes.status === 401) {
+      // Antes de marcar a conta como revogada, relê a credencial: outra execução pode
+      // ter renovado o token ao mesmo tempo (o refresh_token antigo deixa de valer) ou
+      // o locador pode ter reconectado a conta.
+      const relida = await lerCredencialLocador(supabase, idLocador);
+      if (relida.erro) return { ok: false, motivo: "erro_leitura" };
+      const atual = relida.cred;
+      if (!atual || atual.status !== "ativa" || !atual.access_token) {
+        return { ok: false, motivo: atual?.status === "revogada" ? "token_revogado" : "locador_sem_mp" };
+      }
+      if (atual.access_token !== cred.access_token || atual.refresh_token !== cred.refresh_token) {
+        const atualExpiraMs = atual.token_expira_em ? new Date(atual.token_expira_em).getTime() : Infinity;
+        return atualExpiraMs > Date.now()
+          ? { ok: true, accessToken: atual.access_token, externalAccountId: atual.external_account_id }
+          : { ok: false, motivo: "falha_refresh_oauth" };
+      }
       await supabase.rpc("mp_marcar_status_recebedor_server", {
         p_idusuario: idLocador,
         p_gateway: "mercadopago",
@@ -463,6 +511,34 @@ export async function processPaymentViaRpc(
   mpPayment: Record<string, unknown>,
 ) {
   const amountCents = decimalToCents(mpPayment.transaction_amount ?? 0);
+  const externalReference = String(mpPayment.external_reference ?? "");
+
+  // Indenização de acordo (external_reference 'ind-<idreclamacao>'): RPC própria. O valor
+  // enviado é o total pago (acordo + tarifa do meio), o mesmo gravado em
+  // reclamacao_pagamento.valor_centavos por mp-criar-pagamento-indenizacao. O meio pago e a
+  // tarifa real do Mercado Pago (fee_details; sem taxa do AlugApp, marketplace_fee = 0) vão
+  // junto: o checkout de Pix aceita o saldo da conta, cuja tarifa pode ser outra, e o banco
+  // avisa o administrador quando o locador recebe menos que o acordado. O caminho do
+  // pagamento do aluguel, abaixo, não muda.
+  if (ehReferenciaIndenizacao(externalReference)) {
+    const { taxaGatewayRealCentavos } = extractFeeDetailsCentavos(mpPayment);
+    return await supabase.rpc("mp_processar_indenizacao_server", {
+      p_external_reference: externalReference,
+      p_mp_payment_id: String(mpPayment.id ?? ""),
+      p_mp_status: String(mpPayment.status ?? ""),
+      p_amount_centavos: amountCents,
+      p_currency_id: String(mpPayment.currency_id ?? "BRL"),
+      p_live_mode: Boolean(mpPayment.live_mode),
+      p_metodo_pagamento: mpPayment.payment_method_id
+        ? String(mpPayment.payment_method_id)
+        : null,
+      p_tipo_pagamento: mpPayment.payment_type_id
+        ? String(mpPayment.payment_type_id)
+        : null,
+      p_taxa_gateway_real_centavos: taxaGatewayRealCentavos,
+    });
+  }
+
   const refundedCents = decimalToCents(mpPayment.transaction_amount_refunded ?? 0);
   const pagoEm =
     typeof mpPayment.date_approved === "string" ? mpPayment.date_approved : null;
@@ -478,7 +554,7 @@ export async function processPaymentViaRpc(
   } = extractFeeDetailsCentavos(mpPayment);
 
   return await supabase.rpc("mp_processar_pagamento_server", {
-    p_external_reference: String(mpPayment.external_reference ?? ""),
+    p_external_reference: externalReference,
     p_mp_payment_id: String(mpPayment.id ?? ""),
     p_mp_status: String(mpPayment.status ?? ""),
     p_status_detail: mpPayment.status_detail ? String(mpPayment.status_detail) : null,

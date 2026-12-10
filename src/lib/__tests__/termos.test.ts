@@ -34,10 +34,16 @@ describe('Termos de Uso (RF047)', () => {
     });
   });
 
-  test("[AUT-199] VERSAO_TERMOS é '2026-12-v2' e quem aceitou a v1 aceita de novo", () => {
-    // Termos v2 (Entrega 2): seção "Provas do aluguel". Igual a termos_versao_vigente() no banco.
-    expect(VERSAO_TERMOS).toBe('2026-12-v2');
+  test("[AUT-199] VERSAO_TERMOS é posterior à '2026-12-v1' e quem aceitou a v1 aceita de novo", () => {
+    // Termos v2 (Entrega 2) trouxeram "Provas do aluguel"; a versão vigente é conferida no AUT-232.
+    expect(VERSAO_TERMOS > '2026-12-v1').toBe(true);
     expect(precisaAceitarTermos({ aceite_termos_versao: '2026-12-v1' })).toBe(true);
-    expect(precisaAceitarTermos({ aceite_termos_versao: '2026-12-v2' })).toBe(false);
+  });
+
+  test("[AUT-232] VERSAO_TERMOS é '2026-12-v3' e quem aceitou a v2 aceita de novo", () => {
+    // Termos v3 (Entrega 3): reclamação, acordo, restrição e dossiê. Igual a termos_versao_vigente() da 20261223.
+    expect(VERSAO_TERMOS).toBe('2026-12-v3');
+    expect(precisaAceitarTermos({ aceite_termos_versao: '2026-12-v2' })).toBe(true);
+    expect(precisaAceitarTermos({ aceite_termos_versao: '2026-12-v3' })).toBe(false);
   });
 });

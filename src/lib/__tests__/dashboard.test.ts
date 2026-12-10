@@ -5,6 +5,7 @@ import {
   deslocarPeriodo,
   filtrarAlugueis,
   formatarMoedaCompacta,
+  indenizacaoRecebidaCentavos,
   intervaloDoPeriodo,
   opcoesDeFiltro,
   periodoAnterior,
@@ -13,6 +14,7 @@ import {
   rotuloPeriodo,
   semPagamento,
   serieTemporal,
+  valorDoPapel,
   variacao,
 } from '../dashboard';
 
@@ -172,5 +174,30 @@ describe('Dashboard: períodos, filtros e indicadores (RF031)', () => {
     expect(ids('encerrados')).toEqual([4]);
     expect(ids('sem_pagamento')).toEqual([2, 3]);
     expect(opcoesDeFiltro(lista, semFiltro({ tipo: 'tudo' })).situacoes.find((s) => s.valor === 'sem_pagamento')?.quantidade).toBe(2);
+  });
+
+  // RF051 — receita líquida: estorno ao locatário sai, indenização do acordo entra.
+  test('[AUT-230] receita líquida desconta estorno e soma indenização', () => {
+    const estornado = al(1, '2026-12-01', 'concluido', 100, { valor_locador: 100, reembolsadoCentavos: 4000 });
+    const indenizado = al(2, '2026-12-02', 'concluido', 100, { valor_locador: 100, indenizacaoCentavos: 5000 });
+    expect(valorDoPapel(estornado)).toBe(60);
+    expect(valorDoPapel(indenizado)).toBe(150);
+
+    // Em reclamação conta como aluguel confirmado e em curso.
+    const emReclamacao = al(3, '2026-12-03', 'em_reclamacao', 80);
+    const ind = calcularIndicadores([estornado, indenizado, emReclamacao]);
+    expect(ind.confirmados).toBe(3);
+    expect(ind.valorConfirmado).toBe(290);
+    expect(ind.valorConcluido).toBe(210);
+    expect(ind.valorEmCurso).toBe(80);
+    expect(ranking([estornado, indenizado], 'categoria')[0].valor).toBe(210);
+  });
+
+  // RF051 — indenização paga com o saldo do Mercado Pago: entra o que o locador recebeu.
+  test('[AUT-250] indenização recebida é o valor pago menos a tarifa real; sem a tarifa, o acordado', () => {
+    expect(indenizacaoRecebidaCentavos(5000, { valor_centavos: 5100, taxa_gateway_real_centavos: 150 })).toBe(4950);
+    expect(indenizacaoRecebidaCentavos(5000, { valor_centavos: 5100, taxa_gateway_real_centavos: null })).toBe(5000);
+    expect(indenizacaoRecebidaCentavos(5000, { valor_centavos: 5100 })).toBe(5000);
+    expect(indenizacaoRecebidaCentavos(5000, { valor_centavos: 5100, taxa_gateway_real_centavos: 0 })).toBe(5100);
   });
 });

@@ -28,12 +28,13 @@ export const CATEGORIAS_NOTIFICACAO: Array<{ id: CategoriaNotificacao; titulo: s
   {
     id: 'pedidos',
     titulo: 'Pedidos e aluguéis',
-    descricao: 'Pedido novo, aceito ou recusado, entrega, devolução, conclusão e cancelamento.',
+    descricao: 'Pedido novo, aceito ou recusado, entrega, devolução, conclusão, cancelamento e o andamento das reclamações.',
   },
   {
     id: 'pagamentos',
     titulo: 'Pagamentos',
-    descricao: 'Pagamento confirmado, estorno, prazo de pagamento vencido e disputa.',
+    descricao: 'Pagamento confirmado, estorno, prazo de pagamento vencido, disputa e o dinheiro dos acordos. Os avisos de prazo da reclamação e os de restrição da conta aparecem sempre.',
+
   },
   {
     id: 'mensagens',
@@ -51,17 +52,48 @@ export const CATEGORIAS_NOTIFICACAO: Array<{ id: CategoriaNotificacao; titulo: s
 
 const TIPOS_PAGAMENTO = new Set([
   'pagamento_aprovado', 'estorno_confirmado', 'estorno_parcial', 'pagamento_em_disputa', 'pagamento_expirado',
+  // Reclamação (Entrega 3): dinheiro do acordo, estorno automático e restrição por dívida.
+  'acordo_pagamento_pendente', 'acordo_cumprido', 'acordo_descumprido', 'por_fora_oferecido', 'por_fora_negado',
+  'estorno_automatico_falhou', 'reclamacao_resolvida_mp', 'acordo_possivel_pagamento_em_dobro',
 ]);
 const TIPOS_PEDIDO = new Set([
   'solicitacao_nova', 'solicitacao_aceita', 'solicitacao_recusada', 'entrega_pronta', 'entrega_confirmada',
   'devolucao_informada', 'aluguel_concluido', 'aluguel_cancelado',
+  // Reclamação (Entrega 3): rito e confirmações automáticas.
+  'reclamacao_aberta', 'reclamacao_proposta', 'reclamacao_acordo', 'reclamacao_sem_acordo',
+  'reclamacao_devolucao_registrada', 'reclamacao_devolucao_contestada', 'reclamacao_pausada', 'reclamacao_retomada',
+  'recebimento_confirmado_automatico', 'aluguel_concluido_automatico',
+  // Restrição (Entrega 3): o locador do pedido pendente ficou restrito.
+  'pedido_locador_indisponivel',
+]);
+
+/**
+ * Avisos de prazo: não têm categoria e sempre aparecem, mesmo com tudo
+ * desligado (perder um prazo muda o resultado da reclamação).
+ */
+export const TIPOS_AVISO_PRAZO: ReadonlySet<string> = new Set([
+  'prazo_reclamacao_24h', 'prazo_reclamacao_vencido', 'confirmacao_automatica_24h', 'provas_serao_apagadas',
+]);
+
+/**
+ * Avisos de restrição da conta: também sem categoria. Quem desliga
+ * "Pagamentos" não pode deixar de saber que a conta ficou (ou deixou de
+ * ficar) restrita.
+ */
+export const TIPOS_AVISO_RESTRICAO: ReadonlySet<string> = new Set(['restricao_aplicada', 'restricao_removida']);
+
+/** Tipos que aparecem sempre, mesmo com todas as categorias desligadas. */
+export const TIPOS_SEMPRE_AVISAM: ReadonlySet<string> = new Set([
+  ...Array.from(TIPOS_AVISO_PRAZO), ...Array.from(TIPOS_AVISO_RESTRICAO),
 ]);
 
 /**
  * Tipo de cada linha de public.notificacoes_app. Tipo desconhecido (criado
- * depois desta versão) devolve null e sempre avisa.
+ * depois desta versão), aviso de prazo e aviso de restrição devolvem null e
+ * sempre avisam.
  */
 export function categoriaDoTipo(tipo: string): CategoriaNotificacao | null {
+  if (TIPOS_SEMPRE_AVISAM.has(tipo)) return null;
   if (TIPOS_PAGAMENTO.has(tipo)) return 'pagamentos';
   if (TIPOS_PEDIDO.has(tipo)) return 'pedidos';
   if (tipo === 'conversa_nova') return 'mensagens';

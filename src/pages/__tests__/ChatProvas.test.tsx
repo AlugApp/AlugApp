@@ -7,13 +7,24 @@ const HASH = 'b'.repeat(64);
 const mockOrdem: string[] = [];
 const mockTabelas: Record<string, any[]> = {};
 
-/** Aluguel 40 pago, Ana (id 2, quem usa o app) é a locadora e Bruno (id 5) quem alugou. */
-function mockCenario({ versao = 2 as number | null, exigeVideo = true } = {}) {
+/**
+ * Aluguel 40 pago, Ana (id 2, quem usa o app) é a locadora e Bruno (id 5) quem alugou.
+ * Com locataria, os papéis se invertem e o aluguel está aguardando a entrega.
+ */
+function mockCenario({
+  versao = 2 as number | null,
+  exigeVideo = true,
+  estornos = [] as any[],
+  locataria = false,
+} = {}) {
   mockOrdem.length = 0;
   Object.assign(mockTabelas, {
+    estorno_automatico: estornos,
     solicitacao_aluguel: [
       {
-        idsolicitacao: 40, iditem: 9, idlocador: 2, idlocatario: 5, status: 'aprovado',
+        idsolicitacao: 40, iditem: 9,
+        idlocador: locataria ? 5 : 2, idlocatario: locataria ? 2 : 5,
+        status: locataria ? 'aguardando_entrega' : 'aprovado',
         data_inicio_prevista: '2027-01-10', data_fim_prevista: '2027-01-12', valor_total_previsto: 100,
         eh_moderacao: false, hash_contrato_visto: versao === null ? null : HASH,
       },
@@ -85,6 +96,15 @@ jest.mock('../../components/ListaProvas', () => ({
 }));
 
 import Chat from '../Chat';
+import { MENSAGEM_DESISTENCIA_EM_ABERTO } from '../../lib/reclamacoes';
+
+/** Estorno automático da desistência do aluguel 40. */
+const estornoDesistencia = (status: string, quitado_em: string | null = null) => ({
+  id: 70, idsolicitacao: 40, mp_payment_id: '123', origem: 'desistencia', status, tentativas: 1,
+  prazo_em: null, por_fora_disponivel: true, por_fora_oferecido_em: null, recebido_confirmado_em: null,
+  recebimento_negado_em: status === 'recebimento_negado' ? '2027-01-05T10:00:00Z' : null,
+  quitado_em, criado_em: '2027-01-04T10:00:00Z', valor_centavos: 10000,
+});
 
 async function abrirConversa() {
   render(<Chat onGoBack={jest.fn()} onGoToPerfil={jest.fn()} onGoToMyAnnouncements={jest.fn()} />);
@@ -132,5 +152,51 @@ describe('Chat: provas da entrega por versão do contrato (RF050)', () => {
       expect(screen.queryByRole('button', { name: /Registrar prova extra/ })).toBeNull();
       unmount();
     }
+  });
+});
+
+// RF051 e RF052 — Desistência com o estorno em aberto: o aluguel não segue
+describe('Chat: estorno da desistência em aberto (RF051, RF052)', () => {
+  test('[AUT-249] com o estorno da desistência em aberto, a entrega e o recebimento não começam (aviso, botão desabilitado, nada gravado)', async () => {
+    const casos: Array<[string, string | null, boolean]> = [
+      ['pendente', null, true],
+      ['falhou', null, true],
+      ['recebimento_negado', null, true],
+      ['descumprido', null, true],
+      ['descumprido', '2027-01-06T10:00:00Z', false],
+      ['feito', null, false],
+    ];
+    for (const [status, quitado, travado] of casos) {
+      mockCenario({ estornos: [estornoDesistencia(status, quitado)] });
+      const { unmount } = render(<Chat onGoBack={jest.fn()} onGoToPerfil={jest.fn()} onGoToMyAnnouncements={jest.fn()} />);
+      fireEvent.click(await screen.findByText('Bruno Lima'));
+      // O cartão do estorno aparece quando os estornos foram lidos.
+      await screen.findByText('Estorno automático: Desistência antes da entrega');
+      const entrega = await screen.findByRole('button', { name: /Registrar provas da entrega/ });
+      if (travado) {
+        await waitFor(() => expect(entrega).toBeDisabled());
+        expect(screen.getByText(MENSAGEM_DESISTENCIA_EM_ABERTO)).toBeInTheDocument();
+        fireEvent.click(entrega);
+        expect(screen.queryByRole('dialog', { name: 'Registro de provas' })).toBeNull();
+      } else {
+        expect(entrega).toBeEnabled();
+        expect(screen.queryByText(MENSAGEM_DESISTENCIA_EM_ABERTO)).toBeNull();
+      }
+      expect(mockOrdem.some((o) => o.startsWith('update'))).toBe(false);
+      unmount();
+    }
+
+    // Locatária, aguardando a entrega: "Confirmar Recebimento" também não começa.
+    mockCenario({ estornos: [estornoDesistencia('recebimento_negado')], locataria: true });
+    render(<Chat onGoBack={jest.fn()} onGoToPerfil={jest.fn()} onGoToMyAnnouncements={jest.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: /Minhas Requisições/ }));
+    fireEvent.click(await screen.findByText('Bruno Lima'));
+    await screen.findByText('Estorno automático: Desistência antes da entrega');
+    const recebimento = await screen.findByRole('button', { name: /Confirmar Recebimento/ });
+    await waitFor(() => expect(recebimento).toBeDisabled());
+    expect(screen.getByText(MENSAGEM_DESISTENCIA_EM_ABERTO)).toBeInTheDocument();
+    fireEvent.click(recebimento);
+    expect(screen.queryByRole('dialog', { name: 'Registro de provas' })).toBeNull();
+    expect(mockOrdem.some((o) => o.startsWith('update'))).toBe(false);
   });
 });

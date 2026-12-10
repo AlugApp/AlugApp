@@ -22,6 +22,7 @@ import {
   listarDenunciasAbertas,
   agruparDenunciasPorAvaliacao,
   decidirDenunciaAvaliacao,
+  removerRestricao,
   AdminAuditLog,
   DenunciaAvaliacao,
   TarifaPagamentoAdmin,
@@ -30,6 +31,7 @@ import { rotuloMotivoDenuncia } from '../lib/avaliacoes';
 import { STATUS_ALUGUEL_CONFIG } from '../lib/aluguel';
 import { avisar, confirmar } from '../lib/dialogo';
 import Cabecalho from '../components/Cabecalho';
+import AdminReclamacoes from '../components/AdminReclamacoes';
 import {
   Shield,
   ShieldAlert,
@@ -52,6 +54,8 @@ import {
   FileText,
   Calendar,
   Flag,
+  Lock,
+  LockOpen,
 } from 'lucide-react';
 import { LIMITES_TEXTO, VALOR_MAXIMO_MENSAL, VALOR_MAXIMO_SEMANAL, validarValorDiaria } from '../lib/limites';
 
@@ -75,6 +79,8 @@ interface UserItem {
   avatar_url?: string;
   item_count?: number;
   is_banned?: boolean;
+  /** Restrição por acordo descumprido (RF052); nulo = conta livre. */
+  restrito_por_acordo_desde?: string | null;
 }
 
 interface ItemRecord {
@@ -185,6 +191,12 @@ export default function Admin({
 
   // Modal de Exclusão de Conta de Usuário
   const [deletingUserTarget, setDeletingUserTarget] = useState<UserItem | null>(null);
+
+  // Modal "Remover restrição" (RF052): sempre com motivo. O erro fica no
+  // modal, com o motivo digitado, até tentar de novo ou cancelar.
+  const [restricaoTarget, setRestricaoTarget] = useState<UserItem | null>(null);
+  const [motivoRestricao, setMotivoRestricao] = useState('');
+  const [erroRestricao, setErroRestricao] = useState<string | null>(null);
 
   // Modal de Promoção / Revogação de Administrador
   const [adminActionTarget, setAdminActionTarget] = useState<{
@@ -491,6 +503,35 @@ export default function Admin({
     if (res.success) {
       loadData();
     }
+  };
+
+  // ─── Remoção da Restrição por Acordo Descumprido (RF052) ────────────────────
+
+  const abrirRemoverRestricao = (u: UserItem) => {
+    setMotivoRestricao('');
+    setErroRestricao(null);
+    setRestricaoTarget(u);
+  };
+
+  const fecharRemoverRestricao = () => {
+    setRestricaoTarget(null);
+    setMotivoRestricao('');
+    setErroRestricao(null);
+  };
+
+  const handleConfirmRemoverRestricao = async () => {
+    if (!restricaoTarget) return;
+    setActionInProgress(true);
+    const res = await removerRestricao(restricaoTarget.id, motivoRestricao);
+    setActionInProgress(false);
+    if (res.success) {
+      fecharRemoverRestricao();
+      setFeedback({ type: 'success', text: res.message });
+    } else {
+      // Ex.: outro admin já tirou ou a dívida foi quitada. O modal fica com o motivo e a lista recarrega.
+      setErroRestricao(res.message);
+    }
+    loadData();
   };
 
   // ─── Ações de Moderação de Anúncios ──────────────────────────────────────────
@@ -1096,6 +1137,16 @@ export default function Admin({
                               {u.cidade ? `${u.cidade}/${u.estado || ''} • ` : ''}
                               {u.item_count || 0} anúncio(s) ativo(s)
                             </p>
+                            {u.restrito_por_acordo_desde && (
+                              <p className="text-[11px] text-red-700 font-semibold mt-0.5 flex items-center gap-1">
+                                <Lock size={11} aria-hidden="true" />
+                                Restrito desde{' '}
+                                {new Date(u.restrito_por_acordo_desde).toLocaleString('pt-BR', {
+                                  dateStyle: 'short',
+                                  timeStyle: 'short',
+                                })}
+                              </p>
+                            )}
                           </div>
                         </div>
 
@@ -1110,6 +1161,19 @@ export default function Admin({
                             >
                               <MessageSquare size={14} />
                               <span>Conversar</span>
+                            </button>
+                          )}
+
+                          {/* Restrição por acordo descumprido (RF052): tirar, com motivo */}
+                          {u.restrito_por_acordo_desde && !isSelf && (
+                            <button
+                              onClick={() => abrirRemoverRestricao(u)}
+                              disabled={actionInProgress}
+                              className="px-3 py-1.5 rounded-xl bg-red-50 hover:bg-red-100 text-red-700 text-xs font-semibold flex items-center gap-1.5 transition border border-red-200 disabled:opacity-50"
+                              title="Tirar a restrição por acordo descumprido (com motivo, no log de auditoria)"
+                            >
+                              <LockOpen size={14} />
+                              <span>Remover restrição</span>
                             </button>
                           )}
 
@@ -1191,6 +1255,76 @@ export default function Admin({
                       </div>
                     );
                   })}
+                </div>
+              </div>
+            )}
+
+            {/* Modal "Remover restrição" (RF052) */}
+            {restricaoTarget && (
+              <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
+                <div
+                  role="dialog"
+                  aria-modal="true"
+                  aria-labelledby="remover-restricao-titulo"
+                  className="bg-white rounded-3xl max-w-sm w-full p-6 shadow-2xl animate-in fade-in zoom-in-95"
+                >
+                  <div className="w-12 h-12 rounded-full flex items-center justify-center mx-auto mb-3 bg-red-100 text-red-600">
+                    <LockOpen size={24} />
+                  </div>
+                  <h3 id="remover-restricao-titulo" className="font-bold text-gray-900 text-base text-center">
+                    Remover restrição?
+                  </h3>
+                  <p className="text-xs text-gray-500 mt-2 text-center">
+                    {restricaoTarget.fullName} volta a pedir, aceitar pedidos e anunciar. As dívidas de agora continuam
+                    em aberto no Chat, mas não restringem de novo; um novo descumprimento restringe. A decisão fica no
+                    log de auditoria.
+                  </p>
+
+                  <div className="mt-4">
+                    <label htmlFor="motivo-remover-restricao" className="block text-xs font-semibold text-gray-700 mb-1">
+                      Motivo da remoção
+                    </label>
+                    <textarea
+                      id="motivo-remover-restricao"
+                      value={motivoRestricao}
+                      onChange={(e) => setMotivoRestricao(e.target.value)}
+                      maxLength={500}
+                      rows={3}
+                      disabled={actionInProgress}
+                      placeholder="Ex.: a dívida foi paga por fora e a outra parte confirmou ao suporte"
+                      className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    />
+                  </div>
+
+                  {erroRestricao && (
+                    <p
+                      id="remover-restricao-erro"
+                      role="alert"
+                      className="mt-4 text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl px-3 py-2 text-center"
+                    >
+                      {erroRestricao}
+                    </p>
+                  )}
+
+                  <div className="flex gap-2 mt-6">
+                    <button
+                      type="button"
+                      disabled={actionInProgress}
+                      onClick={fecharRemoverRestricao}
+                      className="flex-1 py-2.5 rounded-xl border border-gray-200 text-gray-700 text-xs font-semibold hover:bg-gray-50 transition"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="button"
+                      disabled={actionInProgress || !motivoRestricao.trim()}
+                      aria-describedby={erroRestricao ? 'remover-restricao-erro' : undefined}
+                      onClick={handleConfirmRemoverRestricao}
+                      className="flex-1 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-semibold transition flex items-center justify-center gap-1.5 shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      {actionInProgress ? <RefreshCw size={14} className="animate-spin" /> : 'Remover restrição'}
+                    </button>
+                  </div>
                 </div>
               </div>
             )}
@@ -1353,6 +1487,9 @@ export default function Admin({
                 </div>
               )}
             </div>
+
+            {/* Reclamações e estornos automáticos: só leitura (RF051). */}
+            <AdminReclamacoes alugueis={rentalsList} />
 
             {mpAlertas.length > 0 && (
               <div className="bg-red-50 border border-red-200 rounded-2xl p-4 space-y-2">

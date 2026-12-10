@@ -25,6 +25,7 @@ import {
   listarLogsAuditoriaAdmin,
   listarTarifasPagamento,
   promoteToAdmin,
+  removerRestricao,
   resolverAlertaMp,
   sincronizarTarifasMercadoPago,
   unbanUser,
@@ -381,5 +382,34 @@ describe('Denúncias de avaliação no Admin (RF055)', () => {
       { id: 3, idavaliacao: 8, motivo: 'falsa', detalhe: null, criada_em: '2026-12-08T10:00:00Z' },
     ]);
     expect(supabase.from).toHaveBeenLastCalledWith('avaliacao_denuncia');
+  });
+});
+
+// RF052 — Restrição da conta por acordo descumprido
+describe('Remoção da restrição pelo Admin (RF052)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    (supabase.rpc as jest.Mock).mockResolvedValue({ data: null, error: null });
+  });
+
+  test('[AUT-213] removerRestricao exige motivo', async () => {
+    expect(await removerRestricao(3, '   ')).toEqual({ success: false, message: 'Informe o motivo.' });
+    expect(supabase.rpc).not.toHaveBeenCalled();
+
+    const removida = await removerRestricao(3, ' quitado por fora ');
+    expect(removida.success).toBe(true);
+    expect(supabase.rpc).toHaveBeenCalledWith('admin_remover_restricao', {
+      p_idusuario: 3,
+      p_motivo: 'quitado por fora',
+    });
+
+    (supabase.rpc as jest.Mock).mockResolvedValueOnce({
+      data: null,
+      error: { message: 'Esta conta não está restrita.' },
+    });
+    expect(await removerRestricao(3, 'quitado por fora')).toEqual({
+      success: false,
+      message: 'Esta conta não está restrita.',
+    });
   });
 });
