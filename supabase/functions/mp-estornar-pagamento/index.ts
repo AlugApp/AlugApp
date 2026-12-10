@@ -14,12 +14,16 @@ import { classificarFalhaConta, estornoHttpIndefinido } from "../_shared/acordo_
 // Admin vê o alerta (só leitura; ele não estorna) e o estorno vira um estorno
 // automático "falhou": o locador é avisado e tem 72 h para tentar de novo pelo app ou
 // pagar por fora (mesmo mecanismo do acordo; depois, restrição).
+// contaDesconectada: o estorno não foi pedido porque a conta Mercado Pago do locador
+// está desconectada (revogada ou ausente); muda só o texto quando o estorno
+// automático não é registrado (o estorno sai quando ele reconectar).
 async function travarERegistrarFalhaEstorno(
   service: SupabaseClient,
   idsolicitacao: number,
   approvedId: string,
   motivo: string,
   detalhes: Record<string, unknown>,
+  contaDesconectada = false,
 ) {
   await service.from("mp_alertas").insert({
     tipo: "estorno_falhou_recebedor",
@@ -40,7 +44,9 @@ async function travarERegistrarFalhaEstorno(
     if (regErr) console.error("mp-estornar-pagamento: registrar_falha_estorno_server falhou", regErr.code);
     return jsonResponse(
       {
-        error: "Não foi possível concluir o estorno na conta do locador. O pedido não foi cancelado. Tente de novo mais tarde.",
+        error: contaDesconectada
+          ? "A conta do Mercado Pago do locador está desconectada. O estorno sai quando ele reconectar. O pedido não foi cancelado."
+          : "Não foi possível concluir o estorno na conta do locador. O pedido não foi cancelado. Tente de novo mais tarde.",
         codigo: "estorno_bloqueado_moderacao",
       },
       409,
@@ -280,6 +286,7 @@ Deno.serve(async (req) => {
           approvedId,
           credLocador.motivo ?? "conta_mp_revogada_ou_ausente",
           { idlocador: sol.idlocador },
+          classificarFalhaConta(credLocador.motivo) === "sem_conta",
         );
       }
 
