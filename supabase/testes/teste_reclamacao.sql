@@ -3177,6 +3177,8 @@ declare
   m_nao_restrita constant text := 'Esta conta não está restrita.';
   m_propria      constant text := 'Você não pode tirar a restrição da própria conta.';
   m_motivo_rem   constant text := 'Teste: dívida combinada fora do app';
+  m_aviso_restr  constant text := 'Sua conta está restrita até você quitar o acordo ou o estorno que está devendo. Enquanto isso, você não pode pedir aluguel, aceitar pedidos, anunciar nem renovar anúncios, e os pedidos que você já fez não podem ser aceitos. Veja no Chat como quitar.';
+  m_aviso_livre  constant text := 'Sua conta voltou a funcionar normalmente, porque o que a mantinha restrita foi quitado. Você já pode pedir aluguel, aceitar pedidos e anunciar.';
 begin
   begin
     -- -------------------------------------------------------------- preparação
@@ -3236,6 +3238,17 @@ begin
     r := r || array['servidor', 'Contas depois dos descumprimentos (A / B / C)', 'restrita / restrita / livre',
                     pg_temp.teste_restricao(a_id) || ' / ' || pg_temp.teste_restricao(b_id)
                     || ' / ' || pg_temp.teste_restricao(c_id)];
+    -- O aviso diz tudo o que a conta restrita não pode, inclusive que os
+    -- pedidos já feitos (como o de A no anúncio de C) não podem ser aceitos.
+    r := r || array['servidor', 'Texto do aviso de conta restrita (A, que deve um acordo / B, que deve um estorno)', 'certo / certo',
+                    coalesce((select case when n.mensagem = m_aviso_restr then 'certo' else n.mensagem end
+                              from public.notificacoes_app n
+                              where n.idusuario = a_id and n.tipo = 'restricao_aplicada'
+                              order by n.id desc limit 1), 'nenhum')
+                    || ' / ' || coalesce((select case when n.mensagem = m_aviso_restr then 'certo' else n.mensagem end
+                                          from public.notificacoes_app n
+                                          where n.idusuario = b_id and n.tipo = 'restricao_aplicada'
+                                          order by n.id desc limit 1), 'nenhum')];
 
     -- Quem espera resposta nos anúncios de B recebe um aviso (um por pessoa,
     -- num dos pedidos dela); os pedidos não mudam. A não tem pedido pendente
@@ -3516,6 +3529,11 @@ begin
                     || ' / ' || pg_temp.teste_restricao(a_id)
                     || ' / ' || (select count(*) from public.notificacoes_app n
                                  where n.idusuario = a_id and n.tipo = 'restricao_removida')::text];
+    r := r || array['servidor', 'Texto do aviso de restrição removida pela quitação', 'certo',
+                    coalesce((select case when n.mensagem = m_aviso_livre then 'certo' else n.mensagem end
+                              from public.notificacoes_app n
+                              where n.idusuario = a_id and n.tipo = 'restricao_removida'
+                              order by n.id desc limit 1), 'nenhum')];
     r := r || array['locatária A', 'Prévia do contrato no anúncio de C depois de quitar', 'mostrou o contrato',
       pg_temp.teste_rpc(a_auth, a_email, format(
         'select case when public.previa_contrato(%s, %L, %L) ? ''hash'' then ''mostrou o contrato'' else ''sem hash'' end',

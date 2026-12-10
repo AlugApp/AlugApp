@@ -136,10 +136,12 @@ as $$
 $$;
 revoke all on function privado.dividas_que_restringem(bigint) from public, anon, authenticated, service_role;
 
--- Versão de 20261225_reclamacao_dinheiro.sql com duas mudanças: a lista de
+-- Versão de 20261225_reclamacao_dinheiro.sql com três mudanças: a lista de
 -- dívidas (privado.dividas_que_restringem, que respeita a dispensa pelo
--- administrador) e o aviso a quem tem pedido pendente nos anúncios de quem
--- acabou de ficar restrito.
+-- administrador), o aviso a quem tem pedido pendente nos anúncios de quem
+-- acabou de ficar restrito e os textos dos avisos de restrição (o aplicado diz
+-- tudo o que a conta não pode, inclusive que os pedidos já feitos param; o
+-- removido serve para acordo e para estorno).
 create or replace function privado.atualizar_restricao(p_idusuario bigint)
 returns void
 language plpgsql
@@ -167,7 +169,7 @@ begin
     update public.users set restrito_por_acordo_desde = now() where id = p_idusuario;
     perform privado.notificar(p_idusuario, null, 'restricao_aplicada',
       'Conta restrita',
-      'Sua conta está restrita até você quitar um acordo. Enquanto isso, você não pode pedir, aceitar pedidos nem anunciar. Veja no Chat como quitar.');
+      'Sua conta está restrita até você quitar o acordo ou o estorno que está devendo. Enquanto isso, você não pode pedir aluguel, aceitar pedidos, anunciar nem renovar anúncios, e os pedidos que você já fez não podem ser aceitos. Veja no Chat como quitar.');
 
     -- Quem espera resposta num anúncio desta pessoa: um aviso por pessoa, no
     -- pedido mais recente dela, sem dizer o motivo. Os pedidos não mudam.
@@ -186,7 +188,7 @@ begin
     update public.users set restrito_por_acordo_desde = null where id = p_idusuario;
     perform privado.notificar(p_idusuario, null, 'restricao_removida',
       'Restrição removida',
-      'O acordo foi quitado e sua conta voltou a funcionar normalmente.');
+      'Sua conta voltou a funcionar normalmente, porque o que a mantinha restrita foi quitado. Você já pode pedir aluguel, aceitar pedidos e anunciar.');
   end if;
 end;
 $$;
