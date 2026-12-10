@@ -687,6 +687,35 @@ begin
                     || ' / teto do locatário = valor do aluguel / termina na cláusula 18 (versão) / sem CR',
                     coalesce(v_txt, '(sem v2 ou sem v3)')];
 
+    -- Regras do dinheiro e da restrição escritas no modelo (cláusulas 8, 11, 12 e 13).
+    select case when strpos(split_part(split_part(m3.texto, E'\n8. ', 2), E'\n9. ', 1),
+                            'Enquanto o estorno de uma desistência estiver em aberto') > 0
+                then 'desistência em aberto trava o aluguel' else 'sem a trava da desistência' end
+           || ' / ' || case when strpos(split_part(split_part(m3.texto, E'\n11. ', 2), E'\n12. ', 1),
+                                        'Se o Mercado Pago devolver ao LOCATÁRIO todo o pagamento do aluguel, com ou sem disputa:') > 0
+                            then 'reembolso total com ou sem disputa' else 'sem o reembolso total' end
+           || ' / ' || case when strpos(split_part(split_part(m3.texto, E'\n12. ', 2), E'\n13. ', 1),
+                                        'num acordo ou estorno já descumprido') > 0
+                             and strpos(split_part(split_part(m3.texto, E'\n12. ', 2), E'\n13. ', 1),
+                                        'pode tentar o estorno de novo pelo app ou informar de novo um pagamento por fora') > 0
+                            then 'por fora negado nos três casos' else 'por fora negado incompleto' end
+           || ' / ' || case when strpos(split_part(split_part(m3.texto, E'\n13. ', 2), E'\n14. ', 1),
+                                        'anunciar nem renovar anúncios') > 0
+                             and strpos(split_part(split_part(m3.texto, E'\n13. ', 2), E'\n14. ', 1),
+                                        'Os pedidos que ela fez antes da restrição não podem ser aceitos') > 0
+                             and strpos(split_part(split_part(m3.texto, E'\n13. ', 2), E'\n14. ', 1),
+                                        'Quem estiver esperando resposta num anúncio dela é avisado') > 0
+                             and strpos(split_part(split_part(m3.texto, E'\n13. ', 2), E'\n14. ', 1),
+                                        'A equipe do AlugApp pode remover a restrição') > 0
+                            then 'restrição completa' else 'restrição incompleta' end
+      into v_txt
+    from public.modelo_contrato m3
+    where m3.versao = 'v3';
+    r := r || array['servidor', 'Modelo v3: desistência, reembolso total, por fora negado e restrição',
+                    'desistência em aberto trava o aluguel / reembolso total com ou sem disputa'
+                    || ' / por fora negado nos três casos / restrição completa',
+                    coalesce(v_txt, '(sem v3)')];
+
     -- Marcos gravados pelo servidor nas transições (qualquer papel).
     v_sol := pg_temp.teste_pedido(v_item, b_id, a_id);
     -- Pedido de C no mesmo anúncio, feito enquanto o item estava livre: o

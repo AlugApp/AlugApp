@@ -44,7 +44,9 @@
 --     nesses casos.
 --   * Modelo de contrato v3 vigente (rito da reclamação, prazos, confirmações
 --     automáticas, exceções de dinheiro, restrição, "por fora", disputa no
---     Mercado Pago, dossiê) e Termos de Uso 2026-12-v3.
+--     Mercado Pago, dossiê) e Termos de Uso 2026-12-v3. Os dois só trocam se
+--     o vigente for anterior (rodar de novo depois da Entrega 4 não volta
+--     para a v3).
 --
 -- Todas as regras novas valem só para aluguéis com contrato v3 (as RPCs e os
 -- jobs conferem a versão gravada no contrato). Nenhum dado existente é
@@ -1154,6 +1156,7 @@ Se o item for devolvido depois de {{data_fim}}, o LOCATÁRIO paga ao LOCADOR {{d
 Enquanto o LOCADOR não registrar no app a entrega do item, o LOCATÁRIO pode desistir do aluguel pelo app e receber de volta todo o valor pago.
 Também volta todo pagamento feito sem aluguel válido: o pagamento que chega depois de o pedido ser cancelado ou recusado e o pagamento repetido do mesmo aluguel.
 Esses estornos são feitos pelo servidor do AlugApp, no meio de pagamento, a partir da conta do LOCADOR, que recebeu o dinheiro. Se um deles falhar (por exemplo, por falta de saldo ou conta desconectada), o LOCADOR é avisado e tem 72 horas para tentar de novo pelo app ou devolver o valor por fora (cláusula 12). Depois disso, vale a cláusula 13.
+Enquanto o estorno de uma desistência estiver em aberto (em andamento, com falha, com o recebimento por fora negado ou com o prazo vencido sem quitação), o aluguel não segue: o item não é entregue nem recebido pelo app, não cabe reclamação e o aluguel só pode ser cancelado. Quando o valor volta ao LOCATÁRIO, pelo meio de pagamento ou por fora com o recebimento confirmado, o aluguel é cancelado.
 
 9. CONFIRMAÇÕES AUTOMÁTICAS
 - Recebimento: se o LOCATÁRIO não confirmar o recebimento nem abrir reclamação em até 48 horas depois do mais tardio entre o início do aluguel (00:00 de {{data_inicio}}, horário de Brasília) e o registro da entrega pelo LOCADOR, o recebimento é confirmado automaticamente.
@@ -1180,16 +1183,26 @@ Se o item está com o LOCATÁRIO durante a reclamação, ele registra a devoluç
 Há acordo quando uma parte aceita a proposta da outra. Quem paga tem 72 horas para cumprir o acordo:
 - reclamação do LOCADOR: o LOCATÁRIO paga o valor acordado pelo app, no meio de pagamento, direto para a conta do LOCADOR, mais a tarifa do meio de pagamento. O AlugApp não cobra taxa sobre esse valor.
 - reclamação do LOCATÁRIO: o valor acordado volta ao LOCATÁRIO como estorno parcial do pagamento deste aluguel, feito pelo servidor do AlugApp a partir da conta do LOCADOR. Vale sempre o valor acordado; nenhuma das partes informa o valor do estorno.
-Se o pagamento do aluguel entrar em disputa ou contestação no Mercado Pago, a reclamação fica pausada e os prazos param. Se o Mercado Pago devolver o pagamento ao LOCATÁRIO, a reclamação aberta pelo LOCATÁRIO termina, e a aberta pelo LOCADOR continua de onde parou, com 72 horas novas para responder e para pagar. Se a disputa terminar sem devolução, a reclamação continua de onde parou, também com 72 horas novas.
+Se o pagamento do aluguel entrar em disputa ou contestação no Mercado Pago, a reclamação fica pausada e os prazos param. Se a disputa terminar sem devolução, a reclamação continua de onde parou, com 72 horas novas para responder e para pagar.
+Se o Mercado Pago devolver ao LOCATÁRIO todo o pagamento do aluguel, com ou sem disputa:
+- a reclamação aberta pelo LOCATÁRIO que ainda não tem acordo termina, e nenhum acordo de estorno é mais aceito neste aluguel;
+- o acordo de estorno já fechado não precisa mais ser pago, porque o valor já voltou ao LOCATÁRIO;
+- a reclamação aberta pelo LOCADOR continua de onde parou, com 72 horas novas para responder e para pagar.
 
 12. QUANDO O APP NÃO CONSEGUE MOVER O DINHEIRO: PAGAMENTO POR FORA
 Se o app não conseguir fazer o pagamento ou o estorno (por exemplo, prazo de estorno do meio de pagamento vencido, falhas repetidas ou conta do LOCADOR desconectada), quem paga pode pagar por fora, por Pix direto à outra parte, e avisar no app. Quem recebe confirma ou nega no app o recebimento. Com a confirmação, a obrigação está cumprida.
-Ninguém sofre restrição por falha técnica do app ou do meio de pagamento. Se quem recebe negar o recebimento, a reclamação termina sem acordo, sem restrição automática, e o fato fica registrado.
+Ninguém sofre restrição por falha técnica do app ou do meio de pagamento.
+Se quem recebe negar o recebimento, o fato fica registrado e:
+- num acordo que ainda não foi descumprido, a reclamação termina sem acordo, sem restrição automática;
+- num acordo ou estorno já descumprido (cláusula 13), a restrição continua, e quem paga pode informar de novo um pagamento por fora ou quitar pelo app;
+- num estorno da cláusula 8 que ainda não foi descumprido, não há restrição automática, e o LOCADOR pode tentar o estorno de novo pelo app ou informar de novo um pagamento por fora; no estorno de uma desistência, o aluguel continua parado até o valor voltar ao LOCATÁRIO.
+Se o Mercado Pago devolver ao LOCATÁRIO todo o pagamento do aluguel, o estorno do acordo e o da desistência não precisam mais ser feitos (cláusulas 8 e 11).
 
 13. ACORDO DESCUMPRIDO E RESTRIÇÃO DA CONTA
-Se quem paga não cumprir o acordo no prazo, tendo como pagar, o acordo fica descumprido. Antes disso, o servidor do AlugApp confere no meio de pagamento que o pagamento não foi feito.
-A conta de quem deve fica restrita: não pode pedir aluguel, aceitar pedidos nem anunciar, e os anúncios dela não recebem pedidos. Continua entrando no app, usando o Chat e pode quitar a qualquer momento, pelo app ou por fora. A restrição sai sozinha quando tudo o que a pessoa deve está quitado.
-O mesmo vale para o LOCADOR que não devolver no prazo um valor da cláusula 8.
+Se quem paga não cumprir o acordo no prazo, tendo como pagar, o acordo fica descumprido. Antes disso, o servidor do AlugApp confere no meio de pagamento que o pagamento não foi feito. O mesmo vale para o LOCADOR que não devolver no prazo um valor da cláusula 8.
+A conta de quem deve fica restrita: não pode pedir aluguel, aceitar pedidos, anunciar nem renovar anúncios, e os anúncios dela não recebem pedidos. Os pedidos que ela fez antes da restrição não podem ser aceitos enquanto a restrição durar. Quem estiver esperando resposta num anúncio dela é avisado de que o locador não pode aceitar pedidos no momento e pode cancelar o pedido.
+A conta restrita continua entrando no app, usando o Chat, cancelando ou recusando pedidos e terminando os aluguéis que já estavam em andamento, e pode quitar a qualquer momento, pelo app ou por fora. A restrição sai sozinha quando tudo o que a pessoa deve está quitado.
+A equipe do AlugApp pode remover a restrição, sempre com o motivo registrado (por exemplo, quando a pessoa comprova que pagou fora do app). A remoção tira só a restrição: o valor devido continua devido entre as partes e pode ser quitado pelo app ou por fora, e um novo descumprimento restringe a conta de novo.
 
 14. SEM ACORDO: DOSSIÊ E JUSTIÇA
 Se a reclamação terminar sem acordo ou com o acordo descumprido, cada parte pode gerar no app um dossiê em PDF com o anexo de identificação, este contrato e os aceites, a linha do tempo do aluguel, a lista de provas (com impressões digitais, horários e carimbos de tempo), as propostas e respostas e as mensagens do Chat do aluguel. O AlugApp guarda a impressão digital (código SHA-256) de cada dossiê gerado.
@@ -1226,13 +1239,23 @@ begin
   end if;
 end $$;
 
-create or replace function public.termos_versao_vigente()
-returns text
-language sql immutable
-set search_path = ''
-as $$
-  select '2026-12-v3'::text;
-$$;
+-- Termos de Uso 2026-12-v3. Só troca se a vigente é a v1, a v2 ou a própria
+-- v3: rodar de novo depois dos Termos v4 (Entrega 4) não volta para a v3.
+do $do$
+begin
+  if public.termos_versao_vigente() in ('2026-12-v1', '2026-12-v2', '2026-12-v3') then
+    execute $f$
+      create or replace function public.termos_versao_vigente()
+      returns text
+      language sql immutable
+      set search_path = ''
+      as $body$
+        select '2026-12-v3'::text;
+      $body$
+    $f$;
+  end if;
+end
+$do$;
 revoke all on function public.termos_versao_vigente() from public, anon, authenticated;
 grant execute on function public.termos_versao_vigente() to anon, authenticated;
 

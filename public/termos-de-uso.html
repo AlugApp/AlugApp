@@ -84,7 +84,8 @@
   <li>O AlugApp cobra uma taxa de <strong>10%</strong> do valor do aluguel pelo uso da plataforma. Essa taxa é <strong>descontada do valor que o locador recebe</strong> e é repassada ao AlugApp diretamente pelo meio de pagamento: num aluguel de R$ 10,00, o locador recebe R$ 9,00.</li>
   <li><strong>Desistência antes da entrega:</strong> enquanto o locador ainda não registrou a entrega do item, o locatário pode desistir do aluguel com <strong>estorno total</strong> do valor pago.</li>
   <li><strong>Pagamento sem aluguel válido volta:</strong> um pagamento feito depois que o pedido foi cancelado, recusado ou expirou, ou pago em duplicidade, é estornado automaticamente.</li>
-  <li><strong>Estorno que falha:</strong> esses estornos são feitos pelo servidor do AlugApp, no Mercado Pago, a partir da conta do locador, que recebeu o dinheiro. Nos aluguéis com contrato a partir da versão 3, se um deles falhar (por exemplo, por falta de saldo ou conta desconectada), o locador é avisado e tem <strong>72 horas</strong> para tentar de novo pelo app ou devolver o valor por fora. Depois disso, vale a restrição do item 6.8. Enquanto o estorno de uma desistência não for resolvido, o aluguel não segue (o item não pode ser entregue pelo app), inclusive quando o locatário responde que não recebeu o valor por fora (nesse caso, o locador pode tentar o estorno de novo pelo app, sem restrição automática, e o fato fica registrado); quando o locatário confirma que recebeu o valor por fora, o aluguel é cancelado.</li>
+  <li><strong>Estorno que falha:</strong> esses estornos são feitos pelo servidor do AlugApp, no Mercado Pago, a partir da conta do locador, que recebeu o dinheiro. Nos aluguéis com contrato a partir da versão 3, se um deles falhar (por exemplo, por falta de saldo ou conta desconectada), o locador é avisado e tem <strong>72 horas</strong> para tentar de novo pelo app ou devolver o valor por fora. Depois disso, vale a restrição do item 6.8.</li>
+  <li><strong>Desistência com o estorno em aberto:</strong> enquanto o estorno de uma desistência não for resolvido, o aluguel não segue: o item não pode ser entregue nem recebido pelo app, não cabe reclamação e o aluguel só pode ser cancelado. Isso vale também quando o locatário responde que não recebeu o valor por fora: o fato fica registrado, sem restrição automática, e o locador pode tentar o estorno de novo pelo app ou informar de novo um pagamento por fora. Quando o valor volta ao locatário, pelo Mercado Pago ou por fora com o recebimento confirmado, o aluguel é cancelado.</li>
   <li>Fora desses casos, o dinheiro só se move por um acordo na reclamação (item 6), com um valor que quem paga propôs ou aceitou.</li>
   <li>A equipe do AlugApp não faz estornos nem move dinheiro entre as partes.</li>
 </ul>
@@ -132,12 +133,25 @@
 <h3>6.5 Pagamento por fora</h3>
 <ul>
   <li>Se o app não conseguir fazer o pagamento ou o estorno (por exemplo, prazo de estorno do Mercado Pago vencido, falhas repetidas ou conta do locador desconectada), quem paga pode pagar por fora, por Pix direto à outra parte, e avisar no app.</li>
-  <li>Quem recebe confirma ou nega o recebimento no app. Com a confirmação, a obrigação está cumprida. Se quem recebe negar, a reclamação termina sem acordo, sem restrição automática, e o fato fica registrado.</li>
+  <li>Quem recebe confirma ou nega o recebimento no app. Com a confirmação, a obrigação está cumprida.</li>
+  <li>Se quem recebe negar o recebimento, o fato fica registrado e:
+    <ul>
+      <li>num acordo que ainda não foi descumprido, a reclamação termina sem acordo, sem restrição automática;</li>
+      <li>num acordo ou estorno já descumprido (item 6.8), a restrição continua, e quem paga pode informar de novo um pagamento por fora ou quitar pelo app;</li>
+      <li>num estorno automático (item 5) que ainda não foi descumprido, não há restrição automática, e o locador pode tentar o estorno de novo pelo app ou informar de novo um pagamento por fora; no estorno de uma desistência, o aluguel continua parado até o valor voltar ao locatário.</li>
+    </ul>
+  </li>
   <li>Ninguém sofre restrição por falha técnica do app ou do Mercado Pago.</li>
 </ul>
 
-<h3>6.6 Disputa no Mercado Pago</h3>
-<p>Se o pagamento do aluguel entrar em disputa ou contestação no Mercado Pago, a reclamação fica pausada e os prazos param. Se o Mercado Pago devolver o pagamento ao locatário, a reclamação aberta pelo locatário termina, e a aberta pelo locador continua de onde parou, com <strong>72 horas novas</strong> para responder e para pagar. Se a disputa terminar sem devolução, a reclamação continua de onde parou, também com <strong>72 horas novas</strong>.</p>
+<h3>6.6 Disputa e devolução pelo Mercado Pago</h3>
+<p>Se o pagamento do aluguel entrar em disputa ou contestação no Mercado Pago, a reclamação fica pausada e os prazos param. Se a disputa terminar sem devolução, a reclamação continua de onde parou, com <strong>72 horas novas</strong> para responder e para pagar.</p>
+<p>Se o Mercado Pago devolver ao locatário <strong>todo</strong> o pagamento do aluguel, com ou sem disputa:</p>
+<ul>
+  <li>a reclamação aberta pelo locatário que ainda não tem acordo termina, e nenhum acordo de estorno é mais aceito nesse aluguel;</li>
+  <li>o acordo de estorno já fechado não precisa mais ser pago, porque o valor já voltou ao locatário;</li>
+  <li>a reclamação aberta pelo locador continua de onde parou, com <strong>72 horas novas</strong> para responder e para pagar.</li>
+</ul>
 
 <h3>6.7 Avisos de prazo</h3>
 <p>O app avisa as partes cerca de 24 horas antes do fim de cada prazo (responder a proposta, pagar, refazer o estorno, pagar por fora, contestar a devolução e as confirmações automáticas). Esses avisos aparecem sempre, mesmo com os avisos de pedidos e de pagamentos desligados no Perfil. O mesmo vale para os avisos de que a conta ficou restrita ou deixou de ficar (item 6.8).</p>
@@ -149,8 +163,7 @@
   <li>A restrição sai sozinha quando tudo o que a pessoa deve está quitado.</li>
   <li>O mesmo vale para o locador que não devolver no prazo um estorno automático que falhou (item 5).</li>
   <li>A restrição nasce só do acordo ou do estorno descumprido: a equipe do AlugApp não aplica restrição por conta própria. Para fraude e outras violações destes Termos, vale o item 8.</li>
-  <li>A equipe do AlugApp pode remover uma restrição, sempre com o motivo registrado (por exemplo, quando a pessoa comprova que quitou fora do app). A remoção vale para o que a pessoa devia naquele momento: um novo acordo ou estorno descumprido depois disso restringe a conta de novo.</li>
-
+  <li>A equipe do AlugApp pode remover uma restrição, sempre com o motivo registrado (por exemplo, quando a pessoa comprova que quitou fora do app). A remoção tira só a restrição do que a pessoa devia naquele momento: o valor devido continua devido entre as partes e pode ser quitado pelo app ou por fora, e um novo acordo ou estorno descumprido depois disso restringe a conta de novo.</li>
 </ul>
 
 <h3>6.9 Sem acordo: dossiê</h3>
