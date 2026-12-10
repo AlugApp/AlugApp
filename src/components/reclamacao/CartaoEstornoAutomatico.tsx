@@ -47,7 +47,10 @@ function textoDoEstado(e: EstornoAutomatico, papel: Papel | null): string {
     case 'cumprido_por_fora':
       return 'O valor foi devolvido por fora e o recebimento foi confirmado.';
     case 'recebimento_negado':
-      return 'O locatário informou que não recebeu o pagamento por fora. O fato fica registrado.';
+      // Na desistência, o valor não voltou: o aluguel continua parado (só pode ser cancelado).
+      return e.origem === 'desistencia'
+        ? 'O locatário informou que não recebeu o pagamento por fora. O fato fica registrado e, enquanto o valor não voltar, o aluguel não segue: só pode ser cancelado.'
+        : 'O locatário informou que não recebeu o pagamento por fora. O fato fica registrado.';
     case 'descumprido':
       if (e.quitado_em) return `Quitado em ${formatarPrazo(e.quitado_em)}.`;
       return locador

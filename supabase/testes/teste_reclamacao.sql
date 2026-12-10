@@ -49,8 +49,10 @@
 --      acrescentar dano, pausa (20261224_reclamacao_rito)
 --   3. Dinheiro: indenização (meio e tarifa reais, líquido abaixo do acordo,
 --      paga pelo app com o por fora sem resposta), estorno do acordo, por
---      fora, descumprimento, restrição e quitação, estorno automático,
---      disputa no MP, pagamento duplicado (20261225_reclamacao_dinheiro)
+--      fora, descumprimento (só com o prazo vencido há mais de 1 h),
+--      restrição e quitação, estorno automático, desistência em aberto
+--      (inclusive com o recebimento do por fora negado), disputa no MP,
+--      pagamento duplicado (20261225_reclamacao_dinheiro)
 --   4. Prazos e guarda: confirmação e conclusão automáticas, devolução não
 --      contestada, propostas vencidas, lembretes, nenhum job marca
 --      descumprimento, guarda dos arquivos, aviso 30 dias antes de apagar
@@ -1691,10 +1693,14 @@ begin
                     pg_temp.teste_vencidos('reclamacao', v_r4)
                     || ' / ' || (select rc.status from public.reclamacao rc where rc.idreclamacao = v_r4)];
 
-    -- Viagem no tempo: o prazo de 72 h venceu há 1 minuto (a lista espera 1 h).
+    -- Viagem no tempo: o prazo de 72 h venceu há 1 minuto (a lista e a marcação
+    -- esperam 1 h).
     update public.reclamacao set prazo_pagamento_em = now() - interval '1 minute' where idreclamacao = v_r4;
-    r := r || array['servidor', 'Prazo vencido há 1 minuto (vencidos)', 'não listado',
-                    pg_temp.teste_vencidos('reclamacao', v_r4)];
+    perform public.marcar_descumprido_server('reclamacao', v_r4);
+    r := r || array['servidor', 'Prazo vencido há 1 minuto (vencidos / depois de marcar descumprido)',
+                    'não listado / aguardando_estorno',
+                    pg_temp.teste_vencidos('reclamacao', v_r4)
+                    || ' / ' || (select rc.status from public.reclamacao rc where rc.idreclamacao = v_r4)];
     -- Venceu há 2 h.
     update public.reclamacao set prazo_pagamento_em = now() - interval '2 hours' where idreclamacao = v_r4;
     r := r || array['servidor', 'Prazo vencido há 2 h sem estorno (vencidos)', 'listado, valor 2000',
@@ -1780,7 +1786,7 @@ begin
 
     r := r || array['locatário A', 'Informar pagamento por fora da indenização', 'ok',
       pg_temp.teste_rpc(a_auth, a_email, format('select public.oferecer_pagamento_por_fora(''reclamacao'', %s)', v_r6))];
-    update public.reclamacao set prazo_pagamento_em = now() - interval '1 minute' where idreclamacao = v_r6;
+    update public.reclamacao set prazo_pagamento_em = now() - interval '2 hours' where idreclamacao = v_r6;
     perform public.marcar_descumprido_server('reclamacao', v_r6);
     r := r || array['servidor', 'Por fora informado e prazo vencido (vencidos / depois de marcar descumprido)',
                     'não listado / aguardando_pagamento',
@@ -1875,8 +1881,11 @@ begin
                      from public.estorno_automatico e where e.id = v_e)];
 
     update public.estorno_automatico set prazo_em = now() - interval '1 minute' where id = v_e;
-    r := r || array['servidor', 'Prazo do estorno vencido há 1 minuto (vencidos)', 'não listado',
-                    pg_temp.teste_vencidos('estorno_automatico', v_e)];
+    perform public.marcar_descumprido_server('estorno_automatico', v_e);
+    r := r || array['servidor', 'Prazo do estorno vencido há 1 minuto (vencidos / depois de marcar descumprido)',
+                    'não listado / falhou',
+                    pg_temp.teste_vencidos('estorno_automatico', v_e)
+                    || ' / ' || (select e.status from public.estorno_automatico e where e.id = v_e)];
     update public.estorno_automatico set prazo_em = now() - interval '2 hours' where id = v_e;
     r := r || array['servidor', 'Prazo do estorno vencido há 2 h (vencidos)', 'listado, valor 7500',
                     pg_temp.teste_vencidos('estorno_automatico', v_e)];
@@ -1964,6 +1973,29 @@ begin
                                                   where a.idsolicitacao = v_sol and not a.resolvido
                                                     and a.tipo in ('estorno_falhou_recebedor', 'pagamento_apos_cancelamento'))
                                      then 'com alerta aberto' else 'sem alerta aberto' end];
+
+    -- Desistência com o recebimento do por fora negado: o valor não voltou, o
+    -- aluguel continua parado (só pode ser cancelado) e o reembolso feito
+    -- depois no Mercado Pago dá o estorno por feito.
+    v_sol := pg_temp.teste_aluguel(b_auth, b_id, a_id, 'aprovado');
+    perform pg_temp.teste_transacao(v_sol, 'pago', pg_temp.teste_pid(v_sol, 1));
+    v_j := pg_temp.teste_webhook(v_sol, pg_temp.teste_pid(v_sol, 1), 'approved', 7500, 0);
+    v_e := public.registrar_falha_estorno_server(v_sol, pg_temp.teste_pid(v_sol, 1), 'desistencia', 'conta_mp_revogada');
+    perform pg_temp.teste_rpc(b_auth, b_email, format('select public.oferecer_pagamento_por_fora(''estorno_automatico'', %s)', v_e));
+    r := r || array['locatário A', 'Negar o recebimento por fora da desistência', 'ok',
+      pg_temp.teste_rpc(a_auth, a_email, format('select public.negar_recebimento_por_fora(''estorno_automatico'', %s)', v_e))];
+    begin
+      update public.solicitacao_aluguel set status = 'aguardando_entrega' where idsolicitacao = v_sol;
+      r := r || array['servidor', 'Aluguel segue (aguardando_entrega) com o recebimento do por fora negado', m_desist, 'seguiu'];
+    exception when others then
+      r := r || array['servidor', 'Aluguel segue (aguardando_entrega) com o recebimento do por fora negado', m_desist, sqlerrm];
+    end;
+    v_j := pg_temp.teste_webhook(v_sol, pg_temp.teste_pid(v_sol, 1), 'refunded', 7500, 7500);
+    r := r || array['servidor', 'Reembolso no MP depois do recebimento negado (estorno / aluguel / conta do locador)',
+                    'feito / cancelado / livre',
+                    (select e.status from public.estorno_automatico e where e.id = v_e)
+                    || ' / ' || (select s.status from public.solicitacao_aluguel s where s.idsolicitacao = v_sol)
+                    || ' / ' || pg_temp.teste_restricao(b_id)];
 
     -- Desistência paga por fora: o pedido termina cancelado e o pagamento não
     -- gera outro estorno.
@@ -2623,7 +2655,7 @@ begin
 
     -- Contas: x anonimizada sem dívida; y anonimizada com acordo descumprido.
     v_ry := pg_temp.teste_acordo_indenizacao(b_auth, b_id, b_email, y_auth, y_id, y_email, 1000);
-    update public.reclamacao set prazo_pagamento_em = now() - interval '1 minute' where idreclamacao = v_ry;
+    update public.reclamacao set prazo_pagamento_em = now() - interval '2 hours' where idreclamacao = v_ry;
     perform public.marcar_descumprido_server('reclamacao', v_ry);
     begin
       perform privado.anonimizar_usuario(x_id);
@@ -2785,18 +2817,33 @@ begin
     v_hash_ac := privado.hash_texto(privado.montar_texto_contrato(v_versao, v_item_c, v_ini, v_fim, a_id));
     v_hash_cb := privado.hash_texto(privado.montar_texto_contrato(v_versao, v_item_b, v_ini, v_fim, c_id));
 
-    -- A: indenização com o por fora liberado, sem pagamento no prazo.
+    -- A: indenização com o por fora liberado, sem pagamento no prazo. Vencida
+    -- há menos de 1 h, ainda não é descumprida (um pagamento feito no fim do
+    -- prazo pode estar chegando); vencida há 2 h, é.
     v_ra := pg_temp.teste_acordo_indenizacao(b_auth, b_id, b_email, a_auth, a_id, a_email, 5000);
     select rc.idsolicitacao into v_sol_ra from public.reclamacao rc where rc.idreclamacao = v_ra;
     perform public.liberar_por_fora_server(v_ra);
-    update public.reclamacao set prazo_pagamento_em = now() - interval '1 minute' where idreclamacao = v_ra;
+    update public.reclamacao set prazo_pagamento_em = now() - interval '30 minutes' where idreclamacao = v_ra;
+    perform public.marcar_descumprido_server('reclamacao', v_ra);
+    r := r || array['servidor', 'Indenização vencida há 30 min, marcar descumprido (reclamação / conta de A)',
+                    'aguardando_pagamento / livre',
+                    (select rc.status from public.reclamacao rc where rc.idreclamacao = v_ra)
+                    || ' / ' || pg_temp.teste_restricao(a_id)];
+    update public.reclamacao set prazo_pagamento_em = now() - interval '2 hours' where idreclamacao = v_ra;
     perform public.marcar_descumprido_server('reclamacao', v_ra);
 
-    -- B: estorno da desistência que falhou, sem devolução no prazo.
+    -- B: estorno da desistência que falhou, sem devolução no prazo (a mesma
+    -- folga de 1 h).
     v_sol := pg_temp.teste_aluguel(b_auth, b_id, a_id, 'aprovado');
     perform pg_temp.teste_transacao(v_sol, 'pago', pg_temp.teste_pid(v_sol, 1));
     v_e := public.registrar_falha_estorno_server(v_sol, pg_temp.teste_pid(v_sol, 1), 'desistencia', 'conta_mp_revogada');
-    update public.estorno_automatico set prazo_em = now() - interval '1 minute' where id = v_e;
+    update public.estorno_automatico set prazo_em = now() - interval '30 minutes' where id = v_e;
+    perform public.marcar_descumprido_server('estorno_automatico', v_e);
+    r := r || array['servidor', 'Estorno da desistência vencido há 30 min, marcar descumprido (estorno / conta de B)',
+                    'falhou / livre',
+                    (select e.status from public.estorno_automatico e where e.id = v_e)
+                    || ' / ' || pg_temp.teste_restricao(b_id)];
+    update public.estorno_automatico set prazo_em = now() - interval '2 hours' where id = v_e;
     perform public.marcar_descumprido_server('estorno_automatico', v_e);
 
     r := r || array['servidor', 'Contas depois dos descumprimentos (A / B / C)', 'restrita / restrita / livre',
@@ -3211,7 +3258,7 @@ begin
     v_sol2 := pg_temp.teste_aluguel(b_auth, b_id, a_id, 'aprovado');
     perform pg_temp.teste_transacao(v_sol2, 'pago', pg_temp.teste_pid(v_sol2, 1));
     v_e2 := public.registrar_falha_estorno_server(v_sol2, pg_temp.teste_pid(v_sol2, 1), 'desistencia', 'conta_mp_revogada');
-    update public.estorno_automatico set prazo_em = now() - interval '1 minute' where id = v_e2;
+    update public.estorno_automatico set prazo_em = now() - interval '2 hours' where id = v_e2;
     perform public.marcar_descumprido_server('estorno_automatico', v_e2);
     r := r || array['servidor', 'Descumprimento no mesmo instante da remoção (mesmo instante / conta de B / dívidas que restringem / avisos de conta restrita / avisos a C)',
                     'sim / restrita / só o estorno novo / 2 / 2',

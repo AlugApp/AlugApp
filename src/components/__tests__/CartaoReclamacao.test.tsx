@@ -318,6 +318,40 @@ describe('Cartão da reclamação no Chat (RF051)', () => {
     expect(botao('Paguei por fora')).toBeNull();
   });
 
+  test('[AUT-246] desistência com o recebimento do por fora negado avisa que o aluguel não segue; outro estorno só registra o fato', () => {
+    const negado: EstornoAutomatico = {
+      id: 8,
+      idsolicitacao: 30,
+      mp_payment_id: '123456789',
+      origem: 'desistencia',
+      status: 'recebimento_negado',
+      tentativas: 3,
+      prazo_em: PRAZO,
+      por_fora_disponivel: true,
+      por_fora_oferecido_em: '2027-01-15T08:00:00-03:00',
+      recebido_confirmado_em: null,
+      recebimento_negado_em: '2027-01-15T09:00:00-03:00',
+      quitado_em: null,
+      criado_em: '2027-01-14T08:00:00-03:00',
+    };
+    render(<CartaoEstornoAutomatico estorno={negado} papel="locador" onAtualizar={jest.fn()} />);
+    expect(screen.getByText('Recebimento negado')).toBeInTheDocument();
+    expect(screen.getByText(/enquanto o valor não voltar, o aluguel não segue: só pode ser cancelado/)).toBeInTheDocument();
+    expect(botao('Tentar de novo')).toBeNull();
+    cleanup();
+
+    render(
+      <CartaoEstornoAutomatico
+        estorno={{ ...negado, origem: 'pagamento_duplicado' }}
+        papel="locatario"
+        onAtualizar={jest.fn()}
+      />,
+    );
+    expect(
+      screen.getByText('O locatário informou que não recebeu o pagamento por fora. O fato fica registrado.'),
+    ).toBeInTheDocument();
+  });
+
   test('"Acrescentar dano" abre um formulário por vez e envia o dano com as provas registradas', async () => {
     (buscarProvasSemReclamacao as jest.Mock).mockResolvedValue([{ id: 'ev-1', tipo: 'foto' }]);
     (acrescentarDano as jest.Mock).mockResolvedValue({ ok: true });

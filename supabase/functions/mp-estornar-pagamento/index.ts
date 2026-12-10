@@ -68,12 +68,17 @@ function mensagemEstornoJaRegistrado(status: string): string {
       return "Este pagamento já foi estornado.";
     case "cumprido_por_fora":
       return "O valor deste pagamento já foi devolvido por fora.";
+    case "recebimento_negado":
+      return "O estorno deste pagamento continua em aberto: o locatário respondeu que não recebeu o valor por fora. Veja no Chat.";
     default:
       return "Já existe um estorno registrado para este pagamento. Veja no Chat.";
   }
 }
 
-/** O estorno saiu: um estorno automático do mesmo pagamento que ainda conste em aberto fica feito. */
+/**
+ * O estorno saiu: um estorno automático do mesmo pagamento que ainda conste em aberto (pendente,
+ * falhou, recebimento negado ou descumprido sem quitação) fica feito.
+ */
 async function marcarEstornoAutomaticoFeito(service: SupabaseClient, idsolicitacao: number, approvedId: string) {
   const { data: est, error } = await service
     .from("estorno_automatico")
@@ -86,7 +91,11 @@ async function marcarEstornoAutomaticoFeito(service: SupabaseClient, idsolicitac
     return;
   }
   const emAberto =
-    est && (est.status === "pendente" || est.status === "falhou" || (est.status === "descumprido" && !est.quitado_em));
+    est &&
+    (est.status === "pendente" ||
+      est.status === "falhou" ||
+      est.status === "recebimento_negado" ||
+      (est.status === "descumprido" && !est.quitado_em));
   if (!emAberto) return;
   const { error: regErr } = await service.rpc("registrar_resultado_estorno_server", {
     p_tipo: "estorno_automatico",

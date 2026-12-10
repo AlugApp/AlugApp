@@ -44,7 +44,8 @@
 --       descumprimento, depois de consultar o Mercado Pago; nenhum job SQL).
 --       acordos_vencidos_server (privado.acordos_vencidos, com a mesma
 --       reserva) só lista o prazo vencido há mais de 1 h e sem webhook do
---       pagamento na fila (privado.webhook_pendente_do_acordo).
+--       pagamento na fila (privado.webhook_pendente_do_acordo);
+--       marcar_descumprido_server confere de novo, com a mesma folga de 1 h.
 -- App (authenticated): tentar_estorno_de_novo, oferecer_pagamento_por_fora,
 --   confirmar_recebimento_por_fora, negar_recebimento_por_fora.
 -- Interna: privado.atualizar_restricao(usuário): restrito_por_acordo_desde
@@ -60,10 +61,10 @@
 -- Gatilho privado.fn_reclamacao_reembolsado_antes (reclamacao): ao entrar em
 --   aguardando_estorno, guarda o reembolsado da transação em
 --   estorno_reembolsado_antes_centavos (a base do estorno do acordo).
--- Desistência com o estorno em aberto (pendente, falhou ou descumprido sem
---   quitação): o aluguel não segue, só pode ser cancelado (gatilho
---   privado.fn_solicitacao_desistencia_pendente, para todos); o por fora
---   confirmado cancela o pedido; a transação reembolsada (webhook) dá o
+-- Desistência com o estorno em aberto (pendente, falhou, recebimento negado
+--   ou descumprido sem quitação): o aluguel não segue, só pode ser cancelado
+--   (gatilho privado.fn_solicitacao_desistencia_pendente, para todos); o por
+--   fora confirmado cancela o pedido; a transação reembolsada (webhook) dá o
 --   estorno por feito (privado.fn_transacao_quita_desistencia). Vencidos e
 --   descumprimento valem em qualquer status do aluguel.
 -- public.fn_pagamento_apos_cancelamento (versão de 20261213) não avisa de novo
@@ -311,8 +312,10 @@ create policy estorno_automatico_select_admin on public.estorno_automatico
   for select to authenticated
   using ((select public.is_admin()));
 
--- Estorno da desistência ainda em aberto: pendente, falhou ou descumprido sem
--- quitação. Enquanto isso, o aluguel não segue (só pode ser cancelado).
+-- Estorno da desistência ainda em aberto: pendente, falhou, recebimento negado
+-- (o locatário respondeu que não recebeu o valor por fora: o dinheiro não
+-- voltou) ou descumprido sem quitação. Enquanto isso, o aluguel não segue (só
+-- pode ser cancelado).
 create or replace function privado.desistencia_em_aberto(p_idsolicitacao integer)
 returns boolean
 language sql stable
@@ -323,7 +326,8 @@ as $$
     from public.estorno_automatico e
     where e.idsolicitacao = p_idsolicitacao
       and e.origem = 'desistencia'
-      and (e.status in ('pendente', 'falhou') or (e.status = 'descumprido' and e.quitado_em is null))
+      and (e.status in ('pendente', 'falhou', 'recebimento_negado')
+           or (e.status = 'descumprido' and e.quitado_em is null))
   );
 $$;
 revoke all on function privado.desistencia_em_aberto(integer) from public, anon, authenticated, service_role;
@@ -347,7 +351,8 @@ begin
        from public.estorno_automatico e
        where e.idsolicitacao = new.idsolicitacao
          and e.origem = 'desistencia'
-         and (e.status in ('pendente', 'falhou') or (e.status = 'descumprido' and e.quitado_em is null))
+         and (e.status in ('pendente', 'falhou', 'recebimento_negado')
+              or (e.status = 'descumprido' and e.quitado_em is null))
      ) then
     raise exception 'O estorno da desistência deste aluguel ainda não foi resolvido. O aluguel não pode seguir.'
       using errcode = '22023';
@@ -680,11 +685,12 @@ create trigger trg_transacao_pausa_reclamacao
   for each row execute function privado.fn_transacao_pausa_reclamacao();
 
 -- Pagamento do aluguel reembolsado (webhook ou reconciliação): o estorno da
--- desistência desse pagamento que estava pendente, falhou ou foi descumprido
--- está feito, mesmo que o reembolso tenha saído fora do acordos-executar (pelo
--- mp-estornar-pagamento ou pelo locador direto no Mercado Pago). Mesmo efeito
--- do estorno feito pelo app (registrar_resultado_estorno_server): quitação,
--- restrição reavaliada e alertas resolvidos.
+-- desistência desse pagamento que estava pendente, falhou, com o recebimento
+-- negado ou descumprido está feito, mesmo que o reembolso tenha saído fora do
+-- acordos-executar (pelo mp-estornar-pagamento ou pelo locador direto no
+-- Mercado Pago). Mesmo efeito do estorno feito pelo app
+-- (registrar_resultado_estorno_server): quitação, restrição reavaliada e
+-- alertas resolvidos.
 create or replace function privado.fn_transacao_quita_desistencia()
 returns trigger
 language plpgsql security definer
@@ -706,7 +712,8 @@ begin
     where x.idsolicitacao = new.idsolicitacao
       and x.mp_payment_id = new.mp_payment_id_aprovado
       and x.origem = 'desistencia'
-      and (x.status in ('pendente', 'falhou') or (x.status = 'descumprido' and x.quitado_em is null))
+      and (x.status in ('pendente', 'falhou', 'recebimento_negado')
+           or (x.status = 'descumprido' and x.quitado_em is null))
     order by x.id
   loop
     perform public.registrar_resultado_estorno_server('estorno_automatico', e.id, true, false, null);
@@ -1804,8 +1811,10 @@ begin
   v_item := privado.nome_item_aluguel(v_idsol);
 
   if p_ok then
-    -- (descumprido sem quitação: o estorno saiu fora do app depois do prazo.)
-    if v_est.status in ('pendente', 'falhou') or (v_est.status = 'descumprido' and v_est.quitado_em is null) then
+    -- (descumprido sem quitação: o estorno saiu fora do app depois do prazo;
+    -- recebimento negado: o por fora não chegou, e o reembolso saiu depois.)
+    if v_est.status in ('pendente', 'falhou', 'recebimento_negado')
+       or (v_est.status = 'descumprido' and v_est.quitado_em is null) then
       update public.estorno_automatico
          set status = 'feito',
              ultimo_erro = null,
@@ -2182,8 +2191,9 @@ $$;
 
 -- Descumprimento, depois de acordos-executar consultar o Mercado Pago e não
 -- achar o pagamento/estorno. Confere de novo as condições de
--- acordos_vencidos_server (o prazo vencido e nenhum webhook do pagamento na
--- fila; a folga de 1 h fica na lista); se não valem mais, não faz nada.
+-- acordos_vencidos_server (o prazo vencido há mais de 1 h, a mesma folga da
+-- lista, e nenhum webhook do pagamento na fila); se não valem mais, não faz
+-- nada.
 create or replace function public.marcar_descumprido_server(p_tipo text, p_id bigint)
 returns void
 language plpgsql security definer
@@ -2210,7 +2220,7 @@ begin
 
     if v_sol.eh_moderacao
        or v_rec.prazo_pagamento_em is null
-       or v_rec.prazo_pagamento_em >= now()
+       or v_rec.prazo_pagamento_em >= now() - interval '1 hour'
        or privado.webhook_pendente_do_acordo('reclamacao', p_id)
        or (v_rec.por_fora_oferecido_em is not null
            and v_rec.recebido_confirmado_em is null and v_rec.recebimento_negado_em is null)
@@ -2238,7 +2248,7 @@ begin
   -- enquanto ela está em aberto; ver trg_solicitacao_desistencia_pendente).
   if v_sol.eh_moderacao
      or v_est.status <> 'falhou'
-     or v_est.prazo_em >= now()
+     or v_est.prazo_em >= now() - interval '1 hour'
      or privado.webhook_pendente_do_acordo('estorno_automatico', p_id)
      or (v_est.por_fora_oferecido_em is not null
          and v_est.recebido_confirmado_em is null and v_est.recebimento_negado_em is null) then
