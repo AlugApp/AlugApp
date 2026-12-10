@@ -3445,6 +3445,24 @@
           "file": "src/lib/__tests__/pagamentos.test.ts"
         },
         {
+          "key": "AUT-247",
+          "title": "estorno já registrado: mostra o texto do servidor e, sem ele, \"O estorno deste pagamento já está registrado\"",
+          "rf": [
+            "RF039"
+          ],
+          "file": "src/lib/__tests__/estornoPagamento.test.ts",
+          "behavior": "negative"
+        },
+        {
+          "key": "AUT-248",
+          "title": "503 sem texto do servidor mostra \"Não foi possível consultar agora\"; nenhum erro sai com a mensagem genérica em inglês",
+          "rf": [
+            "RF039"
+          ],
+          "file": "src/lib/__tests__/estornoPagamento.test.ts",
+          "behavior": "negative"
+        },
+        {
           "key": "AUT-181",
           "title": "usa a taxa lida das tarifas: se muda por meio de pagamento, mostra a maior e o mínimo que o locador recebe",
           "rf": [
@@ -3835,6 +3853,15 @@
         {
           "key": "AUT-224",
           "title": "acordo descumprido mostra \"Quitar agora\" a quem deve; estorno automático que falhou mostra \"Tentar de novo\" e \"Paguei por fora\" ao locador",
+          "rf": [
+            "RF051",
+            "RF052"
+          ],
+          "file": "src/components/__tests__/CartaoReclamacao.test.tsx"
+        },
+        {
+          "key": "AUT-246",
+          "title": "desistência com o recebimento do por fora negado avisa que o aluguel não segue; outro estorno só registra o fato",
           "rf": [
             "RF051",
             "RF052"

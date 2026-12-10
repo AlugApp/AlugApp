@@ -670,6 +670,13 @@ export async function iniciarPagamentoMercadoPago(
 }
 
 /** Solicita estorno server-side via Edge Function (valida elegibilidade e consulta API MP). */
+/** O pagamento já tem estorno automático registrado (409 estorno_ja_registrado do mp-estornar-pagamento). */
+export const MSG_ESTORNO_JA_REGISTRADO = 'O estorno deste pagamento já está registrado. Acompanhe pelo Chat.';
+/** mp-estornar-pagamento respondeu 503: não conseguiu consultar a conta, o estorno ou o Mercado Pago. */
+export const MSG_ESTORNO_CONSULTA_INDISPONIVEL = 'Não foi possível consultar agora. Tente de novo em alguns minutos.';
+/** Outra resposta de erro sem texto do servidor. */
+export const MSG_ESTORNO_NAO_PEDIDO = 'Não foi possível pedir o estorno agora. Tente de novo em alguns minutos.';
+
 export async function solicitarEstornoMercadoPago(
   idsolicitacao: number,
   motivo?: string
@@ -688,10 +695,22 @@ export async function solicitarEstornoMercadoPago(
   });
 
   if (error) {
-    const det = await extrairDetalhesErroEdgeFunction(
-      error,
-      'Erro ao solicitar estorno no servidor.'
-    );
+    const fallback = 'Erro ao solicitar estorno no servidor.';
+    const det = await extrairDetalhesErroEdgeFunction(error, fallback);
+    const errObj = error as { message?: string; context?: { status?: number } } | null;
+    // Sem o texto do servidor (corpo vazio ou ilegível), sobra a mensagem genérica do
+    // supabase-js, em inglês: troca pelo texto claro do caso.
+    const semTextoDoServidor = det.mensagem === fallback || det.mensagem === errObj?.message;
+    if (semTextoDoServidor) {
+      const status = errObj?.context?.status;
+      if (det.codigo === 'estorno_ja_registrado') {
+        return { data: null, error: MSG_ESTORNO_JA_REGISTRADO, codigo: det.codigo };
+      }
+      if (status === 503) {
+        return { data: null, error: MSG_ESTORNO_CONSULTA_INDISPONIVEL, codigo: det.codigo };
+      }
+      return { data: null, error: MSG_ESTORNO_NAO_PEDIDO, codigo: det.codigo };
+    }
     return {
       data: null,
       error: det.mensagem,
