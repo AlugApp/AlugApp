@@ -50,7 +50,8 @@
 --   job_apagar_registros_vencidos()        guarda de 5 anos (só o dono do
 --       banco: pg_cron ou SQL Editor). Nos aluguéis com encerrado_em há mais
 --       de 5 anos, sem arquivo de prova ainda no bucket (arquivo_apagado_em
---       nulo) e sem acordo ou estorno automático em aberto, apaga, nesta
+--       nulo) e sem acordo ou estorno automático em aberto (o estorno com o
+--       recebimento do por fora negado conta como em aberto), apaga, nesta
 --       ordem, dossie_gerado, reclamacao_aviso, reclamacao_proposta,
 --       reclamacao_pagamento, evidencia, reclamacao, estorno_automatico e
 --       contrato_aluguel (até 1000 aluguéis por vez; o pedido, a transação e
@@ -169,7 +170,9 @@ revoke all on function privado.chave_prazo(text, timestamptz) from public, anon,
 
 -- A pessoa ainda pode dever por um acordo: reclamação em andamento em que ela
 -- é quem paga (o outro lado abriu), acordo descumprido sem quitação, ou
--- estorno automático de aluguel em que ela é o locador ainda não resolvido.
+-- estorno automático de aluguel em que ela é o locador ainda não resolvido
+-- (pendente, falhou, com o recebimento do por fora negado, porque a disputa
+-- entre as partes não terminou, ou descumprido sem quitação).
 -- Enquanto isso, o cpf_hash de uma conta anonimizada fica.
 create or replace function privado.tem_acordo_em_aberto(p_iduser bigint)
 returns boolean
@@ -189,7 +192,7 @@ as $$
            from public.estorno_automatico e
            join public.solicitacao_aluguel s on s.idsolicitacao = e.idsolicitacao
            where s.idlocador = p_iduser
-             and (e.status in ('pendente', 'falhou')
+             and (e.status in ('pendente', 'falhou', 'recebimento_negado')
                   or (e.descumprido_em is not null and e.quitado_em is null))
          );
 $$;
@@ -660,14 +663,15 @@ begin
       -- Arquivo de prova ainda no bucket: espera a guarda dos arquivos.
       and not exists (select 1 from public.evidencia e
                       where e.idsolicitacao = s.idsolicitacao and e.arquivo_apagado_em is null)
-      -- Acordo ou estorno automático em aberto: o registro fica.
+      -- Acordo ou estorno automático em aberto (inclusive com o recebimento do
+      -- por fora negado): o registro fica.
       and not exists (select 1 from public.reclamacao r
                       where r.idsolicitacao = s.idsolicitacao
                         and (r.encerrada_em is null
                              or (r.status = 'acordo_descumprido' and r.quitado_em is null)))
       and not exists (select 1 from public.estorno_automatico e
                       where e.idsolicitacao = s.idsolicitacao
-                        and (e.status in ('pendente', 'falhou')
+                        and (e.status in ('pendente', 'falhou', 'recebimento_negado')
                              or (e.descumprido_em is not null and e.quitado_em is null)))
       and (exists (select 1 from public.contrato_aluguel c where c.idsolicitacao = s.idsolicitacao)
            or exists (select 1 from public.evidencia e where e.idsolicitacao = s.idsolicitacao)

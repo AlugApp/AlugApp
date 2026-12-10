@@ -58,8 +58,8 @@
 --   4. Prazos e guarda: confirmação e conclusão automáticas, devolução não
 --      contestada, propostas vencidas, lembretes, nenhum job marca
 --      descumprimento, guarda dos arquivos, aviso 30 dias antes de apagar
---      as provas, guarda de 5 anos, cpf_hash
---      (20261226_jobs_protecao)
+--      as provas, guarda de 5 anos, cpf_hash (o estorno com o recebimento
+--      do por fora negado conta como em aberto) (20261226_jobs_protecao)
 --   5. Restrição da conta: quem está restrito não pede, não aceita, não
 --      anuncia, não renova anúncio e a prévia recusa; edita o anúncio, usa o
 --      Chat, cancela e rejeita pedido, paga por fora, tenta o estorno de novo
@@ -2361,12 +2361,13 @@ declare
   b_id bigint; b_auth uuid; b_email text; b_cpf text;   -- locador
   x_id bigint; x_auth uuid; x_email text; x_cpf text;   -- conta anonimizada sem dívida
   y_id bigint; y_auth uuid; y_email text; y_cpf text;   -- conta anonimizada com acordo descumprido
+  z_id bigint; z_auth uuid; z_email text; z_cpf text;   -- conta anonimizada com estorno de recebimento negado
   v_s1 integer; v_s2 integer; v_s3 integer; v_s4 integer;
   v_sol integer; v_sol2 integer; v_sol3 integer;
   v_l1 integer; v_l2 integer; v_l3 integer; v_l5 integer; v_l6 integer;
   v_n1 integer; v_n2 integer;
   v_p1 integer; v_p2 integer; v_p3 integer;
-  v_g1 integer; v_g2 integer; v_g3 integer;
+  v_g1 integer; v_g2 integer; v_g3 integer; v_g4 integer;
   v_q1 integer; v_q2 integer; v_rq1 bigint; v_rq2 bigint;
   v_r  bigint; v_r2 bigint; v_r3 bigint; v_r4 bigint; v_r5 bigint; v_r6 bigint;
   v_r7 bigint; v_r8 bigint; v_r9 bigint; v_rg1 bigint; v_rg2 bigint; v_rg3 bigint; v_ry bigint;
@@ -2388,6 +2389,7 @@ begin
     select * into b_id, b_auth, b_email, b_cpf from pg_temp.teste_criar_usuario('Bruno Teste Prazos', true);
     select * into x_id, x_auth, x_email, x_cpf from pg_temp.teste_criar_usuario('Carla Teste Prazos', true);
     select * into y_id, y_auth, y_email, y_cpf from pg_temp.teste_criar_usuario('Davi Teste Prazos', true);
+    select * into z_id, z_auth, z_email, z_cpf from pg_temp.teste_criar_usuario('Elisa Teste Prazos', true);
 
     -- ------------------------------------ confirmação automática do recebimento
     -- s1: início há 3 dias, entrega registrada depois; s2: entrega registrada
@@ -2731,20 +2733,36 @@ begin
     v_ry := pg_temp.teste_acordo_indenizacao(b_auth, b_id, b_email, y_auth, y_id, y_email, 1000);
     update public.reclamacao set prazo_pagamento_em = now() - interval '2 hours' where idreclamacao = v_ry;
     perform public.marcar_descumprido_server('reclamacao', v_ry);
+    -- g4: desistência de z (locadora) com o recebimento do por fora negado e o
+    -- aluguel cancelado há 5 anos e 1 dia: a disputa entre as partes não
+    -- terminou, então o registro e o cpf_hash de z ficam.
+    v_g4 := pg_temp.teste_aluguel(z_auth, z_id, a_id, 'aprovado');
+    perform pg_temp.teste_transacao(v_g4, 'pago', pg_temp.teste_pid(v_g4, 1));
+    v_e := public.registrar_falha_estorno_server(v_g4, pg_temp.teste_pid(v_g4, 1), 'desistencia', 'conta_mp_revogada');
+    perform pg_temp.teste_rpc(z_auth, z_email, format('select public.oferecer_pagamento_por_fora(''estorno_automatico'', %s)', v_e));
+    perform pg_temp.teste_rpc(a_auth, a_email, format('select public.negar_recebimento_por_fora(''estorno_automatico'', %s)', v_e));
+    update public.solicitacao_aluguel set status = 'cancelado' where idsolicitacao = v_g4;
+    update public.solicitacao_aluguel set encerrado_em = now() - interval '5 years 1 day' where idsolicitacao = v_g4;
     begin
       perform privado.anonimizar_usuario(x_id);
       perform privado.anonimizar_usuario(y_id);
+      perform privado.anonimizar_usuario(z_id);
       v_txt := 'ok';
     exception when others then
       v_txt := sqlerrm;
     end;
-    r := r || array['servidor (postgres)', 'Anonimizar as contas de teste x e y', 'ok', v_txt];
+    r := r || array['servidor (postgres)', 'Anonimizar as contas de teste x, y e z', 'ok', v_txt];
+    r := r || array['servidor (postgres)', 'Estorno de z com o recebimento negado (status / acordo em aberto / conta de z)',
+                    'recebimento_negado / sim / livre',
+                    (select e.status from public.estorno_automatico e where e.id = v_e)
+                    || ' / ' || case when privado.tem_acordo_em_aberto(z_id) then 'sim' else 'não' end
+                    || ' / ' || pg_temp.teste_restricao(z_id)];
     update public.users set cpf_hash = null where id = x_id;
     r := r || array['servidor (postgres)', 'Limpar cpf_hash de conta anonimizada fora do job', 'fica',
                     (select case when u.cpf_hash is null then 'limpo' else 'fica' end from public.users u where u.id = x_id)];
 
     begin
-      v_n := privado.apagar_registros_vencidos(array[v_g1, v_g2, v_g3], array[x_id, y_id, a_id]);
+      v_n := privado.apagar_registros_vencidos(array[v_g1, v_g2, v_g3, v_g4], array[x_id, y_id, a_id, z_id]);
       v_txt := v_n::text;
     exception when others then
       v_txt := sqlerrm;
@@ -2756,11 +2774,17 @@ begin
                     pg_temp.teste_registros(v_g2, v_rg2)];
     r := r || array['servidor (postgres)', 'Aluguel de 5 anos e 1 dia com arquivo ainda no bucket', '1 / 1 / 1 / 1 / 1 / 1 / pedido fica',
                     pg_temp.teste_registros(v_g3, v_rg3)];
-    r := r || array['servidor (postgres)', 'cpf_hash: anonimizada sem dívida / anonimizada com dívida / conta normal',
-                    'limpo / fica / fica',
+    r := r || array['servidor (postgres)', 'Aluguel de 5 anos e 1 dia com o estorno de recebimento negado (contrato / estorno / pedido)',
+                    '1 / 1 / pedido fica',
+                    (select count(*) from public.contrato_aluguel c where c.idsolicitacao = v_g4)::text
+                    || ' / ' || (select count(*) from public.estorno_automatico e where e.idsolicitacao = v_g4)::text
+                    || ' / ' || case when exists (select 1 from public.solicitacao_aluguel s where s.idsolicitacao = v_g4)
+                                     then 'pedido fica' else 'pedido apagado' end];
+    r := r || array['servidor (postgres)', 'cpf_hash: anonimizada sem dívida / anonimizada com dívida / conta normal / anonimizada com estorno de recebimento negado',
+                    'limpo / fica / fica / fica',
                     (select string_agg(case when u.cpf_hash is null then 'limpo' else 'fica' end, ' / '
-                                       order by array_position(array[x_id, y_id, a_id], u.id))
-                     from public.users u where u.id in (x_id, y_id, a_id))];
+                                       order by array_position(array[x_id, y_id, a_id, z_id], u.id))
+                     from public.users u where u.id in (x_id, y_id, a_id, z_id))];
 
     -- ------------------------------------------------------ permissões
     r := r || array['servidor', 'Jobs que a service role executa',
