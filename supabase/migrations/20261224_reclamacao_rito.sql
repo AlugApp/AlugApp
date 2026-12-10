@@ -646,6 +646,18 @@ begin
   v_item := privado.nome_item_aluguel(v_rec.idsolicitacao);
 
   if p_resposta = 'aceita' then
+    -- Acordo da reclamação do locatário é pago por estorno do pagamento do
+    -- aluguel. Com o pagamento já devolvido por inteiro no Mercado Pago, não
+    -- há o que estornar: o acordo ficaria parado. (Com a 20261225, o reembolso
+    -- total já encerra como resolvida_no_mp a reclamação do locatário ainda
+    -- aberta; esta conferência cobre a reclamação aberta depois do reembolso.)
+    if v_rec.aberta_por = 'locatario'
+       and exists (select 1 from public.transacao_aluguel t
+                   where t.idsolicitacao = v_rec.idsolicitacao
+                     and t.status_pagamento = 'reembolsado') then
+      raise exception 'O pagamento deste aluguel já foi devolvido por inteiro pelo Mercado Pago.' using errcode = '22023';
+    end if;
+
     update public.reclamacao_proposta
        set resposta = 'aceita', respondida_em = now()
      where idproposta = p_idproposta;

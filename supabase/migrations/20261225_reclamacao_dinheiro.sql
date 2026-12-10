@@ -58,8 +58,9 @@
 --   automático descumprido sem quitação) em que a pessoa paga.
 -- Gatilho privado.fn_transacao_pausa_reclamacao (transacao_aluguel): disputa
 --   (em_disputa, chargeback) pausa as reclamações abertas; reembolso total
---   encerra como resolvida_no_mp as pausadas abertas pelo locatário e retoma
---   as abertas pelo locador; volta a pago/reembolsado_parcial retoma; a
+--   encerra como resolvida_no_mp as abertas pelo locatário que estão
+--   pausadas ou ainda sem acordo (aberta), e retoma as pausadas abertas pelo
+--   locador; volta a pago/reembolsado_parcial retoma; a
 --   retomada dá 72 h novas para propostas e pagamento. Reembolso que cobre o
 --   estorno do acordo (total, ou reembolsado >= base + valor acordado) cumpre
 --   o acordo do locatário que espera o estorno (ou quita o descumprido).
@@ -576,8 +577,9 @@ create trigger trg_reclamacao_reembolsado_antes
   for each row execute function privado.fn_reclamacao_reembolsado_antes();
 
 -- Disputa (em_disputa, chargeback): pausa as reclamações abertas.
--- Reembolso total (reembolsado): a reclamação pausada aberta pelo locatário
--- termina como resolvida_no_mp; a aberta pelo locador retoma de onde parou.
+-- Reembolso total (reembolsado): a reclamação aberta pelo locatário que está
+-- pausada ou ainda aberta (sem acordo) termina como resolvida_no_mp; a aberta
+-- pelo locador retoma de onde parou (se pausada).
 -- Fim da disputa sem reembolso (pago, reembolsado_parcial): retoma. A retomada
 -- dá 72 h novas para responder e para pagar.
 -- Reembolso que cobre o estorno do acordo (reembolsado, ou o reembolsado da
@@ -643,6 +645,15 @@ begin
     end if;
 
     v_status := r.status;
+
+    -- Reembolso total com a reclamação do locatário ainda aberta, sem acordo:
+    -- o Mercado Pago já devolveu todo o pagamento do aluguel e não sobra o que
+    -- estornar num acordo. Termina como resolvida_no_mp (com o aviso desse
+    -- encerramento). A do locador segue a regra de sempre.
+    if v_reembolso and r.aberta_por = 'locatario' and r.status = 'aberta' then
+      perform privado.reclamacao_encerrar(r.idreclamacao, 'resolvida_no_mp');
+      continue;
+    end if;
 
     if r.status = 'pausada_mp' then
       if v_reembolso and r.aberta_por = 'locatario' then

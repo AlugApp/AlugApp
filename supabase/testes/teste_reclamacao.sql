@@ -1485,6 +1485,7 @@ declare
   v_r1 bigint; v_r2 bigint; v_r3 bigint; v_r4 bigint; v_r5 bigint;
   v_r6 bigint; v_r7 bigint; v_r8 bigint; v_r9 bigint; v_r10 bigint;
   v_r11 bigint; v_r12 bigint; v_r13 bigint; v_r14 bigint; v_r15 bigint;
+  v_r16 bigint; v_r17 bigint; v_r18 bigint;
   v_sol integer;
   v_sol2 integer;
   v_e   bigint;
@@ -1504,6 +1505,8 @@ declare
   m_tipo constant text := 'Tipo inválido.';
   m_ja_app constant text := 'O estorno já está sendo feito pelo app.';
   m_desist constant text := 'O estorno da desistência deste aluguel ainda não foi resolvido. O aluguel não pode seguir.';
+  m_ja_devolvido constant text := 'O pagamento deste aluguel já foi devolvido por inteiro pelo Mercado Pago.';
+  m_nao_aberta constant text := 'Esta proposta não está mais aberta.';
 begin
   begin
     -- -------------------------------------------------------------- preparação
@@ -2246,6 +2249,56 @@ begin
                      from public.reclamacao rc
                      join public.solicitacao_aluguel s on s.idsolicitacao = rc.idsolicitacao
                      where rc.idreclamacao = v_r11)];
+
+    -- -------------- reembolso total com a reclamação ainda sem acordo (aberta)
+    -- Reclamação do locatário: termina resolvida_no_mp, com o aviso desse
+    -- encerramento às duas partes; a proposta não pode mais ser aceita.
+    v_r16 := pg_temp.teste_acordo_estorno(b_auth, b_id, b_email, a_auth, a_id, a_email, 2500, false);
+    select rc.idsolicitacao into v_sol from public.reclamacao rc where rc.idreclamacao = v_r16;
+    v_p := pg_temp.teste_proposta_aberta(v_r16);
+    v_j := pg_temp.teste_webhook(v_sol, pg_temp.teste_pid(v_sol, 1), 'refunded', 7500, 7500);
+    r := r || array['servidor', 'Reembolso total com a reclamação do locatário aberta (transação / reclamação / aluguel / avisos)',
+                    'reembolsado / resolvida_no_mp / concluido / 2',
+                    (select t.status_pagamento from public.transacao_aluguel t where t.idsolicitacao = v_sol)
+                    || ' / ' || (select rc.status || ' / ' || s.status
+                                 from public.reclamacao rc
+                                 join public.solicitacao_aluguel s on s.idsolicitacao = rc.idsolicitacao
+                                 where rc.idreclamacao = v_r16)
+                    || ' / ' || (select count(*) from public.notificacoes_app n
+                                 where n.idsolicitacao = v_sol and n.tipo = 'reclamacao_resolvida_mp')::text];
+    r := r || array['locador B', 'Aceitar a proposta depois do reembolso total', m_nao_aberta,
+      pg_temp.teste_rpc(b_auth, b_email, format('select public.responder_proposta(%s, ''aceita'')', v_p))];
+
+    -- Reclamação do locador: segue aberta e o acordo de indenização pode ser
+    -- aceito (não depende do pagamento do aluguel).
+    v_r18 := pg_temp.teste_acordo_indenizacao(b_auth, b_id, b_email, a_auth, a_id, a_email, 2000, false);
+    select rc.idsolicitacao into v_sol from public.reclamacao rc where rc.idreclamacao = v_r18;
+    v_j := pg_temp.teste_webhook(v_sol, pg_temp.teste_pid(v_sol, 1), 'refunded', 7500, 7500);
+    v_txt := (select rc.status from public.reclamacao rc where rc.idreclamacao = v_r18);
+    v_txt := v_txt || ' / ' || pg_temp.teste_rpc(a_auth, a_email, format(
+      'select public.responder_proposta(%s, ''aceita'')', pg_temp.teste_proposta_aberta(v_r18)));
+    r := r || array['locatário A', 'Reembolso total com a reclamação do locador aberta, depois aceitar a indenização (reclamação antes / resposta / reclamação)',
+                    'aberta / ok / aguardando_pagamento',
+                    v_txt || ' / ' || (select rc.status from public.reclamacao rc where rc.idreclamacao = v_r18)];
+
+    -- Reclamação do locatário aberta com o pagamento já devolvido por inteiro
+    -- (reembolso antes da reclamação): o acordo de estorno não pode ser aceito.
+    v_sol := pg_temp.teste_aluguel(b_auth, b_id, a_id, 'aguardando_entrega');
+    update public.solicitacao_aluguel
+       set data_inicio_prevista = public.hoje_brasilia() - 1,
+           data_fim_prevista = public.hoje_brasilia() + 2,
+           entrega_registrada_em = now() - interval '1 hour'
+     where idsolicitacao = v_sol;
+    perform pg_temp.teste_transacao(v_sol, 'reembolsado', pg_temp.teste_pid(v_sol, 1));
+    v_txt := pg_temp.teste_rpc(a_auth, a_email, format(
+      'select public.abrir_reclamacao(%s, array[''nao_entregue''], ''Não recebi'', 3000, null)', v_sol));
+    v_r17 := case when v_txt ~ '^[0-9]+$' then v_txt::bigint end;
+    r := r || array['locador B', 'Aceitar o estorno com o pagamento já devolvido por inteiro (resposta / reclamação)',
+                    m_ja_devolvido || ' / aberta',
+                    case when v_r17 is null then 'abrir: ' || v_txt
+                         else pg_temp.teste_rpc(b_auth, b_email, format(
+                                'select public.responder_proposta(%s, ''aceita'')', pg_temp.teste_proposta_aberta(v_r17)))
+                              || ' / ' || (select rc.status from public.reclamacao rc where rc.idreclamacao = v_r17) end];
 
     -- --------------------------------- pagamento que não é o do aluguel
     v_sol := pg_temp.teste_aluguel(b_auth, b_id, a_id, 'aguardando_entrega');
