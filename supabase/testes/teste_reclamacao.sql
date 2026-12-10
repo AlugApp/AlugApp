@@ -1484,8 +1484,9 @@ declare
   c_id bigint; c_auth uuid; c_email text; c_cpf text;   -- terceira
   v_r1 bigint; v_r2 bigint; v_r3 bigint; v_r4 bigint; v_r5 bigint;
   v_r6 bigint; v_r7 bigint; v_r8 bigint; v_r9 bigint; v_r10 bigint;
-  v_r11 bigint; v_r12 bigint; v_r13 bigint; v_r14 bigint;
+  v_r11 bigint; v_r12 bigint; v_r13 bigint; v_r14 bigint; v_r15 bigint;
   v_sol integer;
+  v_sol2 integer;
   v_e   bigint;
   v_e2  bigint;
   v_p   bigint;
@@ -2311,6 +2312,65 @@ begin
                                                     where e.idsolicitacao = v_sol), 'nenhum') end];
     r := r || array['servidor', 'Desistência que falhou com contrato v2', 'nulo',
                     coalesce(public.registrar_falha_estorno_server(v_sol, pg_temp.teste_pid(v_sol, 1), 'desistencia', 'x')::text, 'nulo')];
+
+    -- ------------------- webhook preso em processando (o worker caiu no meio)
+    -- Estorno automático vencido com o webhook do pagamento estornado em
+    -- processando: segura por 2 h, depois não conta mais.
+    v_sol := pg_temp.teste_aluguel(b_auth, b_id, a_id, 'aprovado');
+    perform pg_temp.teste_transacao(v_sol, 'pago', pg_temp.teste_pid(v_sol, 1));
+    v_e2 := public.registrar_falha_estorno_server(v_sol, pg_temp.teste_pid(v_sol, 1), 'desistencia', 'conta_mp_revogada');
+    update public.estorno_automatico set prazo_em = now() - interval '2 hours' where id = v_e2;
+    insert into public.mp_webhook_queue (mp_type, mp_data_id, live_mode, payload, status, proxima_tentativa_em)
+    values ('payment', pg_temp.teste_pid(v_sol, 1), false, '{}'::jsonb, 'processando', now() - interval '1 hour');
+    r := r || array['servidor', 'Estorno vencido com o webhook do pagamento em processando há 1 h (vencidos)',
+                    'não listado', pg_temp.teste_vencidos('estorno_automatico', v_e2)];
+    -- Viagem no tempo: o job ficou preso em processando.
+    update public.mp_webhook_queue set proxima_tentativa_em = now() - interval '2 hours 1 minute'
+     where mp_data_id = pg_temp.teste_pid(v_sol, 1) and status = 'processando';
+    r := r || array['servidor', 'O mesmo webhook preso em processando há 2 h e 1 min (vencidos)',
+                    'listado, valor 7500', pg_temp.teste_vencidos('estorno_automatico', v_e2)];
+
+    -- Indenização vencida: só segura a notificação de pagamento ainda
+    -- desconhecido da conta Mercado Pago do locador (a notificação não traz a
+    -- referência ind-<id>). Conta de teste do locador, sem token: as
+    -- notificações dela trazem o user_id da conta.
+    insert into privado.contas_recebedor (idusuario, gateway, external_account_id, status)
+    values (b_id, 'mercadopago', 'teste-reclamacao-' || b_id, 'ativa');
+    v_r15 := pg_temp.teste_acordo_indenizacao(b_auth, b_id, b_email, a_auth, a_id, a_email, 4500);
+    select rc.idsolicitacao into v_sol from public.reclamacao rc where rc.idreclamacao = v_r15;
+    update public.reclamacao set prazo_pagamento_em = now() - interval '2 hours' where idreclamacao = v_r15;
+    insert into public.mp_webhook_queue (mp_type, mp_data_id, live_mode, payload, status, proxima_tentativa_em)
+    values ('payment', pg_temp.teste_pid(v_sol, 21), false,
+            jsonb_build_object('user_id', 'teste-reclamacao-' || b_id), 'processando', now() - interval '10 minutes');
+    r := r || array['servidor', 'Indenização vencida com notificação da conta do locador em processando há 10 min (vencidos)',
+                    'não listado', pg_temp.teste_vencidos('reclamacao', v_r15)];
+    -- Viagem no tempo: o job ficou preso em processando.
+    update public.mp_webhook_queue set proxima_tentativa_em = now() - interval '3 hours'
+     where mp_data_id = pg_temp.teste_pid(v_sol, 21);
+    r := r || array['servidor', 'A mesma notificação presa em processando há 3 h (vencidos)',
+                    'listado, valor 4500', pg_temp.teste_vencidos('reclamacao', v_r15)];
+    -- Notificação pendente do pagamento de outro aluguel do mesmo locador.
+    v_sol2 := pg_temp.teste_aluguel(b_auth, b_id, a_id, 'aguardando_entrega');
+    perform pg_temp.teste_transacao(v_sol2, 'pago', pg_temp.teste_pid(v_sol2, 1));
+    insert into public.mp_webhook_queue (mp_type, mp_data_id, live_mode, payload, status)
+    values ('payment', pg_temp.teste_pid(v_sol2, 1), false,
+            jsonb_build_object('user_id', 'teste-reclamacao-' || b_id), 'pendente');
+    r := r || array['servidor', 'Notificação pendente do pagamento de outro aluguel do mesmo locador (vencidos)',
+                    'listado, valor 4500', pg_temp.teste_vencidos('reclamacao', v_r15)];
+    -- Notificação pendente de um pagamento ainda desconhecido: segura.
+    insert into public.mp_webhook_queue (mp_type, mp_data_id, live_mode, payload, status)
+    values ('payment', pg_temp.teste_pid(v_sol, 22), false,
+            jsonb_build_object('user_id', 'teste-reclamacao-' || b_id), 'pendente');
+    perform public.marcar_descumprido_server('reclamacao', v_r15);
+    r := r || array['servidor', 'Notificação pendente de pagamento ainda desconhecido da conta do locador (vencidos / depois de marcar descumprido)',
+                    'não listado / aguardando_pagamento',
+                    pg_temp.teste_vencidos('reclamacao', v_r15)
+                    || ' / ' || (select rc.status from public.reclamacao rc where rc.idreclamacao = v_r15)];
+    update public.mp_webhook_queue set status = 'processado'
+     where mp_data_id = pg_temp.teste_pid(v_sol, 22) and status = 'pendente';
+    perform public.marcar_descumprido_server('reclamacao', v_r15);
+    r := r || array['servidor', 'Marcar descumprido com só a notificação presa e a de outro aluguel na fila (reclamação)',
+                    'acordo_descumprido', (select rc.status from public.reclamacao rc where rc.idreclamacao = v_r15)];
 
     -- ------------------------------------------------------ permissões
     r := r || array['locador B', 'Tipo desconhecido', m_tipo,

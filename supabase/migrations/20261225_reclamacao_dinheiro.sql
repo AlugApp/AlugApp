@@ -47,7 +47,9 @@
 --       descumprimento, depois de consultar o Mercado Pago; nenhum job SQL).
 --       acordos_vencidos_server (privado.acordos_vencidos, com a mesma
 --       reserva) só lista o prazo vencido há mais de 1 h e sem webhook do
---       pagamento na fila (privado.webhook_pendente_do_acordo);
+--       pagamento na fila (privado.webhook_pendente_do_acordo; job preso em
+--       processando há mais de 2 h não conta, e na indenização só contam as
+--       notificações de pagamento ainda desconhecido da conta do locador);
 --       marcar_descumprido_server confere de novo, com a mesma folga de 1 h.
 -- App (authenticated): tentar_estorno_de_novo, oferecer_pagamento_por_fora,
 --   confirmar_recebimento_por_fora, negar_recebimento_por_fora.
@@ -1518,8 +1520,17 @@ comment on column public.estorno_automatico.processando_ate is
 -- de a fila andar. Estorno automático: o pagamento estornado. Reclamação
 -- aberta pelo locatário (estorno do acordo): o pagamento do aluguel. Aberta
 -- pelo locador (indenização): um pagamento da indenização já conhecido ou
--- qualquer notificação da conta Mercado Pago do locador (o id do pagamento
--- novo ainda não é conhecido).
+-- uma notificação de pagamento da conta Mercado Pago do locador cujo id ainda
+-- não é conhecido (o id do pagamento novo só aparece depois do webhook; a
+-- notificação não traz o external_reference 'ind-<id>'). Notificação de um
+-- pagamento já conhecido como outra coisa (pagamento de aluguel, pagamento de
+-- outra reclamação, estorno automático) não segura esta indenização.
+-- Job em processando há mais de 2 h está abandonado (o worker caiu no meio; a
+-- reserva da fila, mp_reservar_fila_webhook, só pega pendente e nada o devolve
+-- à fila) e não segura nada: a fila não guarda a hora da reserva, então conta
+-- a partir de proxima_tentativa_em, a última hora em que o job ficou
+-- disponível (a reserva é sempre depois dela). acordos-executar consulta o
+-- Mercado Pago direto antes de marcar descumprimento.
 create or replace function privado.webhook_pendente_do_acordo(p_tipo text, p_id bigint)
 returns boolean
 language sql stable
@@ -1531,13 +1542,16 @@ as $$
       from public.estorno_automatico e
       join public.mp_webhook_queue q on q.mp_data_id = e.mp_payment_id
       where e.id = p_id
-        and q.status in ('pendente', 'processando'))
+        and (q.status = 'pendente'
+             or (q.status = 'processando' and q.proxima_tentativa_em > now() - interval '2 hours')))
     when 'reclamacao' then exists (
       select 1
       from public.reclamacao r
       join public.solicitacao_aluguel s on s.idsolicitacao = r.idsolicitacao
       left join public.transacao_aluguel t on t.idsolicitacao = r.idsolicitacao
-      join public.mp_webhook_queue q on q.status in ('pendente', 'processando')
+      join public.mp_webhook_queue q
+        on (q.status = 'pendente'
+            or (q.status = 'processando' and q.proxima_tentativa_em > now() - interval '2 hours'))
       where r.idreclamacao = p_id
         and (
           (r.aberta_por = 'locatario' and q.mp_data_id = t.mp_payment_id_aprovado)
@@ -1546,9 +1560,19 @@ as $$
                                      from public.reclamacao_pagamento rp
                                      where rp.idreclamacao = r.idreclamacao
                                        and rp.mp_payment_id is not null)
-                   or (q.payload ->> 'user_id') in (select cr.external_account_id
-                                                    from privado.contas_recebedor cr
-                                                    where cr.idusuario = s.idlocador))))
+                   or (q.mp_type = 'payment'
+                       and (q.payload ->> 'user_id') in (select cr.external_account_id
+                                                         from privado.contas_recebedor cr
+                                                         where cr.idusuario = s.idlocador)
+                       and not exists (select 1 from public.pagamento pg
+                                       where pg.mp_payment_id = q.mp_data_id)
+                       and not exists (select 1 from public.transacao_aluguel tx
+                                       where tx.mp_payment_id_aprovado = q.mp_data_id)
+                       and not exists (select 1 from public.reclamacao_pagamento rx
+                                       where rx.mp_payment_id = q.mp_data_id
+                                         and rx.idreclamacao <> r.idreclamacao)
+                       and not exists (select 1 from public.estorno_automatico ex
+                                       where ex.mp_payment_id = q.mp_data_id)))))
     )
     else false
   end;
