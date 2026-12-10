@@ -6,6 +6,7 @@ import { formatarValorCentavosBRL } from '../../lib/notificacoes';
 import {
   formatarPrazo,
   Papel,
+  porForaAguardandoResposta,
   PRAZO_DEPOIS_DA_DEVOLUCAO_MS,
   reaisTextoParaCentavos,
   rodadaPermiteContraproposta,
@@ -26,7 +27,7 @@ import {
   StatusReclamacao,
 } from '../../lib/reclamacoes';
 import { baixarDossie } from '../../lib/dossie';
-import AcoesDinheiro from './AcoesDinheiro';
+import AcoesDinheiro, { AVISO_NAO_RECEBI_DESCUMPRIDO } from './AcoesDinheiro';
 
 /**
  * Uma reclamação no Chat (RF051): status, propostas com prazo, e as ações de
@@ -151,6 +152,8 @@ export default function CartaoReclamacao({
   const pausada = r.status === 'pausada_mp';
   const pagador: Papel = r.aberta_por === 'locador' ? 'locatario' : 'locador';
   const ladoDinheiro = papel === null ? null : papel === pagador ? 'pagador' : 'recebedor';
+  // Por fora informado e sem resposta; depois de "Não recebi" no acordo descumprido, quem paga informa de novo.
+  const porForaAguardando = porForaAguardandoResposta(r);
 
   const [ocupado, setOcupado] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
@@ -471,7 +474,7 @@ export default function CartaoReclamacao({
 
       {r.status === 'aguardando_pagamento' && (
         <>
-          {ladoDinheiro === 'recebedor' && !r.por_fora_oferecido_em && (
+          {ladoDinheiro === 'recebedor' && !porForaAguardando && (
             <p className="text-xs text-gray-700">{`Aguardando o pagamento de ${fmt(r.valor_acordado_centavos)} pelo locatário.`}</p>
           )}
           <AcoesDinheiro
@@ -482,7 +485,7 @@ export default function CartaoReclamacao({
             prazoEm={r.prazo_pagamento_em}
             pagarPeloApp={{ acao: 'indenizacao' }}
             porForaDisponivel={r.por_fora_disponivel}
-            porForaOferecidoEm={r.por_fora_oferecido_em}
+            porForaOferecidoEm={porForaAguardando}
             onAtualizar={onAtualizar}
           />
         </>
@@ -501,7 +504,7 @@ export default function CartaoReclamacao({
             prazoEm={r.prazo_pagamento_em}
             pagarPeloApp={null}
             porForaDisponivel={r.por_fora_disponivel}
-            porForaOferecidoEm={r.por_fora_oferecido_em}
+            porForaOferecidoEm={porForaAguardando}
             onAtualizar={onAtualizar}
           />
         </>
@@ -531,6 +534,11 @@ export default function CartaoReclamacao({
                   : ''}
             </span>
           </p>
+          {!r.quitado_em && r.recebimento_negado_em && !porForaAguardando && (
+            <p className="text-xs text-gray-700">
+              {`Em ${formatarPrazo(r.recebimento_negado_em)}, quem recebe respondeu que não recebeu o pagamento por fora. O fato fica registrado e o acordo continua descumprido.`}
+            </p>
+          )}
           {!r.quitado_em && pagador === 'locador' && r.quitacao_pedida_em && (
             <p className="text-xs text-gray-700">
               {`Estorno pedido em ${formatarPrazo(r.quitacao_pedida_em)}. O app refaz o estorno pela conta do Mercado Pago do locador.`}
@@ -551,7 +559,8 @@ export default function CartaoReclamacao({
                     : { acao: 'tentar_de_novo', rotulo: 'Quitar agora' }
               }
               porForaDisponivel={r.por_fora_disponivel}
-              porForaOferecidoEm={r.por_fora_oferecido_em}
+              porForaOferecidoEm={porForaAguardando}
+              avisoNaoRecebi={AVISO_NAO_RECEBI_DESCUMPRIDO}
               onAtualizar={onAtualizar}
             />
           )}

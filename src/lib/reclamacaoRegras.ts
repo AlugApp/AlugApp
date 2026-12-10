@@ -178,6 +178,24 @@ export function formatarPrazo(iso: string): string {
   return `${t.slice(8, 10)}/${t.slice(5, 7)}/${t.slice(0, 4)} às ${t.slice(11, 16)}`;
 }
 
+export interface DadosPorFora {
+  por_fora_oferecido_em: string | null;
+  recebido_confirmado_em: string | null;
+  recebimento_negado_em: string | null;
+}
+
+/**
+ * Quando quem paga informou o pagamento por fora e quem recebe ainda não
+ * respondeu; null se não há o que esperar. Depois de "Não recebi" num acordo
+ * ou estorno já descumprido, ou no estorno automático com o recebimento
+ * negado, o aviso antigo não conta mais: quem paga pode informar de novo (a
+ * mesma regra de public.oferecer_pagamento_por_fora).
+ */
+export function porForaAguardandoResposta(d: DadosPorFora): string | null {
+  if (!d.por_fora_oferecido_em || d.recebido_confirmado_em || d.recebimento_negado_em) return null;
+  return d.por_fora_oferecido_em;
+}
+
 /** "faltam 2 dias e 3 h", "faltam 5 h", "faltam 20 min" ou "prazo encerrado". */
 export function tempoRestante(prazoIso: string, agora: Date): string {
   const falta = Date.parse(prazoIso) - agora.getTime();

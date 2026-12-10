@@ -2,6 +2,11 @@ import React from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import CartaoReclamacao from '../reclamacao/CartaoReclamacao';
 import CartaoEstornoAutomatico from '../reclamacao/CartaoEstornoAutomatico';
+import {
+  AVISO_NAO_RECEBI_ACORDO,
+  AVISO_NAO_RECEBI_DESCUMPRIDO,
+  AVISO_NAO_RECEBI_ESTORNO,
+} from '../reclamacao/AcoesDinheiro';
 import { baixarDossie } from '../../lib/dossie';
 import {
   acrescentarDano,
@@ -31,8 +36,13 @@ jest.mock('../../lib/reclamacoes', () => ({
   buscarProvasSemReclamacao: jest.fn(),
 }));
 jest.mock('../../lib/dossie', () => ({ baixarDossie: jest.fn() }));
+// Guarda o texto de cada confirmação (o resetMocks do CRA apaga jest.fn entre os testes).
+const mockDialogos: string[] = [];
 jest.mock('../../lib/dialogo', () => ({
-  confirmar: () => Promise.resolve(true),
+  confirmar: (o: { mensagem: string }) => {
+    mockDialogos.push(o.mensagem);
+    return Promise.resolve(true);
+  },
   avisar: () => Promise.resolve(),
 }));
 jest.mock('../RegistroProvas', () => () => null);
@@ -110,6 +120,7 @@ const assentar = () => act(async () => undefined);
 describe('Cartão da reclamação no Chat (RF051)', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockDialogos.length = 0;
     (responderProposta as jest.Mock).mockResolvedValue({ ok: true });
   });
 
@@ -213,6 +224,7 @@ describe('Cartão da reclamação no Chat (RF051)', () => {
     await waitFor(() => expect(confirmarRecebimentoPorFora).toHaveBeenCalledWith('reclamacao', 11));
     fireEvent.click(botao('Não recebi')!);
     await waitFor(() => expect(negarRecebimentoPorFora).toHaveBeenCalledWith('reclamacao', 11));
+    expect(mockDialogos[mockDialogos.length - 1]).toBe(AVISO_NAO_RECEBI_ACORDO);
     cleanup();
 
     // Quem já informou espera a resposta, sem pagar de novo.
@@ -318,8 +330,9 @@ describe('Cartão da reclamação no Chat (RF051)', () => {
     expect(botao('Paguei por fora')).toBeNull();
   });
 
-  test('[AUT-246] desistência com o recebimento do por fora negado avisa que o aluguel não segue e o locador vê só "Tentar de novo"; o locatário não vê ações', async () => {
+  test('[AUT-246] desistência com o recebimento do por fora negado avisa que o aluguel não segue e o locador vê "Tentar de novo" e "Paguei por fora"; o locatário não vê ações', async () => {
     (tentarEstornoDeNovo as jest.Mock).mockResolvedValue({ ok: true });
+    (oferecerPorFora as jest.Mock).mockResolvedValue({ ok: true });
     const negado: EstornoAutomatico = {
       id: 8,
       idsolicitacao: 30,
@@ -338,13 +351,16 @@ describe('Cartão da reclamação no Chat (RF051)', () => {
     render(<CartaoEstornoAutomatico estorno={negado} papel="locador" onAtualizar={jest.fn()} />);
     expect(screen.getByText('Recebimento negado')).toBeInTheDocument();
     expect(screen.getByText(/enquanto o valor não voltar, o aluguel não segue: só pode ser cancelado/)).toBeInTheDocument();
-    expect(screen.getByText(/Você pode tentar o estorno de novo pelo Mercado Pago/)).toBeInTheDocument();
-    // Sem prazo, sem "Paguei por fora" e sem o aviso do por fora antigo.
-    expect(botao('Paguei por fora')).toBeNull();
+    expect(
+      screen.getByText(/Você pode tentar o estorno de novo pelo Mercado Pago ou informar de novo um pagamento por fora\./),
+    ).toBeInTheDocument();
+    // Sem prazo e sem o aviso do por fora antigo (a negativa encerrou a espera).
     expect(screen.queryByText(/Prazo: até/)).toBeNull();
     expect(screen.queryByText(/Você informou que pagou por fora/)).toBeNull();
     fireEvent.click(botao('Tentar de novo')!);
     await waitFor(() => expect(tentarEstornoDeNovo).toHaveBeenCalledWith('estorno_automatico', 8));
+    fireEvent.click(botao('Paguei por fora')!);
+    await waitFor(() => expect(oferecerPorFora).toHaveBeenCalledWith('estorno_automatico', 8));
     cleanup();
 
     render(<CartaoEstornoAutomatico estorno={negado} papel="locatario" onAtualizar={jest.fn()} />);
@@ -363,6 +379,84 @@ describe('Cartão da reclamação no Chat (RF051)', () => {
     expect(
       screen.getByText('O locatário informou que não recebeu o pagamento por fora. O fato fica registrado.'),
     ).toBeInTheDocument();
+  });
+
+  test('[AUT-256] por fora negado: no acordo ou estorno descumprido quem paga informa de novo; cada "Não recebi" diz o que acontece', async () => {
+    (oferecerPorFora as jest.Mock).mockResolvedValue({ ok: true });
+    (negarRecebimentoPorFora as jest.Mock).mockResolvedValue({ ok: true });
+    const INFORMOU = '2027-01-14T08:00:00-03:00';
+    const NEGOU = '2027-01-14T09:00:00-03:00';
+
+    // Acordo descumprido (locatário paga) com o por fora negado: a negativa só fica registrada.
+    const negado = reclamacao({
+      status: 'acordo_descumprido',
+      valor_acordado_centavos: 60000,
+      por_fora_disponivel: true,
+      por_fora_oferecido_em: INFORMOU,
+      recebimento_negado_em: NEGOU,
+    });
+    mostrar('locatario', negado);
+    await assentar();
+    expect(screen.getByText(/quem recebe respondeu que não recebeu o pagamento por fora\. O fato fica registrado e o acordo continua descumprido\./)).toBeInTheDocument();
+    expect(screen.getByText(/Sua conta fica restrita até você quitar\./)).toBeInTheDocument();
+    expect(screen.queryByText(/Você informou que pagou por fora/)).toBeNull();
+    expect(botao('Quitar agora')).toBeInTheDocument();
+    fireEvent.click(botao('Paguei por fora')!);
+    await waitFor(() => expect(oferecerPorFora).toHaveBeenCalledWith('reclamacao', 11));
+    cleanup();
+
+    // Quem recebe não tem o que responder até quem paga informar de novo.
+    mostrar('locador', negado);
+    expect(botao('Recebi')).toBeNull();
+    expect(botao('Não recebi')).toBeNull();
+    cleanup();
+
+    // Informado de novo (o servidor limpa a negativa): a nova resposta avisa que a dívida continua.
+    mostrar('locador', { ...negado, por_fora_oferecido_em: '2027-01-14T09:30:00-03:00', recebimento_negado_em: null });
+    fireEvent.click(botao('Não recebi')!);
+    await waitFor(() => expect(negarRecebimentoPorFora).toHaveBeenCalledWith('reclamacao', 11));
+    expect(mockDialogos[mockDialogos.length - 1]).toBe(AVISO_NAO_RECEBI_DESCUMPRIDO);
+    cleanup();
+
+    // Estorno automático descumprido com o por fora negado: o locador informa de novo ou quita.
+    const estorno: EstornoAutomatico = {
+      id: 9,
+      idsolicitacao: 30,
+      mp_payment_id: '123456789',
+      origem: 'pagamento_duplicado',
+      status: 'descumprido',
+      tentativas: 3,
+      prazo_em: PRAZO,
+      por_fora_disponivel: true,
+      por_fora_oferecido_em: INFORMOU,
+      recebido_confirmado_em: null,
+      recebimento_negado_em: NEGOU,
+      quitado_em: null,
+      criado_em: '2027-01-13T08:00:00-03:00',
+    };
+    render(<CartaoEstornoAutomatico estorno={estorno} papel="locador" onAtualizar={jest.fn()} />);
+    expect(screen.getByText(/Sua conta está restrita até quitar\. O locatário informou que não recebeu o pagamento por fora; o fato fica registrado\./)).toBeInTheDocument();
+    expect(screen.queryByText(/Você informou que pagou por fora/)).toBeNull();
+    expect(botao('Quitar agora')).toBeInTheDocument();
+    fireEvent.click(botao('Paguei por fora')!);
+    await waitFor(() => expect(oferecerPorFora).toHaveBeenCalledWith('estorno_automatico', 9));
+    cleanup();
+    render(<CartaoEstornoAutomatico estorno={estorno} papel="locatario" onAtualizar={jest.fn()} />);
+    expect(botao('Não recebi')).toBeNull();
+    cleanup();
+
+    // Estorno da desistência no prazo: "Não recebi" não restringe e o aluguel continua parado.
+    mockDialogos.length = 0;
+    const desistencia: EstornoAutomatico = {
+      ...estorno,
+      origem: 'desistencia',
+      status: 'falhou',
+      recebimento_negado_em: null,
+    };
+    render(<CartaoEstornoAutomatico estorno={desistencia} papel="locatario" onAtualizar={jest.fn()} />);
+    fireEvent.click(botao('Não recebi')!);
+    await waitFor(() => expect(negarRecebimentoPorFora).toHaveBeenCalledWith('estorno_automatico', 9));
+    expect(mockDialogos).toEqual([`${AVISO_NAO_RECEBI_ESTORNO} Enquanto o valor não voltar, o aluguel não segue.`]);
   });
 
   test('"Acrescentar dano" abre um formulário por vez e envia o dano com as provas registradas', async () => {

@@ -40,8 +40,19 @@ interface AcoesDinheiroProps {
   pagarPeloApp?: { acao: 'indenizacao' | 'tentar_de_novo'; rotulo?: string } | null;
   porForaDisponivel: boolean;
   porForaOferecidoEm: string | null;
+  /** O que acontece se quem recebe responder "Não recebi" (muda com o caso). */
+  avisoNaoRecebi?: string;
   onAtualizar: () => void;
 }
+
+/** Acordo ainda no prazo: a negativa encerra a reclamação. */
+export const AVISO_NAO_RECEBI_ACORDO = 'O caso termina sem acordo e o fato fica registrado no dossiê.';
+/** Acordo ou estorno já descumprido: a negativa só fica registrada. */
+export const AVISO_NAO_RECEBI_DESCUMPRIDO =
+  'O fato fica registrado e a dívida continua descumprida. Quem paga pode informar de novo um pagamento por fora ou quitar pelo app.';
+/** Estorno automático no prazo: sem restrição, o locador tenta de novo ou informa de novo. */
+export const AVISO_NAO_RECEBI_ESTORNO =
+  'O fato fica registrado, sem restrição automática. O locador pode tentar o estorno de novo pelo app ou informar de novo um pagamento por fora.';
 
 type Aviso = { tom: 'erro' | 'info'; texto: string };
 
@@ -57,6 +68,7 @@ export default function AcoesDinheiro({
   pagarPeloApp = null,
   porForaDisponivel,
   porForaOferecidoEm,
+  avisoNaoRecebi = AVISO_NAO_RECEBI_ACORDO,
   onAtualizar,
 }: AcoesDinheiroProps) {
   const [ocupado, setOcupado] = useState(false);
@@ -148,7 +160,7 @@ export default function AcoesDinheiro({
             }
           : {
               titulo: 'Não recebeu o pagamento?',
-              mensagem: 'O caso termina sem acordo e o fato fica registrado no dossiê.',
+              mensagem: avisoNaoRecebi,
               textoConfirmar: 'Não recebi',
               textoCancelar: 'Voltar',
               tom: 'perigo',

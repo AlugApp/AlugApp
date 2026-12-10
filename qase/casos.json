@@ -3667,6 +3667,15 @@
           "behavior": "negative"
         },
         {
+          "key": "AUT-256",
+          "title": "por fora negado: no acordo ou estorno descumprido quem paga informa de novo; cada \"Não recebi\" diz o que acontece",
+          "rf": [
+            "RF051",
+            "RF052"
+          ],
+          "file": "src/components/__tests__/CartaoReclamacao.test.tsx"
+        },
+        {
           "key": "AUT-250",
           "title": "indenização recebida é o valor pago menos a tarifa real; sem a tarifa, o acordado",
           "rf": [
@@ -3926,7 +3935,7 @@
         },
         {
           "key": "AUT-246",
-          "title": "desistência com o recebimento do por fora negado avisa que o aluguel não segue e o locador vê só \"Tentar de novo\"; o locatário não vê ações",
+          "title": "desistência com o recebimento do por fora negado avisa que o aluguel não segue e o locador vê \"Tentar de novo\" e \"Paguei por fora\"; o locatário não vê ações",
           "rf": [
             "RF051",
             "RF052"
