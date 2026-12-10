@@ -7,7 +7,11 @@
 --                         tarifa do meio) e o estorno do acordo (acordos-
 --                         executar; reembolsado_antes_centavos gravado uma vez).
 --                         As Edge Functions inserem com service_role; um gatilho
---                         confere cada linha com a reclamação e o aluguel.
+--                         confere cada linha com a reclamação e o aluguel. O
+--                         meio pago (metodo_pagamento, tipo_pagamento) e a
+--                         tarifa real do Mercado Pago
+--                         (taxa_gateway_real_centavos) só vêm do webhook da
+--                         indenização.
 --   estorno_automatico    estorno total que o app faz com o token do locador:
 --                         desistência que falhou, pagamento após cancelamento,
 --                         pagamento duplicado. valor_centavos = total do
@@ -21,7 +25,13 @@
 --       checkout registrado -> acordo_cumprido (ou quitado_em, se já
 --       descumprido); valor diferente -> alerta divergencia_valor, nada muda;
 --       aprovado sem nada devido -> alerta pagamento_duplicado (estorno
---       automático).
+--       automático). Grava o meio pago e a tarifa real; aprovado com o
+--       líquido (valor pago - tarifa real) abaixo do acordado (pago com o
+--       saldo da conta Mercado Pago, por exemplo) -> alerta
+--       indenizacao_liquido_menor (info); aprovado com um pagamento por fora
+--       informado e ainda sem resposta -> alerta
+--       indenizacao_possivel_pagamento_em_dobro e aviso
+--       acordo_possivel_pagamento_em_dobro às duas partes.
 --   mp_processar_pagamento_server    redefinida (ver abaixo).
 --   acordos_para_executar_server     cria os estornos automáticos dos alertas
 --       abertos (contrato v3) e lista o que estornar (privado.
@@ -124,6 +134,9 @@ create table if not exists public.reclamacao_pagamento (
   valor_centavos             bigint not null check (valor_centavos > 0),
   reembolsado_antes_centavos bigint check (reembolsado_antes_centavos >= 0),
   status                     text not null,
+  metodo_pagamento           text,
+  tipo_pagamento             text,
+  taxa_gateway_real_centavos bigint check (taxa_gateway_real_centavos >= 0),
   criado_em                  timestamptz not null default now(),
   atualizado_em              timestamptz not null default now()
 );
@@ -134,7 +147,13 @@ create unique index if not exists reclamacao_pagamento_um_estorno_idx
   on public.reclamacao_pagamento (idreclamacao) where tipo = 'estorno_acordo';
 
 comment on table public.reclamacao_pagamento is
-  'Dinheiro do acordo da reclamação. indenizacao: checkout criado por mp-criar-pagamento-indenizacao (valor_centavos = total cobrado de quem paga: acordo + tarifa do meio; mp_payment_id e status vêm do webhook). estorno_acordo: estorno parcial do pagamento do aluguel no valor acordado (reembolsado_antes_centavos = reembolsado antes do pedido, para conferir no Mercado Pago). Só o servidor grava; as partes e o administrador leem.';
+  'Dinheiro do acordo da reclamação. indenizacao: checkout criado por mp-criar-pagamento-indenizacao (valor_centavos = total cobrado de quem paga: acordo + tarifa do meio; mp_payment_id, status, metodo_pagamento, tipo_pagamento e taxa_gateway_real_centavos vêm do webhook). estorno_acordo: estorno parcial do pagamento do aluguel no valor acordado (reembolsado_antes_centavos = reembolsado antes do pedido, para conferir no Mercado Pago). Só o servidor grava; as partes e o administrador leem.';
+comment on column public.reclamacao_pagamento.metodo_pagamento is
+  'Indenização: payment_method_id do pagamento no Mercado Pago (pix, account_money, visa...). Gravado só pelo webhook (mp_processar_indenizacao_server).';
+comment on column public.reclamacao_pagamento.tipo_pagamento is
+  'Indenização: payment_type_id do pagamento no Mercado Pago (bank_transfer, account_money, credit_card...). O checkout de Pix também aceita o saldo da conta Mercado Pago, cuja tarifa pode ser outra. Gravado só pelo webhook.';
+comment on column public.reclamacao_pagamento.taxa_gateway_real_centavos is
+  'Indenização: tarifa real do Mercado Pago (fee_details), descontada do locador. O locador recebe valor_centavos - taxa_gateway_real_centavos; abaixo do valor acordado, o administrador recebe o alerta indenizacao_liquido_menor. Gravado só pelo webhook.';
 
 alter table public.reclamacao_pagamento enable row level security;
 revoke all on public.reclamacao_pagamento from anon, authenticated;
@@ -162,7 +181,10 @@ create policy reclamacao_pagamento_select_admin on public.reclamacao_pagamento
   using ((select public.is_admin()));
 
 -- Confere as linhas que as Edge Functions inserem (service_role). As funções
--- do banco gravam como postgres e não passam por esta conferência.
+-- do banco gravam como postgres e não passam por esta conferência. O meio
+-- pago e a tarifa real nunca vêm na inserção: só o webhook da indenização
+-- (mp_processar_indenizacao_server, chamado pelo servidor) os grava, com o
+-- que o Mercado Pago informou.
 create or replace function privado.fn_reclamacao_pagamento_confere()
 returns trigger
 language plpgsql security invoker
@@ -191,7 +213,10 @@ begin
     if v_rec.aberta_por <> 'locador'
        or new.mp_preference_id is null
        or new.mp_payment_id is not null
-       or new.valor_centavos < v_rec.valor_acordado_centavos then
+       or new.valor_centavos < v_rec.valor_acordado_centavos
+       or new.metodo_pagamento is not null
+       or new.tipo_pagamento is not null
+       or new.taxa_gateway_real_centavos is not null then
       raise exception 'Registro de indenização inconsistente.' using errcode = '23514';
     end if;
   else
@@ -203,7 +228,10 @@ begin
        or new.valor_centavos <> v_rec.valor_acordado_centavos
        or new.mp_payment_id is null
        or new.mp_payment_id is distinct from v_aprovado
-       or new.reembolsado_antes_centavos is null then
+       or new.reembolsado_antes_centavos is null
+       or new.metodo_pagamento is not null
+       or new.tipo_pagamento is not null
+       or new.taxa_gateway_real_centavos is not null then
       raise exception 'Registro de estorno do acordo inconsistente.' using errcode = '23514';
     end if;
   end if;
@@ -696,13 +724,31 @@ create trigger trg_transacao_quita_desistencia
 -- -----------------------------------------------------------------------------
 -- 5. Webhook da indenização ('ind-<idreclamacao>')
 -- -----------------------------------------------------------------------------
+-- Recebe também o meio pago (payment_method_id, payment_type_id) e a tarifa
+-- real do Mercado Pago (fee_details), gravados no registro do pagamento
+-- (reclamacao_pagamento). O checkout de Pix aceita o saldo da conta Mercado
+-- Pago, cuja tarifa pode ser outra: o locador recebe o valor pago menos a
+-- tarifa real. Aprovado:
+--   * líquido (valor pago - tarifa real) abaixo do valor acordado -> alerta
+--     indenizacao_liquido_menor (info), como o pix_pago_com_saldo do aluguel;
+--   * pagamento por fora informado e ainda sem resposta de quem recebe -> o
+--     acordo fecha do mesmo jeito (o app recebeu o pagamento), com o alerta
+--     indenizacao_possivel_pagamento_em_dobro e o aviso
+--     acordo_possivel_pagamento_em_dobro às duas partes.
+-- Os três parâmetros novos têm valor padrão: chamada com os 6 de antes
+-- continua valendo (sem meio nem tarifa, sem o alerta do líquido).
+-- (Versão anterior deste arquivo, com 6 parâmetros: removida.)
+drop function if exists public.mp_processar_indenizacao_server(text, text, text, bigint, text, boolean);
 create or replace function public.mp_processar_indenizacao_server(
-  p_external_reference text,
-  p_mp_payment_id      text,
-  p_mp_status          text,
-  p_amount_centavos    bigint,
-  p_currency_id        text,
-  p_live_mode          boolean
+  p_external_reference         text,
+  p_mp_payment_id              text,
+  p_mp_status                  text,
+  p_amount_centavos            bigint,
+  p_currency_id                text,
+  p_live_mode                  boolean,
+  p_metodo_pagamento           text default null,
+  p_tipo_pagamento             text default null,
+  p_taxa_gateway_real_centavos bigint default null
 )
 returns jsonb
 language plpgsql security definer
@@ -711,6 +757,9 @@ as $$
 declare
   v_pid    text := nullif(btrim(coalesce(p_mp_payment_id, '')), '');
   v_status text := lower(btrim(coalesce(p_mp_status, '')));
+  v_metodo text := nullif(left(btrim(coalesce(p_metodo_pagamento, '')), 40), '');
+  v_tipo   text := nullif(left(btrim(coalesce(p_tipo_pagamento, '')), 40), '');
+  v_taxa   bigint := case when p_taxa_gateway_real_centavos >= 0 then p_taxa_gateway_real_centavos end;
   v_evento bigint;
   v_idrec  bigint;
   v_idsol  integer;
@@ -719,6 +768,7 @@ declare
   v_pg_id    bigint;
   v_pg_valor bigint;
   v_item   text;
+  v_result jsonb;
 begin
   if coalesce(p_external_reference, '') !~ '^ind-[0-9]{1,18}$' or v_pid is null or v_status = '' then
     return jsonb_build_object('ok', false, 'motivo', 'dados_invalidos');
@@ -800,39 +850,83 @@ begin
     return jsonb_build_object('ok', true, 'bloqueado', true, 'divergente', true, 'idreclamacao', v_idrec);
   end if;
 
+  -- Meio e tarifa: o que o Mercado Pago informou neste evento; sem a
+  -- informação (evento sem fee_details, por exemplo), fica o que já havia.
   update public.reclamacao_pagamento
      set mp_payment_id = v_pid,
          status = left(v_status, 40),
+         metodo_pagamento = coalesce(v_metodo, metodo_pagamento),
+         tipo_pagamento = coalesce(v_tipo, tipo_pagamento),
+         taxa_gateway_real_centavos = coalesce(v_taxa, taxa_gateway_real_centavos),
          atualizado_em = now()
    where id = v_pg_id;
 
   if v_status = 'approved' then
+    v_item := privado.nome_item_aluguel(v_idsol);
     if v_rec.status = 'aguardando_pagamento'
        or (v_rec.status = 'pausada_mp' and v_rec.status_antes_pausa = 'aguardando_pagamento') then
       perform privado.reclamacao_encerrar(v_idrec, 'acordo_cumprido');
-      return jsonb_build_object('ok', true, 'idreclamacao', v_idrec, 'status_reclamacao', 'acordo_cumprido');
+      v_result := jsonb_build_object('ok', true, 'idreclamacao', v_idrec, 'status_reclamacao', 'acordo_cumprido');
     elsif v_rec.status = 'acordo_descumprido' and v_rec.quitado_em is null then
       update public.reclamacao
          set quitado_em = now(),
              quitacao_pedida_em = null
        where idreclamacao = v_idrec;
       perform privado.atualizar_restricao(v_sol.idlocatario);
-      v_item := privado.nome_item_aluguel(v_idsol);
       perform privado.notificar_partes(v_idsol, 'acordo_cumprido',
         'Acordo quitado: "' || v_item || '"',
         'A indenização de ' || public.formatar_brl_centavos(v_rec.valor_acordado_centavos)
         || ' foi paga pelo app e o acordo foi quitado.',
         v_rec.valor_acordado_centavos);
-      return jsonb_build_object('ok', true, 'idreclamacao', v_idrec, 'quitado', true);
+      v_result := jsonb_build_object('ok', true, 'idreclamacao', v_idrec, 'quitado', true);
+    else
+      -- Nada devido nesta reclamação: pagamento a mais, estornado pelo app
+      -- (acordos_para_executar_server cria o estorno automático).
+      insert into public.mp_alertas (tipo, severidade, idsolicitacao, mp_payment_id, detalhes)
+      values ('pagamento_duplicado', 'critical', v_idsol, v_pid,
+              jsonb_build_object('origem', 'indenizacao', 'idreclamacao', v_idrec,
+                                 'status_reclamacao', v_rec.status, 'valor_centavos', p_amount_centavos));
+      return jsonb_build_object('ok', true, 'idreclamacao', v_idrec, 'duplicado', true);
     end if;
 
-    -- Nada devido nesta reclamação: pagamento a mais, estornado pelo app
-    -- (acordos_para_executar_server cria o estorno automático).
-    insert into public.mp_alertas (tipo, severidade, idsolicitacao, mp_payment_id, detalhes)
-    values ('pagamento_duplicado', 'critical', v_idsol, v_pid,
-            jsonb_build_object('origem', 'indenizacao', 'idreclamacao', v_idrec,
-                               'status_reclamacao', v_rec.status, 'valor_centavos', p_amount_centavos));
-    return jsonb_build_object('ok', true, 'idreclamacao', v_idrec, 'duplicado', true);
+    -- O locador recebe o valor pago menos a tarifa real do Mercado Pago. Pago
+    -- com um meio de tarifa maior que a cobrada (o saldo da conta Mercado Pago
+    -- no checkout de Pix, por exemplo), ele recebe menos que o acordado: o
+    -- administrador é avisado. O acordo continua cumprido.
+    if v_taxa is not null and p_amount_centavos - v_taxa < v_rec.valor_acordado_centavos then
+      insert into public.mp_alertas (tipo, severidade, idsolicitacao, mp_payment_id, detalhes)
+      values ('indenizacao_liquido_menor', 'info', v_idsol, v_pid,
+              jsonb_build_object('idreclamacao', v_idrec,
+                                 'valor_acordado_centavos', v_rec.valor_acordado_centavos,
+                                 'valor_pago_centavos', p_amount_centavos,
+                                 'taxa_gateway_real_centavos', v_taxa,
+                                 'liquido_centavos', p_amount_centavos - v_taxa,
+                                 'diferenca_centavos', v_rec.valor_acordado_centavos - (p_amount_centavos - v_taxa),
+                                 'metodo_pagamento', v_metodo,
+                                 'tipo_pagamento', v_tipo));
+    end if;
+
+    -- Pagamento por fora informado e ainda sem resposta do locador: o acordo
+    -- também foi pago pelo app e pode ter sido pago duas vezes. O
+    -- administrador e as duas partes ficam sabendo; a devolução, se houver, é
+    -- combinada entre as partes (o app não move esse dinheiro).
+    if v_rec.por_fora_oferecido_em is not null
+       and v_rec.recebido_confirmado_em is null and v_rec.recebimento_negado_em is null then
+      insert into public.mp_alertas (tipo, severidade, idsolicitacao, mp_payment_id, detalhes)
+      values ('indenizacao_possivel_pagamento_em_dobro', 'warning', v_idsol, v_pid,
+              jsonb_build_object('idreclamacao', v_idrec,
+                                 'valor_acordado_centavos', v_rec.valor_acordado_centavos,
+                                 'valor_pago_centavos', p_amount_centavos,
+                                 'por_fora_oferecido_em', v_rec.por_fora_oferecido_em,
+                                 'acao', 'Indenização paga pelo app com um pagamento por fora informado e sem resposta: pode ter havido pagamento em dobro. As partes foram avisadas.'));
+      perform privado.notificar_partes(v_idsol, 'acordo_possivel_pagamento_em_dobro',
+        'Possível pagamento em dobro: "' || v_item || '"',
+        'A indenização de ' || public.formatar_brl_centavos(v_rec.valor_acordado_centavos)
+        || ' foi paga pelo app, e o locatário também tinha informado um pagamento por fora, ainda sem resposta.'
+        || ' Se o valor foi pago das duas formas, combinem a devolução no Chat. O AlugApp foi avisado.',
+        v_rec.valor_acordado_centavos);
+    end if;
+    return v_result;
   end if;
 
   if v_status in ('in_mediation', 'charged_back', 'refunded')
@@ -848,9 +942,9 @@ begin
 end;
 $$;
 
-revoke all on function public.mp_processar_indenizacao_server(text, text, text, bigint, text, boolean)
+revoke all on function public.mp_processar_indenizacao_server(text, text, text, bigint, text, boolean, text, text, bigint)
   from public, anon, authenticated;
-grant execute on function public.mp_processar_indenizacao_server(text, text, text, bigint, text, boolean)
+grant execute on function public.mp_processar_indenizacao_server(text, text, text, bigint, text, boolean, text, text, bigint)
   to service_role;
 
 -- -----------------------------------------------------------------------------

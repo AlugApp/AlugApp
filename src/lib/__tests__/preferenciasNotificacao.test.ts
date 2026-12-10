@@ -90,7 +90,7 @@ describe('Configuração das notificações (#202)', () => {
       expect(categoriaDoTipo(tipo)).toBe('pedidos');
     });
     ['acordo_pagamento_pendente', 'acordo_cumprido', 'acordo_descumprido', 'por_fora_oferecido', 'por_fora_negado',
-      'estorno_automatico_falhou', 'reclamacao_resolvida_mp'].forEach((tipo) => {
+      'estorno_automatico_falhou', 'reclamacao_resolvida_mp', 'acordo_possivel_pagamento_em_dobro'].forEach((tipo) => {
 
       expect(categoriaDoTipo(tipo)).toBe('pagamentos');
     });

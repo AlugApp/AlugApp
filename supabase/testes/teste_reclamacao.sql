@@ -47,9 +47,10 @@
 --      item retido pela reclamação, contrato v3 (20261223_reclamacao_base)
 --   2. Rito: abrir, propor, aceitar, recusar, devolução contestável,
 --      acrescentar dano, pausa (20261224_reclamacao_rito)
---   3. Dinheiro: indenização, estorno do acordo, por fora, descumprimento,
---      restrição e quitação, estorno automático, disputa no MP, pagamento
---      duplicado (20261225_reclamacao_dinheiro)
+--   3. Dinheiro: indenização (meio e tarifa reais, líquido abaixo do acordo,
+--      paga pelo app com o por fora sem resposta), estorno do acordo, por
+--      fora, descumprimento, restrição e quitação, estorno automático,
+--      disputa no MP, pagamento duplicado (20261225_reclamacao_dinheiro)
 --   4. Prazos e guarda: confirmação e conclusão automáticas, devolução não
 --      contestada, propostas vencidas, lembretes, nenhum job marca
 --      descumprimento, guarda dos arquivos, aviso 30 dias antes de apagar
@@ -1479,7 +1480,7 @@ declare
   c_id bigint; c_auth uuid; c_email text; c_cpf text;   -- terceira
   v_r1 bigint; v_r2 bigint; v_r3 bigint; v_r4 bigint; v_r5 bigint;
   v_r6 bigint; v_r7 bigint; v_r8 bigint; v_r9 bigint; v_r10 bigint;
-  v_r11 bigint;
+  v_r11 bigint; v_r12 bigint; v_r13 bigint;
   v_sol integer;
   v_e   bigint;
   v_e2  bigint;
@@ -1516,6 +1517,12 @@ begin
       pg_temp.teste_servidor(format(
         'insert into public.reclamacao_pagamento (idreclamacao, tipo, mp_preference_id, valor_centavos, status) '
         || 'values (%s, ''indenizacao'', ''teste-pref-%s'', 9999, ''pendente'')', v_r1, v_r1))];
+    r := r || array['servidor (service_role)', 'Registrar checkout da indenização já com meio e tarifa', m_ind_inconsistente,
+      pg_temp.teste_servidor(format(
+        'insert into public.reclamacao_pagamento (idreclamacao, tipo, mp_preference_id, valor_centavos, status, '
+        || 'metodo_pagamento, tipo_pagamento, taxa_gateway_real_centavos) '
+        || 'values (%s, ''indenizacao'', ''teste-pref-%s'', 10100, ''pendente'', ''pix'', ''bank_transfer'', 100)',
+        v_r1, v_r1))];
     r := r || array['servidor (service_role)', 'Registrar checkout da indenização (acordo + tarifa)', 'ok',
       pg_temp.teste_servidor(format(
         'insert into public.reclamacao_pagamento (idreclamacao, tipo, mp_preference_id, valor_centavos, status) '
@@ -1534,7 +1541,9 @@ begin
                     || ' / ' || coalesce((select string_agg(a.tipo, ', ') from public.mp_alertas a
                                           where a.mp_payment_id = pg_temp.teste_pid(v_sol, 11)), 'sem alerta')];
 
-    v_j := public.mp_processar_indenizacao_server('ind-' || v_r1, pg_temp.teste_pid(v_sol, 12), 'approved', 10100, 'BRL', false);
+    -- Pix com a tarifa cobrada (R$ 1,00): o locador recebe os R$ 100,00 acordados.
+    v_j := public.mp_processar_indenizacao_server('ind-' || v_r1, pg_temp.teste_pid(v_sol, 12), 'approved', 10100, 'BRL', false,
+                                                  'pix', 'bank_transfer', 100);
     r := r || array['servidor', 'Indenização aprovada com o valor do checkout (reclamação / aluguel / checkout)',
                     'acordo_cumprido / concluido / approved',
                     coalesce((select rc.status || ' / ' || s.status
@@ -1546,7 +1555,17 @@ begin
     r := r || array['servidor', 'Aviso de acordo cumprido para as duas partes', '2',
                     (select count(*) from public.notificacoes_app n
                      where n.idsolicitacao = v_sol and n.tipo = 'acordo_cumprido')::text];
+    r := r || array['servidor', 'Meio e tarifa gravados pelo webhook (meio / tipo / tarifa / alertas do pagamento)',
+                    'pix / bank_transfer / 100 / sem alerta',
+                    coalesce((select coalesce(p.metodo_pagamento, 'nulo') || ' / ' || coalesce(p.tipo_pagamento, 'nulo')
+                                     || ' / ' || coalesce(p.taxa_gateway_real_centavos::text, 'nula')
+                              from public.reclamacao_pagamento p
+                              where p.mp_payment_id = pg_temp.teste_pid(v_sol, 12)), 'sem pagamento')
+                    || ' / ' || coalesce((select string_agg(a.tipo, ', ') from public.mp_alertas a
+                                          where a.mp_payment_id = pg_temp.teste_pid(v_sol, 12)), 'sem alerta')];
 
+    -- Mesmo pagamento e mesmo status de novo, numa chamada só com os 6
+    -- parâmetros de antes (sem meio nem tarifa), que continua valendo.
     v_j := public.mp_processar_indenizacao_server('ind-' || v_r1, pg_temp.teste_pid(v_sol, 12), 'approved', 10100, 'BRL', false);
     r := r || array['servidor', 'Mesmo pagamento e mesmo status de novo', 'true',
                     coalesce(v_j ->> 'idempotent_noop', coalesce(v_j::text, 'nulo'))];
@@ -1577,6 +1596,12 @@ begin
       pg_temp.teste_servidor(format(
         'insert into public.reclamacao_pagamento (idreclamacao, tipo, mp_payment_id, valor_centavos, '
         || 'reembolsado_antes_centavos, status) values (%s, ''estorno_acordo'', %L, 4000, 0, ''pendente'')',
+        v_r2, pg_temp.teste_pid(v_sol, 1)))];
+    r := r || array['servidor (service_role)', 'Registrar estorno do acordo com tarifa', m_est_inconsistente,
+      pg_temp.teste_servidor(format(
+        'insert into public.reclamacao_pagamento (idreclamacao, tipo, mp_payment_id, valor_centavos, '
+        || 'reembolsado_antes_centavos, status, taxa_gateway_real_centavos) '
+        || 'values (%s, ''estorno_acordo'', %L, 5000, 0, ''pendente'', 50)',
         v_r2, pg_temp.teste_pid(v_sol, 1)))];
     r := r || array['servidor (service_role)', 'Registrar estorno do acordo', 'ok',
       pg_temp.teste_servidor(format(
@@ -1766,6 +1791,51 @@ begin
     r := r || array['servidor', 'Indenização paga por fora (reclamação / conta do locatário)', 'acordo_cumprido / livre',
                     (select rc.status from public.reclamacao rc where rc.idreclamacao = v_r6)
                     || ' / ' || pg_temp.teste_restricao(a_id)];
+
+    -- ------------------- indenização paga com o saldo da conta (líquido menor)
+    v_r12 := pg_temp.teste_acordo_indenizacao(b_auth, b_id, b_email, a_auth, a_id, a_email, 10000);
+    select rc.idsolicitacao into v_sol from public.reclamacao rc where rc.idreclamacao = v_r12;
+    perform pg_temp.teste_servidor(format(
+      'insert into public.reclamacao_pagamento (idreclamacao, tipo, mp_preference_id, valor_centavos, status) '
+      || 'values (%s, ''indenizacao'', ''teste-pref-%s'', 10100, ''pendente'')', v_r12, v_r12));
+    -- Checkout de Pix pago com o saldo da conta: tarifa real de R$ 1,50 (a
+    -- cobrada foi R$ 1,00), o locador recebe R$ 99,50.
+    v_j := public.mp_processar_indenizacao_server('ind-' || v_r12, pg_temp.teste_pid(v_sol, 11), 'approved', 10100, 'BRL', false,
+                                                  'account_money', 'account_money', 150);
+    r := r || array['servidor', 'Indenização paga com o saldo, líquido abaixo do acordo (reclamação / tipo gravado / alerta, severidade e líquido)',
+                    'acordo_cumprido / account_money / indenizacao_liquido_menor info 9950',
+                    (select rc.status from public.reclamacao rc where rc.idreclamacao = v_r12)
+                    || ' / ' || coalesce((select p.tipo_pagamento from public.reclamacao_pagamento p
+                                          where p.mp_payment_id = pg_temp.teste_pid(v_sol, 11)), 'sem pagamento')
+                    || ' / ' || coalesce((select string_agg(a.tipo || ' ' || a.severidade || ' '
+                                                            || coalesce(a.detalhes ->> 'liquido_centavos', '?'), ', ')
+                                          from public.mp_alertas a
+                                          where a.mp_payment_id = pg_temp.teste_pid(v_sol, 11)), 'sem alerta')];
+
+    -- ---------- indenização paga pelo app com o por fora informado e sem resposta
+    -- (checkout criado antes de o locatário informar o pagamento por fora)
+    v_r13 := pg_temp.teste_acordo_indenizacao(b_auth, b_id, b_email, a_auth, a_id, a_email, 6000);
+    select rc.idsolicitacao into v_sol from public.reclamacao rc where rc.idreclamacao = v_r13;
+    perform pg_temp.teste_servidor(format(
+      'insert into public.reclamacao_pagamento (idreclamacao, tipo, mp_preference_id, valor_centavos, status) '
+      || 'values (%s, ''indenizacao'', ''teste-pref-%s'', 6060, ''pendente'')', v_r13, v_r13));
+    perform public.liberar_por_fora_server(v_r13);
+    r := r || array['locatário A', 'Informar pagamento por fora com um checkout já criado', 'ok',
+      pg_temp.teste_rpc(a_auth, a_email, format('select public.oferecer_pagamento_por_fora(''reclamacao'', %s)', v_r13))];
+    v_j := public.mp_processar_indenizacao_server('ind-' || v_r13, pg_temp.teste_pid(v_sol, 11), 'approved', 6060, 'BRL', false,
+                                                  'pix', 'bank_transfer', 60);
+    r := r || array['servidor', 'Checkout pago com o por fora sem resposta (reclamação / alertas do pagamento / avisos às partes)',
+                    'acordo_cumprido / indenizacao_possivel_pagamento_em_dobro / locador e locatário',
+                    (select rc.status from public.reclamacao rc where rc.idreclamacao = v_r13)
+                    || ' / ' || coalesce((select string_agg(a.tipo, ', ') from public.mp_alertas a
+                                          where a.mp_payment_id = pg_temp.teste_pid(v_sol, 11)), 'sem alerta')
+                    || ' / ' || coalesce((select string_agg(case n.idusuario when b_id then 'locador'
+                                                                             when a_id then 'locatário'
+                                                                             else 'outro' end, ' e '
+                                                            order by case n.idusuario when b_id then 1 else 2 end)
+                                          from public.notificacoes_app n
+                                          where n.idsolicitacao = v_sol and n.tipo = 'acordo_possivel_pagamento_em_dobro'),
+                                         'nenhum')];
 
     -- ------------------------------------- desistência cujo estorno falhou
     v_sol := pg_temp.teste_aluguel(b_auth, b_id, a_id, 'aprovado');

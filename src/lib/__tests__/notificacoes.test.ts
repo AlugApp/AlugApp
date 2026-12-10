@@ -40,7 +40,7 @@ describe('Helpers de notificações da plataforma', () => {
       'reclamacao_devolucao_registrada', 'reclamacao_devolucao_contestada', 'reclamacao_pausada',
       'reclamacao_retomada', 'reclamacao_resolvida_mp', 'acordo_pagamento_pendente', 'acordo_cumprido',
       'acordo_descumprido', 'por_fora_oferecido', 'por_fora_negado', 'restricao_aplicada', 'restricao_removida',
-      'pedido_locador_indisponivel',
+      'pedido_locador_indisponivel', 'acordo_possivel_pagamento_em_dobro',
       'estorno_automatico_falhou', 'recebimento_confirmado_automatico', 'aluguel_concluido_automatico',
       'prazo_reclamacao_24h', 'prazo_reclamacao_vencido', 'confirmacao_automatica_24h', 'provas_serao_apagadas',
     ];

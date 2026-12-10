@@ -515,8 +515,13 @@ export async function processPaymentViaRpc(
 
   // Indenização de acordo (external_reference 'ind-<idreclamacao>'): RPC própria. O valor
   // enviado é o total pago (acordo + tarifa do meio), o mesmo gravado em
-  // reclamacao_pagamento.valor_centavos por mp-criar-pagamento-indenizacao.
+  // reclamacao_pagamento.valor_centavos por mp-criar-pagamento-indenizacao. O meio pago e a
+  // tarifa real do Mercado Pago (fee_details; sem taxa do AlugApp, marketplace_fee = 0) vão
+  // junto: o checkout de Pix aceita o saldo da conta, cuja tarifa pode ser outra, e o banco
+  // avisa o administrador quando o locador recebe menos que o acordado. O caminho do
+  // pagamento do aluguel, abaixo, não muda.
   if (ehReferenciaIndenizacao(externalReference)) {
+    const { taxaGatewayRealCentavos } = extractFeeDetailsCentavos(mpPayment);
     return await supabase.rpc("mp_processar_indenizacao_server", {
       p_external_reference: externalReference,
       p_mp_payment_id: String(mpPayment.id ?? ""),
@@ -524,6 +529,13 @@ export async function processPaymentViaRpc(
       p_amount_centavos: amountCents,
       p_currency_id: String(mpPayment.currency_id ?? "BRL"),
       p_live_mode: Boolean(mpPayment.live_mode),
+      p_metodo_pagamento: mpPayment.payment_method_id
+        ? String(mpPayment.payment_method_id)
+        : null,
+      p_tipo_pagamento: mpPayment.payment_type_id
+        ? String(mpPayment.payment_type_id)
+        : null,
+      p_taxa_gateway_real_centavos: taxaGatewayRealCentavos,
     });
   }
 

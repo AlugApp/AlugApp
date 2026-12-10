@@ -54,7 +54,7 @@ const TIPOS_PAGAMENTO = new Set([
   'pagamento_aprovado', 'estorno_confirmado', 'estorno_parcial', 'pagamento_em_disputa', 'pagamento_expirado',
   // Reclamação (Entrega 3): dinheiro do acordo, estorno automático e restrição por dívida.
   'acordo_pagamento_pendente', 'acordo_cumprido', 'acordo_descumprido', 'por_fora_oferecido', 'por_fora_negado',
-  'estorno_automatico_falhou', 'reclamacao_resolvida_mp',
+  'estorno_automatico_falhou', 'reclamacao_resolvida_mp', 'acordo_possivel_pagamento_em_dobro',
 ]);
 const TIPOS_PEDIDO = new Set([
   'solicitacao_nova', 'solicitacao_aceita', 'solicitacao_recusada', 'entrega_pronta', 'entrega_confirmada',

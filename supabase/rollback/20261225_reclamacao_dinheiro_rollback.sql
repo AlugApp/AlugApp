@@ -492,6 +492,8 @@ drop function if exists public.registrar_resultado_estorno_server(text, bigint, 
 drop function if exists public.acordos_para_executar_server(integer);
 drop function if exists privado.acordos_para_executar(integer, integer[]);
 drop function if exists privado.webhook_pendente_do_acordo(text, bigint);
+drop function if exists public.mp_processar_indenizacao_server(text, text, text, bigint, text, boolean, text, text, bigint);
+-- (assinatura de uma versão anterior da 20261225, com 6 parâmetros)
 drop function if exists public.mp_processar_indenizacao_server(text, text, text, bigint, text, boolean);
 
 drop trigger if exists trg_transacao_pausa_reclamacao on public.transacao_aluguel;

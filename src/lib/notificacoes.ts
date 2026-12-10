@@ -165,6 +165,8 @@ export const NOTIFICACAO_VISUAL_CONFIG: Record<string, NotificacaoVisualConfig> 
   acordo_descumprido: visual('red', 'Acordo descumprido', 'warning'),
   por_fora_oferecido: visual('amber', 'Pagamento por fora', 'warning'),
   por_fora_negado: visual('red', 'Por fora negado', 'warning'),
+  // Indenização paga pelo app com um pagamento por fora informado e sem resposta.
+  acordo_possivel_pagamento_em_dobro: visual('amber', 'Pago em dobro?', 'warning'),
   estorno_automatico_falhou: visual('red', 'Estorno falhou', 'warning'),
   restricao_aplicada: visual('red', 'Conta restrita', 'warning'),
   restricao_removida: visual('green', 'Restrição removida', 'success'),
