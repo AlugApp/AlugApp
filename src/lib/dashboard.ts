@@ -190,6 +190,24 @@ export function situacaoConfere(s: Pick<AluguelDashboard, 'status' | 'pago'>, si
  * Pedido que avançou para aprovado, entrega ou concluído sem pagamento aprovado
  * no Mercado Pago (teste ou mudança feita fora do app). Não conta como receita.
  */
+/**
+ * Indenização de acordo recebida pelo locador (RF051), em centavos: o valor
+ * pago menos a tarifa real do Mercado Pago, quando o webhook a gravou (pago
+ * com o saldo da conta, a tarifa pode ser maior que a cobrada); sem a tarifa,
+ * o valor acordado. Mesma regra de insights.v_receita_aluguel (20261229).
+ */
+export function indenizacaoRecebidaCentavos(
+  acordadoCentavos: number,
+  pagamento: { valor_centavos?: number | null; taxa_gateway_real_centavos?: number | null },
+): number {
+  const valor = Number(pagamento.valor_centavos);
+  const taxa = pagamento.taxa_gateway_real_centavos;
+  if (taxa !== null && taxa !== undefined && Number.isFinite(Number(taxa)) && Number.isFinite(valor)) {
+    return valor - Number(taxa);
+  }
+  return acordadoCentavos;
+}
+
 export function semPagamento(s: Pick<AluguelDashboard, 'status' | 'pago'>): boolean {
   return CONFIRMADOS.has(s.status) && !s.pago;
 }

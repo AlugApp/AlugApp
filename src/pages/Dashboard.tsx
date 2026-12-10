@@ -6,7 +6,7 @@ import { precisaAcaoUsuario, STATUS_ALUGUEL_CONFIG } from "../lib/aluguel";
 import {
   AluguelDashboard, FiltroSituacao, FiltrosDashboard, MetricaSerie, PapelDashboard, Periodo, PontoSerie,
   MESES, ROTULOS_SITUACAO, STATUS_PAGAMENTO_CONFIRMADO, anosDisponiveis, calcularIndicadores, deslocarPeriodo, filtrarAlugueis,
-  formatarMoeda, formatarMoedaCompacta, formatarPercentual, opcoesDeFiltro, periodoAnterior, periodoPadrao,
+  formatarMoeda, formatarMoedaCompacta, formatarPercentual, indenizacaoRecebidaCentavos, opcoesDeFiltro, periodoAnterior, periodoPadrao,
   ranking, resumoPorAno, rotuloPeriodo, semPagamento, serieTemporal, valorDoPapel, variacao, chaveMes,
 } from "../lib/dashboard";
 import {
@@ -72,8 +72,9 @@ function StatusTag({ status, semPagamento = false }: { status: string; semPagame
 }
 
 /**
- * Indenizações de acordo pagas pelo app (RF051), por aluguel, em centavos: o
- * valor acordado das reclamações abertas pelo locador com pagamento aprovado.
+ * Indenizações de acordo pagas pelo app (RF051), por aluguel, em centavos: das
+ * reclamações abertas pelo locador com pagamento aprovado (o primeiro), o valor
+ * recebido (indenizacaoRecebidaCentavos), como insights.v_receita_aluguel.
  * Banco sem as tabelas da reclamação ou leitura com erro: nenhuma indenização.
  */
 async function buscarIndenizacoes(ids: number[]): Promise<Map<number, number>> {
@@ -98,15 +99,21 @@ async function somarIndenizacoes(ids: number[], porAluguel: Map<number, number>)
     if (lista.length === 0) continue;
     const pags = await supabase
       .from("reclamacao_pagamento")
-      .select("idreclamacao")
+      .select("id, idreclamacao, valor_centavos, taxa_gateway_real_centavos")
       .in("idreclamacao", lista.map((r) => r.idreclamacao))
       .eq("tipo", "indenizacao")
       .eq("status", "approved");
     if (pags.error) continue;
-    const pagas = new Set(((pags.data as any[]) ?? []).map((p) => Number(p.idreclamacao)));
+    // Um pagamento por reclamação: o primeiro aprovado (menor id).
+    const pagas = new Map<number, any>();
+    ((pags.data as any[]) ?? []).forEach((p) => {
+      const atual = pagas.get(Number(p.idreclamacao));
+      if (!atual || Number(p.id) < Number(atual.id)) pagas.set(Number(p.idreclamacao), p);
+    });
     lista.forEach((r) => {
-      if (!pagas.has(Number(r.idreclamacao))) return;
-      const v = Number(r.valor_acordado_centavos);
+      const pagamento = pagas.get(Number(r.idreclamacao));
+      if (!pagamento) return;
+      const v = indenizacaoRecebidaCentavos(Number(r.valor_acordado_centavos), pagamento);
       if (Number.isFinite(v) && v > 0) porAluguel.set(r.idsolicitacao, (porAluguel.get(r.idsolicitacao) ?? 0) + v);
     });
   }

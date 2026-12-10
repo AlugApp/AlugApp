@@ -3621,6 +3621,15 @@
           "behavior": "negative"
         },
         {
+          "key": "AUT-250",
+          "title": "indenização recebida é o valor pago menos a tarifa real; sem a tarifa, o acordado",
+          "rf": [
+            "RF031",
+            "RF051"
+          ],
+          "file": "src/lib/__tests__/dashboard.test.ts"
+        },
+        {
           "key": "AUT-198",
           "title": "lista provas com momento, impressão digital curta, horário do servidor e carimbo",
           "rf": [
