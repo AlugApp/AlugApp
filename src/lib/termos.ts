@@ -6,7 +6,7 @@ import type { UserProfile } from '../contexts/AuthContext';
  * public.termos_versao_vigente() no banco; ao publicar uma versão nova dos
  * Termos, mudar os dois juntos e todos terão de aceitar de novo.
  */
-export const VERSAO_TERMOS = '2026-12-v3';
+export const VERSAO_TERMOS = '2026-12-v4';
 
 export const URL_TERMOS = 'https://alugapp.vercel.app/termos-de-uso.html';
 

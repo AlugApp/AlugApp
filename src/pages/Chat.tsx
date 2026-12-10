@@ -99,6 +99,8 @@ import {
 } from '../lib/conversaPreferencia';
 import Cabecalho from '../components/Cabecalho';
 import PerfilPublico from '../components/PerfilPublico';
+import SeloReputacao from '../components/SeloReputacao';
+import { tituloSobre } from '../lib/reputacao';
 import { LIMITES_TEXTO } from '../lib/limites';
 import { validarImagem } from '../lib/validacoes';
 import ReclamacoesDoAluguel from '../components/reclamacao/ReclamacoesDoAluguel';
@@ -1669,6 +1671,15 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
                   )}
 
                   {!sol.eh_moderacao && <LocalAluguel idSolicitacao={sol.idsolicitacao} status={sol.status} />}
+
+                  {/* Fatos sobre quem pediu (RF054), para o locador decidir o pedido */}
+                  {sol.status === 'pendente' && isLocador && !sol.eh_moderacao && (
+                    <SeloReputacao
+                      idUsuario={sol.idlocatario}
+                      titulo={tituloSobre(sol.locatario_user?.fullName)}
+                      className="mx-4 mb-3 p-3 bg-gray-50 rounded-xl border border-gray-100"
+                    />
+                  )}
 
                   {/* Ações (somente para status não terminais e não-moderação) */}
                   {!isTerminal && !sol.eh_moderacao && (

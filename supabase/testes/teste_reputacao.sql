@@ -2,15 +2,20 @@
 -- Teste da reputação e da denúncia de avaliação (Entrega 4)
 -- =============================================================================
 -- Rodar no Supabase: SQL Editor > New query > colar tudo > Run, depois de
--- aplicar 20261231_denuncia_avaliacao.sql.
+-- aplicar, nesta ordem, as migrations da Entrega 3 (20261223 a 20261226:
+-- reclamacao e solicitacao_aluguel.recebido_em), 20261230_reputacao_factual.sql
+-- e 20261231_denuncia_avaliacao.sql. A seção 1 depende da Entrega 3 e da
+-- 20261230; a seção 2, só da 20261231.
 -- Simula os papéis com os mesmos mecanismos da API (role + JWT):
 --   * visitante (anon)
 --   * usuários logados (não administradores, não banidos) criados pelo próprio
 --     script; o administrador é simulado pelo JWT de um deles.
 -- O script só cria e altera linhas próprias: usuários de teste (auth.users e
--- users, e-mail @exemplo.invalid, CPF válido gerado aqui), um anúncio, um
--- pedido concluído sem contrato, duas avaliações e denúncias dessas
--- avaliações. Nenhuma linha que já existe é alterada (nem avaliações reais).
+-- users, e-mail @exemplo.invalid, CPF válido gerado aqui), anúncios, pedidos
+-- (com o contrato aceito pelo locatário de teste, como no app, ou gravados
+-- pelo servidor sem contrato), reclamações desses pedidos, avaliações e
+-- denúncias dessas avaliações. Nenhuma linha que já existe é alterada (nem
+-- avaliações reais).
 -- Cada seção roda dentro de um sub-bloco que termina com errcode 'P0001' e é
 -- desfeito, então nada fica gravado, mesmo que algo falhe. Pode rodar em
 -- produção.
@@ -21,13 +26,15 @@
 -- Pré-requisito: pelo menos 1 categoria.
 --
 -- Seções (cada uma é um bloco do $$ ... $$ e numera a partir de N*100):
---   1. Reputação factual (20261230_reputacao_factual): AINDA NÃO EXISTE neste
---      script. Entra depois, junto com a migration da reputação.
+--   1. Reputação factual (20261230_reputacao_factual; precisa da Entrega 3)
 --   2. Denúncia de avaliação (20261231_denuncia_avaliacao)
 --
 -- Fica de fora até a Entrega 3: o caso "denúncia decidida há 5 anos e 1 dia
 -- some no job". O job job_apagar_registros_vencidos() é criado pela Entrega 3
 -- e ainda não existe.
+-- Fora da seção 1: "CPF não informado". users.cpf é obrigatório e o gatilho
+-- de users sempre preenche cpf_hash, então não há como criar aqui uma conta
+-- ativa sem ele; a frase é testada no Jest (AUT-234).
 -- =============================================================================
 
 create temp table if not exists resultado_reputacao (
@@ -100,6 +107,432 @@ begin
   returning id into o_id;
 end;
 $$;
+
+-- Texto curto do jsonb de reputacao_factual (nulo vira 'nulo').
+create or replace function pg_temp.teste_rep(p jsonb)
+returns text
+language sql
+immutable
+as $$
+  select case
+           when p is null then 'nulo'
+           else 'realizados ' || coalesce(p ->> 'alugueis_realizados', '?')
+                || ' / acordos ' || coalesce(p ->> 'acordos_descumpridos', '?')
+                || ' / quitados ' || coalesce(p ->> 'acordos_quitados_depois', '?')
+                || ' / cpf ' || case p ->> 'cpf_informado' when 'true' then 'sim'
+                                                           when 'false' then 'não'
+                                                           else '?' end
+         end
+$$;
+
+-- Reputação de p_ids vista por uma pessoa logada (p_auth), como no app:
+-- 'rótulo: realizados n / acordos n / quitados n / cpf sim | ...'.
+-- Chamada como postgres; volta como postgres e sem JWT.
+create or replace function pg_temp.teste_rep_vista(p_rotulos text[], p_ids bigint[], p_auth uuid, p_email text)
+returns text
+language plpgsql
+as $$
+declare
+  v_j   jsonb[] := '{}';
+  v_txt text := '';
+begin
+  perform set_config('request.jwt.claims',
+    json_build_object('sub', p_auth, 'role', 'authenticated', 'email', p_email)::text, false);
+  perform set_config('request.jwt.claim.sub', p_auth::text, false);
+  set role authenticated;
+  for k in 1 .. array_length(p_ids, 1) loop
+    v_j := array_append(v_j, public.reputacao_factual(p_ids[k]));
+  end loop;
+  reset role;
+  perform set_config('request.jwt.claims', '', false);
+  perform set_config('request.jwt.claim.sub', '', false);
+
+  for k in 1 .. array_length(p_ids, 1) loop
+    v_txt := v_txt || case when k > 1 then ' | ' else '' end
+             || p_rotulos[k] || ': ' || pg_temp.teste_rep(v_j[k]);
+  end loop;
+  return v_txt;
+end;
+$$;
+
+-- O locatário pede o anúncio pelo app: vê a prévia do contrato e grava o
+-- pedido com o hash dela (o contrato nasce no pedido, no modelo vigente).
+-- Chamada como postgres; volta como postgres e sem JWT. Devolve o pedido.
+create or replace function pg_temp.teste_pedir(
+  p_item integer, p_idlocador bigint, p_idlocatario bigint, p_auth uuid, p_email text,
+  p_ini date, p_fim date
+)
+returns integer
+language plpgsql
+as $$
+declare
+  v_prev jsonb;
+  v_sol  integer;
+begin
+  perform set_config('request.jwt.claims',
+    json_build_object('sub', p_auth, 'role', 'authenticated', 'email', p_email)::text, false);
+  perform set_config('request.jwt.claim.sub', p_auth::text, false);
+  set role authenticated;
+
+  v_prev := public.previa_contrato(p_item, p_ini, p_fim);
+  insert into public.solicitacao_aluguel (iditem, idlocador, idlocatario, data_inicio_prevista,
+                                          data_fim_prevista, valor_total_previsto, status, hash_contrato_visto)
+  values (p_item, p_idlocador, p_idlocatario, p_ini, p_fim, 75, 'pendente', v_prev ->> 'hash')
+  returning idsolicitacao into v_sol;
+
+  reset role;
+  perform set_config('request.jwt.claims', '', false);
+  perform set_config('request.jwt.claim.sub', '', false);
+  return v_sol;
+end;
+$$;
+
+-- O servidor (postgres) leva o aluguel pelos status, em ordem, até p_ate.
+-- Na passagem por em_andamento o gatilho de marcos da Entrega 3 grava
+-- recebido_em; se não gravou, grava aqui, como o servidor (o que se testa é a
+-- leitura de recebido_em pela reputação).
+create or replace function pg_temp.teste_avancar(p_sol integer, p_ate text)
+returns void
+language plpgsql
+as $$
+declare
+  v_ordem text[] := array['aprovado', 'aguardando_entrega', 'em_andamento', 'aguardando_devolucao', 'concluido'];
+  v_st    text;
+begin
+  if not (p_ate = any (v_ordem)) then
+    raise exception 'teste_avancar: status % fora da ordem', p_ate;
+  end if;
+  foreach v_st in array v_ordem loop
+    update public.solicitacao_aluguel set status = v_st where idsolicitacao = p_sol;
+    if v_st = 'em_andamento' then
+      update public.solicitacao_aluguel set recebido_em = now()
+      where idsolicitacao = p_sol and recebido_em is null;
+    end if;
+    exit when v_st = p_ate;
+  end loop;
+end;
+$$;
+
+-- Reclamação gravada pelo servidor como o rito da Entrega 3 deixaria: aberta
+-- (aluguel em em_reclamacao), encerrada em p_status (com o valor do acordo
+-- nos status de acordo e, se p_quitada, quitado_em) e aluguel concluído.
+-- Colunas de public.reclamacao conforme o plano da Entrega 3 (Task 2) e a
+-- seção 5.3 do spec. Se a tabela final tiver outra coluna obrigatória, o erro
+-- aparece na linha do cenário.
+create or replace function pg_temp.teste_reclamar(
+  p_sol integer, p_aberta_por text, p_motivos text[], p_status text, p_quitada boolean
+)
+returns void
+language plpgsql
+as $$
+begin
+  insert into public.reclamacao (idsolicitacao, aberta_por, motivos, descricao, teto_centavos, status)
+  values (p_sol, p_aberta_por, p_motivos, 'Reclamação de teste da reputação', 7500, 'aberta');
+
+  update public.solicitacao_aluguel set status = 'em_reclamacao' where idsolicitacao = p_sol;
+
+  update public.reclamacao
+     set status                  = p_status,
+         valor_acordado_centavos = case when p_status in ('acordo_cumprido', 'acordo_descumprido') then 5000 end,
+         quitado_em              = case when p_quitada then now() end,
+         encerrada_em            = now()
+   where idsolicitacao = p_sol
+     and aberta_por = p_aberta_por;
+
+  update public.solicitacao_aluguel set status = 'concluido' where idsolicitacao = p_sol;
+end;
+$$;
+
+-- ============================================================================
+-- 1. Reputação factual
+-- ============================================================================
+-- Usuários: A (locador, dono do anúncio), B (locatário), C (quem olha o
+-- selo, logado) e X (anonimizado no fim). Cada cenário cria os pedidos e
+-- reclamações dele num sub-bloco desfeito, então um não soma no outro. Quem
+-- olha é sempre C, pela função com o JWT dele (como o app).
+-- Esperado em cada cenário: 'A: <reputação do locador> | B: <do locatário>'.
+do $$
+declare
+  a_id bigint; a_auth uuid; a_email text; a_cpf text;
+  b_id bigint; b_auth uuid; b_email text; b_cpf text;
+  c_id bigint; c_auth uuid; c_email text; c_cpf text;
+  x_id bigint; x_auth uuid; x_email text; x_cpf text;
+  v_cat integer;
+  v_item integer; v_sol integer; v_sol2 integer;
+  v_ini date; v_fim date;
+  v_txt text;
+  r text[] := '{}';
+  v_zero   constant text := 'realizados 0 / acordos 0 / quitados 0 / cpf sim';
+  v_um     constant text := 'realizados 1 / acordos 0 / quitados 0 / cpf sim';
+begin
+  select c.idcategoria into v_cat
+  from public.categoria c
+  order by c.idcategoria limit 1;
+
+  if v_cat is null then
+    raise exception 'É necessária 1 categoria para o teste';
+  end if;
+
+  v_ini := public.hoje_brasilia() + 10;
+  v_fim := v_ini + 3;
+
+  begin
+    -- -------------------------------------------------------------- preparação
+    reset role;
+    perform set_config('request.jwt.claims', '', false);
+    perform set_config('request.jwt.claim.sub', '', false);
+
+    select * into a_id, a_auth, a_email, a_cpf from pg_temp.teste_criar_usuario('Ana Teste Reputação');
+    select * into b_id, b_auth, b_email, b_cpf from pg_temp.teste_criar_usuario('Bruno Teste Reputação');
+    select * into c_id, c_auth, c_email, c_cpf from pg_temp.teste_criar_usuario('Carla Teste Reputação');
+    select * into x_id, x_auth, x_email, x_cpf from pg_temp.teste_criar_usuario('Xavier Teste Reputação');
+
+    -- Conta Mercado Pago ativa do locador, como num anúncio de verdade.
+    insert into privado.contas_recebedor (idusuario, gateway, external_account_id, status)
+    values (a_id, 'mercadopago', 'teste-reputacao-' || a_id, 'ativa');
+
+    insert into public.item (nome, descricao, idcategoria, valor_aluguel_diario, idlocador, estado,
+                             valor_reposicao, aviso_sem_caucao_aceito_em, disponivel)
+    values ('Furadeira teste reputação', 'teste', v_cat, 25, a_auth, 'Novo', 1500, now(), true)
+    returning iditem into v_item;
+
+    -- -------------------------------------------------------------- visitante
+    perform set_config('request.jwt.claims', '{"role":"anon"}', false);
+    perform set_config('request.jwt.claim.sub', '', false);
+    set role anon;
+
+    begin
+      begin
+        perform public.reputacao_factual(a_id);
+        raise exception using errcode = 'P0001', message = 'executou';
+      end;
+    exception
+      when insufficient_privilege then
+        r := r || array['anon', 'Executar reputacao_factual', 'bloqueado',
+                        case when sqlerrm like 'permission denied%' then 'bloqueado' else sqlerrm end];
+      when others then
+        r := r || array['anon', 'Executar reputacao_factual', 'bloqueado', sqlerrm];
+    end;
+
+    reset role;
+    perform set_config('request.jwt.claims', '', false);
+
+    -- ------------------------------------------------------ contas sem aluguel
+    begin
+      v_txt := pg_temp.teste_rep_vista(array['A', 'B'], array[a_id, b_id], c_auth, c_email);
+      r := r || array['usuário C', 'Contas novas, sem aluguel',
+                      'A: ' || v_zero || ' | B: ' || v_zero, v_txt];
+    exception when others then
+      r := r || array['usuário C', 'Contas novas, sem aluguel',
+                      'A: ' || v_zero || ' | B: ' || v_zero, 'erro: ' || sqlerrm];
+    end;
+
+    -- -------------------------- aluguel concluído que passou por em_andamento
+    begin
+      begin
+        v_sol := pg_temp.teste_pedir(v_item, a_id, b_id, b_auth, b_email, v_ini, v_fim);
+        perform pg_temp.teste_avancar(v_sol, 'concluido');
+        select case when s.recebido_em is not null then 'com recebido_em' else 'sem recebido_em' end
+          into v_txt
+        from public.solicitacao_aluguel s where s.idsolicitacao = v_sol;
+        v_txt := v_txt || ' / ' || pg_temp.teste_rep_vista(array['A', 'B'], array[a_id, b_id], c_auth, c_email);
+        raise exception using errcode = 'P0001', message = v_txt;
+      end;
+    exception when others then
+      r := r || array['usuário C', 'Aluguel concluído que passou por em_andamento (conta para os dois)',
+                      'com recebido_em / A: ' || v_um || ' | B: ' || v_um, sqlerrm];
+    end;
+
+    -- ------------------- aluguel antigo: concluído sem recebido_em e sem reclamação
+    begin
+      begin
+        insert into public.solicitacao_aluguel (iditem, idlocador, idlocatario, data_inicio_prevista,
+                                                data_fim_prevista, valor_total_previsto, status)
+        values (v_item, a_id, b_id, v_ini, v_fim, 75, 'pendente')
+        returning idsolicitacao into v_sol;
+        update public.solicitacao_aluguel set status = 'concluido' where idsolicitacao = v_sol;
+        select case when s.recebido_em is not null then 'com recebido_em' else 'sem recebido_em' end
+          into v_txt
+        from public.solicitacao_aluguel s where s.idsolicitacao = v_sol;
+        v_txt := v_txt || ' / ' || pg_temp.teste_rep_vista(array['A', 'B'], array[a_id, b_id], c_auth, c_email);
+        raise exception using errcode = 'P0001', message = v_txt;
+      end;
+    exception when others then
+      r := r || array['usuário C', 'Aluguel antigo concluído, sem recebido_em e sem reclamação (conta)',
+                      'sem recebido_em / A: ' || v_um || ' | B: ' || v_um, sqlerrm];
+    end;
+
+    -- ------------------------------------------- dois aluguéis do mesmo par
+    begin
+      begin
+        v_sol := pg_temp.teste_pedir(v_item, a_id, b_id, b_auth, b_email, v_ini, v_fim);
+        perform pg_temp.teste_avancar(v_sol, 'concluido');
+        insert into public.solicitacao_aluguel (iditem, idlocador, idlocatario, data_inicio_prevista,
+                                                data_fim_prevista, valor_total_previsto, status)
+        values (v_item, a_id, b_id, v_ini + 20, v_fim + 20, 75, 'pendente')
+        returning idsolicitacao into v_sol2;
+        update public.solicitacao_aluguel set status = 'concluido' where idsolicitacao = v_sol2;
+        raise exception using errcode = 'P0001',
+          message = pg_temp.teste_rep_vista(array['A', 'B'], array[a_id, b_id], c_auth, c_email);
+      end;
+    exception when others then
+      r := r || array['usuário C', 'Dois aluguéis concluídos',
+                      'A: realizados 2 / acordos 0 / quitados 0 / cpf sim | B: realizados 2 / acordos 0 / quitados 0 / cpf sim',
+                      sqlerrm];
+    end;
+
+    -- ---------- encerrado por reclamação do locatário antes de receber o item
+    begin
+      begin
+        v_sol := pg_temp.teste_pedir(v_item, a_id, b_id, b_auth, b_email, v_ini, v_fim);
+        perform pg_temp.teste_avancar(v_sol, 'aguardando_entrega');
+        perform pg_temp.teste_reclamar(v_sol, 'locatario', array['nao_entregue'], 'sem_acordo', false);
+        select s.status || ' / '
+               || case when s.recebido_em is not null then 'com recebido_em' else 'sem recebido_em' end
+          into v_txt
+        from public.solicitacao_aluguel s where s.idsolicitacao = v_sol;
+        v_txt := v_txt || ' / ' || pg_temp.teste_rep_vista(array['A', 'B'], array[a_id, b_id], c_auth, c_email);
+        raise exception using errcode = 'P0001', message = v_txt;
+      end;
+    exception when others then
+      r := r || array['usuário C', 'Concluído por reclamação nao_entregue, sem recebido_em (não conta)',
+                      'concluido / sem recebido_em / A: ' || v_zero || ' | B: ' || v_zero, sqlerrm];
+    end;
+
+    -- ------------------------------------------- canal de moderação concluído
+    -- Uma linha nova com eh_moderacao não entra no banco: o gatilho
+    -- fn_solicitacao_validar_insert grava o status 'moderacao', que a lista de
+    -- status recusa. Para conferir o filtro, um aluguel concluído (com
+    -- recebido_em, que contaria) é marcado como de moderação, como postgres.
+    begin
+      begin
+        v_sol := pg_temp.teste_pedir(v_item, a_id, b_id, b_auth, b_email, v_ini, v_fim);
+        perform pg_temp.teste_avancar(v_sol, 'concluido');
+        update public.solicitacao_aluguel set eh_moderacao = true where idsolicitacao = v_sol;
+        raise exception using errcode = 'P0001',
+          message = pg_temp.teste_rep_vista(array['A', 'B'], array[a_id, b_id], c_auth, c_email);
+      end;
+    exception when others then
+      r := r || array['usuário C', 'Canal de moderação (eh_moderacao) concluído (não conta)',
+                      'A: ' || v_zero || ' | B: ' || v_zero, sqlerrm];
+    end;
+
+    -- ------------------------------------------------------- pedido cancelado
+    begin
+      begin
+        v_sol := pg_temp.teste_pedir(v_item, a_id, b_id, b_auth, b_email, v_ini, v_fim);
+        update public.solicitacao_aluguel set status = 'cancelado' where idsolicitacao = v_sol;
+        raise exception using errcode = 'P0001',
+          message = pg_temp.teste_rep_vista(array['A', 'B'], array[a_id, b_id], c_auth, c_email);
+      end;
+    exception when others then
+      r := r || array['usuário C', 'Pedido cancelado (não conta)',
+                      'A: ' || v_zero || ' | B: ' || v_zero, sqlerrm];
+    end;
+
+    -- ------------- acordo descumprido em reclamação aberta pelo locador (dano)
+    -- Quem paga é o locatário: conta para B, não para A.
+    begin
+      begin
+        v_sol := pg_temp.teste_pedir(v_item, a_id, b_id, b_auth, b_email, v_ini, v_fim);
+        perform pg_temp.teste_avancar(v_sol, 'aguardando_devolucao');
+        perform pg_temp.teste_reclamar(v_sol, 'locador', array['dano'], 'acordo_descumprido', false);
+        raise exception using errcode = 'P0001',
+          message = pg_temp.teste_rep_vista(array['A', 'B'], array[a_id, b_id], c_auth, c_email);
+      end;
+    exception when others then
+      r := r || array['usuário C', 'Acordo descumprido, reclamação aberta pelo locador (conta para o locatário)',
+                      'A: ' || v_um || ' | B: realizados 1 / acordos 1 / quitados 0 / cpf sim', sqlerrm];
+    end;
+
+    -- ------------------------------------------- o mesmo, quitado depois
+    begin
+      begin
+        v_sol := pg_temp.teste_pedir(v_item, a_id, b_id, b_auth, b_email, v_ini, v_fim);
+        perform pg_temp.teste_avancar(v_sol, 'aguardando_devolucao');
+        perform pg_temp.teste_reclamar(v_sol, 'locador', array['dano'], 'acordo_descumprido', true);
+        raise exception using errcode = 'P0001',
+          message = pg_temp.teste_rep_vista(array['A', 'B'], array[a_id, b_id], c_auth, c_email);
+      end;
+    exception when others then
+      r := r || array['usuário C', 'Acordo descumprido e quitado depois (continua contando, com a quitação)',
+                      'A: ' || v_um || ' | B: realizados 1 / acordos 1 / quitados 1 / cpf sim', sqlerrm];
+    end;
+
+    -- ---------- acordo descumprido em reclamação aberta pelo locatário (nao_funciona)
+    -- Quem paga é o locador: conta para A. O aluguel não conta (não recebeu).
+    begin
+      begin
+        v_sol := pg_temp.teste_pedir(v_item, a_id, b_id, b_auth, b_email, v_ini, v_fim);
+        perform pg_temp.teste_avancar(v_sol, 'aguardando_entrega');
+        perform pg_temp.teste_reclamar(v_sol, 'locatario', array['nao_funciona'], 'acordo_descumprido', false);
+        raise exception using errcode = 'P0001',
+          message = pg_temp.teste_rep_vista(array['A', 'B'], array[a_id, b_id], c_auth, c_email);
+      end;
+    exception when others then
+      r := r || array['usuário C', 'Acordo descumprido, reclamação aberta pelo locatário (conta para o locador)',
+                      'A: realizados 0 / acordos 1 / quitados 0 / cpf sim | B: ' || v_zero, sqlerrm];
+    end;
+
+    -- ----------------------------------------------------- acordo cumprido
+    begin
+      begin
+        v_sol := pg_temp.teste_pedir(v_item, a_id, b_id, b_auth, b_email, v_ini, v_fim);
+        perform pg_temp.teste_avancar(v_sol, 'aguardando_devolucao');
+        perform pg_temp.teste_reclamar(v_sol, 'locador', array['dano'], 'acordo_cumprido', false);
+        raise exception using errcode = 'P0001',
+          message = pg_temp.teste_rep_vista(array['A', 'B'], array[a_id, b_id], c_auth, c_email);
+      end;
+    exception when others then
+      r := r || array['usuário C', 'Acordo cumprido (não conta como descumprido)',
+                      'A: ' || v_um || ' | B: ' || v_um, sqlerrm];
+    end;
+
+    -- ------------------------------------------------- conta anonimizada
+    begin
+      begin
+        perform privado.anonimizar_usuario(x_id);
+        raise exception using errcode = 'P0001',
+          message = pg_temp.teste_rep_vista(array['X'], array[x_id], c_auth, c_email);
+      end;
+    exception when others then
+      r := r || array['usuário C', 'Conta anonimizada (o selo não aparece)', 'X: nulo', sqlerrm];
+    end;
+
+    -- ------------------------------------------------- conta que não existe
+    begin
+      v_txt := pg_temp.teste_rep_vista(array['inexistente'], array[-1::bigint], c_auth, c_email);
+      r := r || array['usuário C', 'Conta que não existe', 'inexistente: nulo', v_txt];
+    exception when others then
+      r := r || array['usuário C', 'Conta que não existe', 'inexistente: nulo', 'erro: ' || sqlerrm];
+    end;
+
+    r := r || array['script', 'Seção 1 executada até o fim', 'ok', 'ok'];
+    raise exception using errcode = 'P0001', message = 'fim';
+  exception
+    when sqlstate 'P0001' then
+      if sqlerrm <> 'fim' then
+        r := r || array['script', 'Seção 1 executada até o fim', 'ok', 'erro: ' || sqlerrm];
+      end if;
+    when others then
+      r := r || array['script', 'Seção 1 executada até o fim', 'ok', 'erro: ' || sqlstate || ': ' || sqlerrm];
+  end;
+
+  reset role;
+  perform set_config('request.jwt.claims', '', false);
+  perform set_config('request.jwt.claim.sub', '', false);
+
+  for i in 1 .. coalesce(array_length(r, 1), 0) / 4 loop
+    insert into resultado_reputacao values (
+      100 + i, '1. Reputação factual',
+      r[(i - 1) * 4 + 1], r[(i - 1) * 4 + 2], r[(i - 1) * 4 + 3], r[(i - 1) * 4 + 4],
+      case when r[(i - 1) * 4 + 3] = r[(i - 1) * 4 + 4] then 'OK' else 'FALHOU' end
+    );
+  end loop;
+exception when others then
+  reset role;
+  raise;
+end $$;
 
 -- ============================================================================
 -- 2. Denúncia de avaliação
@@ -850,11 +1283,10 @@ end $$;
 -- ============================================================================
 reset role;
 
--- Seção que não chegou a gravar a linha final aparece como ausente. A seção 1
--- (reputação factual) entra nesta lista quando for escrita.
+-- Seção que não chegou a gravar a linha final aparece como ausente.
 insert into resultado_reputacao
 select s.n * 100 + 99, s.secao, 'script', 'Seção ' || s.n || ' executada até o fim', 'ok', 'ausente', 'FALHOU'
-from (values (2, '2. Denúncia de avaliação')) as s(n, secao)
+from (values (1, '1. Reputação factual'), (2, '2. Denúncia de avaliação')) as s(n, secao)
 where not exists (
   select 1 from resultado_reputacao x
   where x.secao = s.secao and x.teste = 'Seção ' || s.n || ' executada até o fim'

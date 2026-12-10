@@ -1,6 +1,6 @@
 # AlugApp — Documentação Técnica
 
-> Última atualização: 08/12/2026  
+> Última atualização: 10/12/2026  
 > Plataforma: React 19 + TypeScript + TailwindCSS + Supabase (PostgreSQL + Auth + Storage + Realtime + Edge Functions) + Mercado Pago (API de Orders)
 
 ---
@@ -325,6 +325,9 @@ supabase/
 | `comentario` | text | Comentário opcional (censurado no servidor) |
 | `data_avaliacao` | timestamptz | Data/hora do registro |
 
+#### `avaliacao_denuncia` — Denúncias de avaliação (RF055, Entrega 4)
+Uma linha por denúncia, com a cópia da avaliação feita na hora (`nota_copia`, `comentario_copia`, `idsolicitacao`, `idavaliador`, `idavaliado`); `motivo` (`ofensiva`, `falsa`, `dados_pessoais`, `outro`), `detalhe` (até 500 caracteres, obrigatório em `outro`), `iddenunciante`, `status` (`aberta`, `removida`, `mantida`), `decidida_em` e `decisao_motivo`. RLS: só o Admin lê; ninguém grava direto (só pelas RPCs da seção 3.3). `idavaliacao` e `iddenunciante` viram nulo quando a avaliação ou a conta é apagada; a cópia fica. Detalhes na seção 16.
+
 ### 3.2 Storage
 
 - **Bucket:** `items` (público)
@@ -352,6 +355,9 @@ supabase/
 | `mp_expirar_pagamentos_pendentes` | — | Cancela solicitações vencidas com `pagamento_expira_em < now()` |
 | `total_favoritos_item` | `p_iditem integer` | Quantas pessoas salvaram o item, sem dizer quem (tela do item: "N pessoas salvaram") (#191) |
 | `contar_favoritos_meus_itens` | — | Para o anunciante: total de pessoas que salvaram cada anúncio dele (Meus Anúncios) (#191) |
+| `reputacao_factual` | `p_idusuario bigint` | Só números sobre a pessoa (aluguéis realizados, acordos não cumpridos no prazo e quitados depois, CPF informado); nulo para conta inexistente ou anonimizada. Só `authenticated` (seção 16) |
+| `denunciar_avaliacao` | `p_idavaliacao`, `p_motivo`, `p_detalhe` | Denuncia a avaliação de outra pessoa (uma por pessoa e avaliação, até 10 por pessoa em 24 h) (seção 16) |
+| `admin_decidir_denuncia_avaliacao` | `p_iddenuncia`, `p_decisao` (`remover`/`manter`), `p_motivo` | Só Admin: encerra todas as denúncias abertas da avaliação, apaga a avaliação em `remover` e grava auditoria (`delete_review`/`keep_review`) |
 
 ### 3.4 Triggers Principais
 
@@ -543,7 +549,7 @@ Duas telas separadas, com linguagem do dia a dia: uma responde "o que eu aluguei
    - **Banir / Desbanir e Excluir Conta:** executados via RPCs `admin_definir_banimento` e `admin_delete_user`, com proteção estrita tanto no front-end quanto no servidor contra banimento, autoexclusão ou remoção de administradores.
    - **Conversar:** abre canal de moderação (oculto na linha do próprio administrador).
 4. **Monitoramento de Aluguéis e Alertas Mercado Pago:** exibe aluguéis reais (filtrando canais `eh_moderacao`) e painel de alertas `mp_alertas` com resolução via `admin_resolver_alerta_mp`. Reclamações e estornos automáticos aparecem só para leitura (`AdminReclamacoes.tsx`, seção 15.4): o Admin não estorna nem move dinheiro.
-5. **Moderação de Avaliações:** listagem em escala 1–5 (e legado 1–10) com remoção via `admin_delete_avaliacao`.
+5. **Moderação de Avaliações:** listagem em escala 1–5 (e legado 1–10) com remoção via `admin_delete_avaliacao`. Filtro "Só denunciadas" com o total, os motivos e os detalhes das denúncias abertas; com denúncia, "Remover" e "Manter" pedem o motivo e passam por `admin_decidir_denuncia_avaliacao` (seção 16).
 6. **Auditoria Imutável (Aba Logs):** leitura somente-leitura de `public.admin_audit_logs`, sem opção local de apagar histórico.
 
 ---
@@ -638,6 +644,7 @@ Admin (e-mail/senha ou Google OAuth) clica "Tornar Admin" ou "Revogar Admin"
 | Históricos de aluguéis e de pagamentos | **Implementado** (duas telas abertas pelo Perfil, com filtros por papel e situação) |
 | Favoritos | **Implementado** (coração nos cards e na tela do item, tela Favoritos e aviso de preço menor) |
 | Avaliação pós-aluguel | **Implementado** (modal M11 no Chat + moderação no Admin) |
+| Reputação factual e denúncia de avaliação | **Implementado** (selo de fatos no perfil público e no pedido; denúncia com decisão do Admin auditada; seção 16) |
 | Notificações persistentes na plataforma (in-app) | **Implementado** (`notificacoes_app` + `NotificacoesBell` + Realtime) |
 | Configuração das notificações no Perfil | **Implementado** (liga/desliga por tipo na conta e aviso do navegador no site, #202) |
 | Envio automático de e-mail transacional / Web Push externo | Pendente (requer provedor SMTP/Resend e tokens de push externos) |
@@ -653,6 +660,8 @@ Admin (e-mail/senha ou Google OAuth) clica "Tornar Admin" ou "Revogar Admin"
 4. **Qualidade:** validar antes de publicar com `CI=true npm test -- --watchAll=false` e `npm run build`, garantindo ausência de segredos ou hashes sensíveis no bundle final (`build/`).
 5. **Proteção dos aluguéis (Entrega 1):** seguir o roteiro da seção 13.5. As migrations `20261216` e `20261217` exigem publicar o site e o Android novos junto.
 6. **Provas (Entrega 2):** seguir o roteiro da seção 14.5. As migrations `20261221` e `20261222` exigem publicar o site e o Android novos junto.
+7. **Reclamação (Entrega 3):** seguir o roteiro da seção 15.6 (só o site, pela Vercel).
+8. **Reputação e denúncia (Entrega 4):** seguir o roteiro da seção 16.5 (só o site, pela Vercel). A `20270101` pede um novo aceite dos Termos.
 
 ---
 
@@ -1031,3 +1040,71 @@ Conferir em `cron.job` (8 linhas novas) e, depois da primeira execução, em `cr
 - **Pagamento por fora informado de novo depois do recebimento negado:** o locador pode informar outra vez, e o locatário recebe um novo aviso a cada vez. Enquanto o locatário não responde, o estorno fica `falhou` com o por fora informado: nada vence nem restringe, e o aluguel continua parado pela desistência. O recebimento negado conta como acordo em aberto (o registro e o `cpf_hash` ficam) só por 5 anos a partir da negativa; depois, segue a guarda normal.
 - **Receita líquida:** conta a indenização paga pelo Mercado Pago, não a paga por fora; pelo valor recebido (pago menos a tarifa real) quando a tarifa está gravada; sem ela, pelo acordado. A regra é a mesma nos relatórios (`insights.v_receita_aluguel`) e no painel do app (`indenizacaoRecebidaCentavos`, AUT-250). Depois de 5 anos, a guarda apaga `reclamacao_pagamento`, e a indenização some da receita líquida desses aluguéis antigos.
 - **Views de insights:** `v_fato_solicitacoes` parte da versão de `20261125_mercadopago_pagamentos.sql` (a que a `20261201` tomou como vigente): `aguardando_pagamento` conta como pendente, não como aceito.
+
+## 16. Proteção dos aluguéis — Entrega 4 (Reputação e denúncia)
+
+### 16.1 Objetivo
+
+Mostrar no perfil público e no cartão do pedido só **fatos registrados no AlugApp** (aluguéis realizados, acordos não cumpridos no prazo e quitados depois, CPF informado), sem nota calculada e sem bloqueio automático; e deixar qualquer pessoa logada **denunciar uma avaliação**, com o Admin decidindo remover ou manter, sempre com motivo e auditoria.
+
+Desenho: seções 5.4, 9 e 10 de `docs/superpowers/specs/2026-12-07-protecao-alugueis-design.md`. Plano: `docs/superpowers/plans/2026-12-08-entrega-4-reputacao.md`, com os ajustes de `docs/superpowers/plans/PROGRESSO.md` (migrations `20261230`, `20261231` e `20270101`; testes Jest AUT-233 a AUT-242; sem marca de rascunho). Textos para o usuário: Termos `2026-12-v4` (seções 9, "Reputação", e 10, "Avaliações e denúncias") e Política de Privacidade (item 3.2 e tabelas dos itens 2.1, 3.1 e 6).
+
+### 16.2 Banco
+
+| Migration | O que cria ou muda |
+|---|---|
+| `20261230_reputacao_factual.sql` | `reputacao_factual(p_idusuario)` (security definer, só `authenticated`): devolve `{ alugueis_realizados, acordos_descumpridos, acordos_quitados_depois, cpf_informado }`, ou nulo para conta inexistente ou anonimizada. Aluguel realizado = `concluido`, fora da moderação e com `recebido_em` ou sem nenhuma reclamação (aluguéis anteriores à Entrega 3). Acordo não cumprido = reclamação em `acordo_descumprido` em que a pessoa é quem paga; continua contando depois de quitado. Estorno automático descumprido não entra. `cpf_informado` = `cpf_hash` preenchido. Depende da Entrega 3 e para com erro sem ela |
+| `20261231_denuncia_avaliacao.sql` | **Já em produção desde 09/12/2026** (publicada com a Entrega 2). Tabela `avaliacao_denuncia` (seção 3.1), `denunciar_avaliacao`, `admin_decidir_denuncia_avaliacao` e o gatilho `trg_avaliacao_fecha_denuncias` (avaliação apagada por outro caminho encerra as denúncias abertas dela como `removida`) |
+| `20270101_termos_v4.sql` | `termos_versao_vigente()` = `'2026-12-v4'` (mesma assinatura e grants da v3). Para com erro sem a `20261230` ou com os Termos ainda em `v1`/`v2`; só troca se a vigente é a `v3` ou a `v4` |
+
+Cada migration tem o rollback em `supabase/rollback/<mesmo nome>_rollback.sql` (desfazer na ordem inversa: `20270101` antes de `20261230`).
+
+A limpeza das denúncias decididas há mais de 5 anos está no job `job_apagar_registros_vencidos()` da `20261226` (Entrega 3), com `to_regclass`, e roda no agendamento mensal `guarda-apagar-registros`. As denúncias abertas não são apagadas.
+
+### 16.3 Edge Functions
+
+Nenhuma Edge Function nova nem alterada nesta entrega.
+
+### 16.4 No app e testes
+
+- **Selo:** `src/components/SeloReputacao.tsx` e `src/lib/reputacao.ts` (frases fixas e o rodapé "Fatos registrados no AlugApp. O AlugApp confere só os dígitos do CPF e não garante nenhum usuário."). Aparece no `PerfilPublico` e, para o locador, no cartão do pedido pendente no Chat ("Sobre <primeiro nome>"). Sem os dados (conta anonimizada, erro ou função ausente), o selo não aparece.
+- **Denúncia:** botão "Denunciar" nas avaliações (`AvaliacoesUsuario`) e `ModalDenunciarAvaliacao` (`src/lib/avaliacoes.ts`); no Admin, filtro "Só denunciadas" e a decisão com motivo (`src/lib/admin.ts`, seção 6.16).
+- **Termos `2026-12-v4`** (`VERSAO_TERMOS` em `src/lib/termos.ts`): todos aceitam de novo ao entrar.
+- Testes Jest da entrega: `[AUT-233]` a `[AUT-242]` (AUT-242 confere a versão `2026-12-v4`) e `[AUT-244]` (denúncias que não carregam no Admin).
+- Script SQL: `supabase/testes/teste_reputacao.sql`. A **seção 1** é a da reputação (roda depois da Entrega 3 e da `20261230`). A **seção 2**, da denúncia, já rodou em produção em 09/12/2026 (33 linhas OK) e pode rodar de novo. **Resultado esperado:** todas as linhas OK e "Seção N executada até o fim" com `ok`.
+- Casos manuais no QASE: CT-065 (locador vê os fatos do locatário no pedido), CT-066 (usuário denuncia e Admin remove) e CT-067 (Admin mantém a avaliação denunciada).
+
+Depois da `20270101`, a seção 1 de `teste_provas.sql` e a seção 1 de `teste_base_legal.sql` continuam mostrando outra versão dos Termos (esperado, como nas entregas anteriores). A linha dos Termos de `teste_reclamacao.sql` aceita a `v3` ou a `v4`.
+
+### 16.5 Roteiro de publicação
+
+Só existe o banco de produção. A publicação é **só pela Vercel** (merge na main): o app Android não é prioridade e não é pré-requisito.
+
+**Antes de publicar (checklist)**
+
+- [ ] A Entrega 3 está aplicada (`20261223` a `20261229`): a `20261230` depende de `reclamacao` e de `solicitacao_aluguel.recebido_em`, e a `20270101` exige os Termos `v3`.
+- [ ] **Textos:** Termos `2026-12-v4` e Política publicados sem revisão de advogado e sem marca de rascunho, por decisão do dono (como nas entregas anteriores). Trocar a data de "Última atualização" dos Termos e da Política para o dia da publicação, se mudar.
+
+**Aplicar, nesta ordem** (cada arquivo inteiro, um por vez; um erro desfaz só aquele arquivo: parar e avisar):
+
+1. `supabase/migrations/20261230_reputacao_factual.sql`
+2. `supabase/migrations/20270101_termos_v4.sql`
+
+A `20261231_denuncia_avaliacao.sql` já está em produção: não aplicar de novo.
+
+**Testar:** `supabase/testes/teste_reputacao.sql` (seção 1; a seção 2 também pode rodar) e o bloco de conferência no fim da `20270101` (`termos_versao_vigente()` = `2026-12-v4`). Falha é corrigida antes de seguir.
+
+**Merge** logo depois do SQL (o site é publicado pela Vercel no merge). Assim que a `20270101` entra, o banco exige o aceite da `v4`, e o site antigo ainda tenta registrar a `v3` ("Versão dos Termos desatualizada. Recarregue a página."). Deixar a janela entre o SQL e o site o mais curta possível.
+
+**Depois de publicar**
+
+- [ ] Ao entrar, o app pede o aceite dos Termos `2026-12-v4`; depois do aceite, não pede de novo.
+- [ ] O perfil público mostra o selo de fatos, sem nota.
+- [ ] No pedido pendente, o locador vê "Sobre <nome>" com os fatos do locatário.
+- [ ] Denunciar e decidir uma avaliação de teste (CT-066 e CT-067).
+
+### 16.6 Riscos conhecidos
+
+- **"CPF não informado" quase não aparece:** `users.cpf` é obrigatório e o gatilho de `users` sempre preenche `cpf_hash`; a frase fica para contas antigas ou casos fora do cadastro normal (testada no Jest, AUT-234).
+- **Aluguéis anteriores à Entrega 3** contam como realizados quando concluídos sem reclamação, mesmo sem `recebido_em`.
+- **Denúncias decididas** só são apagadas depois de 5 anos se o agendamento `guarda-apagar-registros` (Entrega 3) estiver ativo.

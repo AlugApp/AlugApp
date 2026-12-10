@@ -41,7 +41,8 @@
 -- "permission denied to set role", o teste não rodou (não é falha da
 -- migration).
 -- Depois desta entrega, a seção 1 de teste_provas.sql (Entrega 2) mostra o
--- modelo v3 e os Termos v3 no lugar do v2: é o esperado.
+-- modelo v3 e os Termos v3 no lugar do v2: é o esperado. Depois da
+-- 20270101_termos_v4 (Entrega 4), ela mostra os Termos v4, também esperado.
 -- Pré-requisito: pelo menos 1 categoria.
 --
 -- Seções (cada uma é um bloco do $$ ... $$ e numera a partir de N*100):
@@ -753,10 +754,14 @@ begin
     perform set_config('request.jwt.claim.sub', '', false);
     set role anon;
 
+    -- Depois de 20270101_termos_v4 (Entrega 4) a vigente é a v4: também vale.
     begin
-      r := r || array['anon', 'Ler termos_versao_vigente()', '2026-12-v3', public.termos_versao_vigente()];
+      v_txt := public.termos_versao_vigente();
+      r := r || array['anon', 'Ler termos_versao_vigente()', '2026-12-v3 ou 2026-12-v4',
+                      case when v_txt in ('2026-12-v3', '2026-12-v4') then '2026-12-v3 ou 2026-12-v4'
+                           else v_txt end];
     exception when others then
-      r := r || array['anon', 'Ler termos_versao_vigente()', '2026-12-v3', 'erro: ' || sqlerrm];
+      r := r || array['anon', 'Ler termos_versao_vigente()', '2026-12-v3 ou 2026-12-v4', 'erro: ' || sqlerrm];
     end;
 
     begin

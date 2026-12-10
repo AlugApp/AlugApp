@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Termos de Uso — AlugApp</title>
-<meta name="description" content="Regras de uso do AlugApp: papel da plataforma, anúncios, contrato de cada aluguel, pagamentos, problemas no aluguel, provas do aluguel e guarda de dados." />
+<meta name="description" content="Regras de uso do AlugApp: papel da plataforma, anúncios, contrato de cada aluguel, pagamentos, problemas no aluguel, provas do aluguel, reputação, avaliações e denúncias e guarda de dados." />
 <link rel="icon" href="/Logo-AlugApp-Azul.ico" />
 <style>
   :root { --bg:#f7f9fc; --card:#fff; --text:#1f2937; --muted:#6b7280; --brand:#004AAD; --line:#e5e7eb; }
@@ -40,7 +40,7 @@
   <img src="/logo192.png" alt="Logo do AlugApp" />
   <h1>Termos de Uso do AlugApp</h1>
 </header>
-<p class="muted">Versão 2026-12-v3 · Última atualização: 10 de dezembro de 2026</p>
+<p class="muted">Versão 2026-12-v4 · Última atualização: 10 de dezembro de 2026</p>
 
 <p>Estes Termos de Uso são as regras para usar o <strong>AlugApp</strong> (aplicativo Android <code>com.alugapp.app</code> e site <a href="https://alugapp.vercel.app">alugapp.vercel.app</a>). Para usar o app é preciso ler e aceitar estes Termos. O tratamento dos seus dados pessoais é explicado na <a href="/politica-privacidade.html">Política de Privacidade</a>, que faz parte destes Termos.</p>
 
@@ -94,7 +94,7 @@
 <ul>
   <li>Atrasos, danos, perdas ou qualquer desentendimento sobre o aluguel são resolvidos <strong>entre o locador e o locatário</strong>, com base no contrato que os dois aceitaram.</li>
   <li>O AlugApp <strong>não decide</strong> quem tem razão, não define valores e <strong>não guarda dinheiro</strong> em disputa.</li>
-  <li>Os registros do app (contrato, aceites, mensagens, fotos, vídeos, datas, pagamentos, propostas e respostas) ficam guardados pelos prazos do item 10 e podem ser usados pelas partes como prova, inclusive na Justiça. Esses registros mostram o que foi enviado e quando; eles não provam, sozinhos, a causa de um dano.</li>
+  <li>Os registros do app (contrato, aceites, mensagens, fotos, vídeos, datas, pagamentos, propostas e respostas) ficam guardados pelos prazos do item 11 e podem ser usados pelas partes como prova, inclusive na Justiça. Esses registros mostram o que foi enviado e quando; eles não provam, sozinhos, a causa de um dano.</li>
   <li>As regras abaixo valem para os aluguéis com contrato a partir da versão 3. Nos aluguéis com contrato anterior, não há reclamação pelo app: as partes resolvem entre si, com base no contrato aceito na época.</li>
 </ul>
 
@@ -185,7 +185,7 @@
   <li><strong>Quem vê:</strong> as duas partes do aluguel veem a lista de provas, com a impressão digital, a hora do registro e o carimbo, e podem abrir os arquivos enquanto eles estiverem guardados. A equipe do AlugApp só abre os arquivos para apurar uma denúncia de fraude ou quando a lei exigir.</li>
 </ul>
 <p><strong>O que as provas provam:</strong> Esta prova mostra que o arquivo, com a impressão digital indicada, foi enviado pela conta indicada entre a emissão do código e o registro no servidor, e que não foi alterado desde então. Com carimbo de tempo, uma entidade independente confirma que a impressão digital existia naquele horário. A prova não garante que o arquivo foi capturado pela câmera do app, quem segurava o celular, nem que o item mudou de mãos.</p>
-<p>Os arquivos das provas ficam guardados pelos prazos do item 10: <strong>90 dias</strong> após o fim do aluguel, ou <strong>1 ano</strong> após o encerramento de uma reclamação sem acordo ou com acordo descumprido. O registro de cada prova (conta, horários, impressão digital e carimbo) fica pelos 5 anos dos demais registros do aluguel.</p>
+<p>Os arquivos das provas ficam guardados pelos prazos do item 11: <strong>90 dias</strong> após o fim do aluguel, ou <strong>1 ano</strong> após o encerramento de uma reclamação sem acordo ou com acordo descumprido. O registro de cada prova (conta, horários, impressão digital e carimbo) fica pelos 5 anos dos demais registros do aluguel.</p>
 
 <h2>8. Conduta e restrições de conta</h2>
 <p>Ao usar o AlugApp você se compromete a não:</p>
@@ -198,29 +198,49 @@
 </ul>
 <p>Quem descumprir estes Termos ou o contrato de um aluguel pode ter a conta suspensa, com aviso do motivo. A restrição por acordo ou estorno descumprido segue o item 6.8.</p>
 
-<h2>9. Avaliações</h2>
+<h2>9. Reputação</h2>
+<p>No perfil público de cada pessoa, e no pedido de aluguel que o locador ainda vai responder, o app mostra alguns fatos sobre ela. Só quem está logado vê esses fatos:</p>
 <ul>
-  <li>Depois de um aluguel, as partes podem avaliar uma à outra. As avaliações são conteúdo dos próprios usuários e expressam a opinião de quem avaliou, não a do AlugApp.</li>
-  <li>Avaliações devem ser honestas e respeitosas. Uma avaliação ofensiva, falsa ou que exponha dados pessoais pode ser denunciada e removida pela moderação.</li>
+  <li><strong>Aluguéis realizados:</strong> quantos aluguéis a pessoa concluiu no app, como locador ou como locatário. Não contam pedidos cancelados ou recusados, aluguéis que ainda não terminaram nem o aluguel encerrado por uma reclamação do locatário antes de ele receber o item.</li>
+  <li><strong>Acordos não cumpridos no prazo:</strong> quantas vezes a pessoa, sendo quem devia pagar, deixou vencer o prazo de um acordo feito numa reclamação (item 6.8). O fato continua aparecendo depois que a pessoa quita; nesse caso, o app mostra também quantos foram quitados depois. O estorno automático que falhou (item 5) não entra nesta conta, porque não é um acordo.</li>
+  <li><strong>CPF informado ou não:</strong> se a pessoa informou um CPF no cadastro.</li>
+</ul>
+<ul>
+  <li><strong>De onde vem:</strong> só de fatos registrados no AlugApp. Não entram avaliações, reclamações recebidas, dados de fora do app nem a opinião da equipe do AlugApp.</li>
+  <li><strong>O AlugApp não dá nota, não avalia e não garante ninguém.</strong> Os fatos não bloqueiam contas nem pedidos: cada pessoa decide com quem quer negociar.</li>
+  <li><strong>CPF:</strong> do CPF, o AlugApp confere só os dígitos. Ele não confirma que o CPF pertence à pessoa nem que a pessoa é confiável.</li>
+  <li>A conta excluída (anonimizada) não mostra esses fatos.</li>
 </ul>
 
-<h2>10. Guarda de dados e exclusão de conta</h2>
+<h2>10. Avaliações e denúncias</h2>
+<ul>
+  <li>Depois de um aluguel, as partes podem avaliar uma à outra. As avaliações são conteúdo de quem as escreveu e expressam a opinião dessa pessoa, não a do AlugApp. Avaliações devem ser honestas e respeitosas.</li>
+  <li><strong>Denúncia:</strong> qualquer pessoa logada, com a conta ativa, pode denunciar a avaliação de outra pessoa, inclusive quem recebeu a avaliação. Ninguém denuncia a própria avaliação.</li>
+  <li><strong>Motivos:</strong> "Ofensiva ou discriminatória", "Fala de algo que não aconteceu", "Expõe dados pessoais" ou "Outro motivo". No "Outro motivo", é preciso descrever o motivo. O detalhe da denúncia tem até 500 caracteres.</li>
+  <li><strong>Limites:</strong> cada pessoa denuncia a mesma avaliação uma vez só e faz no máximo 10 denúncias a cada 24 horas.</li>
+  <li><strong>Decisão:</strong> a equipe do AlugApp (Admin) analisa a denúncia e decide <strong>remover</strong> ou <strong>manter</strong> a avaliação, sempre com um motivo. A decisão fica registrada, com a data, o motivo e quem decidiu, e vale para todas as denúncias em aberto da mesma avaliação.</li>
+  <li>A avaliação que viola estes Termos é removida. A que não viola fica, mesmo que alguém discorde dela.</li>
+  <li>Só a equipe do AlugApp vê quem denunciou. O que fica guardado com cada denúncia, e por quanto tempo, está na <a href="/politica-privacidade.html">Política de Privacidade</a>.</li>
+</ul>
+
+<h2>11. Guarda de dados e exclusão de conta</h2>
 <ul>
   <li>Você pode pedir a exclusão da sua conta a qualquer momento, pelo app ou por e-mail.</li>
   <li>Os registros de cada aluguel com contrato (contrato e anexo de identificação, aceites, pagamentos, mensagens do chat e, quando houver, reclamações, propostas e respostas, pagamentos e estornos do acordo e o registro dos dossiês gerados) ficam guardados por <strong>5 anos</strong> após o fim do aluguel, para que as partes possam exercer seus direitos. Depois disso, o contrato, o anexo, o registro das provas e os registros da reclamação são apagados. Enquanto houver acordo ou estorno sem quitação, esses registros não são apagados.</li>
   <li>As fotos e os vídeos do estado do item (as provas do item 7) ficam guardados por <strong>90 dias</strong> após o fim do aluguel. Se houver reclamação, o prazo conta a partir do encerramento da última reclamação do aluguel: 90 dias se todas terminaram com acordo cumprido ou foram encerradas pelo Mercado Pago, ou <strong>1 ano</strong> se alguma terminou sem acordo ou com acordo descumprido.</li>
+  <li>As denúncias de avaliação (item 10) ficam guardadas por <strong>5 anos</strong> depois da decisão do Admin, com a cópia da avaliação denunciada.</li>
   <li>No caso de 1 ano, as duas partes recebem um aviso <strong>30 dias antes</strong> de os arquivos serem apagados. Até lá, dá para baixá-los em "Ver provas", no Chat do aluguel.</li>
   <li>Se a conta tiver participado de algum aluguel com contrato, ela é <strong>anonimizada</strong> em vez de apagada: seus dados de contato e endereço são removidos e o nome passa a aparecer como "Usuário removido". Os registros e arquivos dos aluguéis continuam guardados pelos prazos acima.</li>
   <li>Os demais detalhes estão na <a href="/politica-privacidade.html">Política de Privacidade</a>.</li>
 </ul>
 
-<h2>11. Alterações dos Termos</h2>
+<h2>12. Alterações dos Termos</h2>
 <p>Estes Termos podem mudar. Cada versão tem um número (a atual está no topo desta página). Quando houver uma versão nova, o app pede que você leia e aceite os novos Termos antes de continuar usando. Os aluguéis já contratados continuam seguindo o contrato aceito na época.</p>
 
-<h2>12. Foro e Juizado Especial</h2>
+<h2>13. Foro e Juizado Especial</h2>
 <p>Estes Termos seguem as leis do Brasil. Conflitos entre locador e locatário podem ser levados ao Juizado Especial Cível ou à Justiça comum. Para questões com o AlugApp fica eleito o foro do domicílio do usuário, conforme o Código de Defesa do Consumidor.</p>
 
-<h2>13. Contato</h2>
+<h2>14. Contato</h2>
 <p>Dúvidas sobre estes Termos: <a href="mailto:AlugApp.mail@gmail.com">AlugApp.mail@gmail.com</a>.</p>
 </div>
 <div class="voltar-fim"><a class="voltar" href="/">&larr; Voltar para o login</a></div>

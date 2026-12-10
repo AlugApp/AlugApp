@@ -1359,6 +1359,43 @@
               "expected_result": "O cartão mostra \"Devolvido por fora\"; nenhuma restrição é aplicada ao locador"
             }
           ]
+        },
+        {
+          "key": "CT-065",
+          "title": "Locador vê os fatos do locatário no pedido",
+          "rf": [
+            "RF054"
+          ],
+          "severity": "normal",
+          "priority": "medium",
+          "type": "functional",
+          "behavior": "positive",
+          "tags": [
+            "alfa"
+          ],
+          "preconditions": "Migrations 20261230_reputacao_factual e 20270101_termos_v4 aplicadas (além da 20261231_denuncia_avaliacao, já em produção) e site novo no ar. Duas contas de teste, locador e locatário, com os Termos 2026-12-v4 aceitos. O locatário tem pelo menos 1 aluguel concluído no app e CPF no cadastro.",
+          "steps": [
+            {
+              "action": "Como locatário, pedir um aluguel de um item do locador",
+              "expected_result": "O pedido aparece no Chat como pendente"
+            },
+            {
+              "action": "Como locador, abrir o pedido no Chat",
+              "expected_result": "O cartão do pedido mostra \"Sobre <primeiro nome do locatário>\" com as frases \"<n> aluguéis realizados\" (ou \"1 aluguel realizado\"), \"Nenhum acordo descumprido\" e \"CPF informado\", e o rodapé \"Fatos registrados no AlugApp. O AlugApp confere só os dígitos do CPF e não garante nenhum usuário.\""
+            },
+            {
+              "action": "Conferir que não aparece nota, estrelas ou cor de nota nesse bloco",
+              "expected_result": "Só as frases fixas e o rodapé"
+            },
+            {
+              "action": "Como locador, aceitar o pedido",
+              "expected_result": "O bloco \"Sobre ...\" deixa de aparecer no cartão (ele só aparece no pedido pendente)"
+            },
+            {
+              "action": "Abrir o perfil público do locatário",
+              "expected_result": "As mesmas frases aparecem no perfil público"
+            }
+          ]
         }
       ]
     },
@@ -1797,6 +1834,84 @@
             {
               "action": "Enviar mensagem",
               "expected_result": "Usuário recebe a mensagem"
+            }
+          ]
+        },
+        {
+          "key": "CT-066",
+          "title": "Usuário denuncia avaliação e Admin remove",
+          "rf": [
+            "RF055"
+          ],
+          "severity": "normal",
+          "priority": "medium",
+          "type": "functional",
+          "behavior": "positive",
+          "tags": [
+            "alfa"
+          ],
+          "preconditions": "Migrations 20261230_reputacao_factual e 20270101_termos_v4 aplicadas (além da 20261231_denuncia_avaliacao, já em produção) e site novo no ar. Conta de teste logada que não escreveu a avaliação; conta Admin. Uma avaliação de teste com comentário ofensivo no perfil de um locador de teste.",
+          "steps": [
+            {
+              "action": "Como usuário, abrir a avaliação e tocar em \"Denunciar\"",
+              "expected_result": "Abre \"Denunciar avaliação\" com os motivos \"Ofensiva ou discriminatória\", \"Fala de algo que não aconteceu\", \"Expõe dados pessoais\" e \"Outro motivo\""
+            },
+            {
+              "action": "Escolher \"Ofensiva ou discriminatória\" e tocar em \"Enviar denúncia\"",
+              "expected_result": "Mostra \"Denúncia enviada. A equipe do AlugApp vai analisar.\""
+            },
+            {
+              "action": "Denunciar a mesma avaliação de novo",
+              "expected_result": "Mostra \"Você já denunciou esta avaliação.\""
+            },
+            {
+              "action": "Como Admin, abrir a aba Avaliações e marcar \"Só denunciadas\"",
+              "expected_result": "A avaliação aparece com \"1 denúncia aberta: Ofensiva ou discriminatória\"; o nome de quem denunciou não aparece na lista"
+            },
+            {
+              "action": "Tocar em \"Remover\", escrever o motivo e confirmar",
+              "expected_result": "A avaliação sai do perfil do locador e da lista de denunciadas"
+            },
+            {
+              "action": "Abrir a aba Logs",
+              "expected_result": "Aparece o registro da remoção da avaliação, com a denúncia e o motivo"
+            }
+          ]
+        },
+        {
+          "key": "CT-067",
+          "title": "Admin mantém avaliação denunciada",
+          "rf": [
+            "RF055"
+          ],
+          "severity": "normal",
+          "priority": "low",
+          "type": "functional",
+          "behavior": "positive",
+          "tags": [
+            "alfa"
+          ],
+          "preconditions": "Migrations 20261230_reputacao_factual e 20270101_termos_v4 aplicadas (além da 20261231_denuncia_avaliacao, já em produção) e site novo no ar. Duas contas de teste logadas que não escreveram a avaliação; conta Admin. Uma avaliação de teste com uma crítica ao aluguel que não viola os Termos.",
+          "steps": [
+            {
+              "action": "Com as duas contas, denunciar a avaliação: uma com \"Fala de algo que não aconteceu\" e outra com \"Outro motivo\"",
+              "expected_result": "Em \"Outro motivo\", \"Enviar denúncia\" só fica disponível depois de escrever o detalhe; as duas denúncias são enviadas"
+            },
+            {
+              "action": "Como Admin, abrir a aba Avaliações e marcar \"Só denunciadas\"",
+              "expected_result": "A avaliação aparece com \"2 denúncias abertas\", os dois motivos e o detalhe escrito"
+            },
+            {
+              "action": "Tocar em \"Manter\" e deixar o motivo da decisão em branco",
+              "expected_result": "O botão de confirmar fica desabilitado até escrever o motivo"
+            },
+            {
+              "action": "Escrever o motivo e confirmar",
+              "expected_result": "A avaliação continua no perfil e sai da lista de denunciadas (as duas denúncias são encerradas)"
+            },
+            {
+              "action": "Abrir a aba Logs",
+              "expected_result": "Aparece o registro de que a avaliação foi mantida, com a denúncia e o motivo"
             }
           ]
         }
@@ -3709,6 +3824,38 @@
           "file": "src/lib/__tests__/termos.test.ts"
         },
         {
+          "key": "AUT-233",
+          "title": "buscarReputacao chama reputacao_factual e converte os campos",
+          "rf": [
+            "RF054"
+          ],
+          "file": "src/lib/__tests__/reputacao.test.ts"
+        },
+        {
+          "key": "AUT-234",
+          "title": "frases fixas do selo",
+          "rf": [
+            "RF054"
+          ],
+          "file": "src/lib/__tests__/reputacao.test.ts"
+        },
+        {
+          "key": "AUT-235",
+          "title": "mostra as frases e o rodapé; com null não mostra nada",
+          "rf": [
+            "RF054"
+          ],
+          "file": "src/components/__tests__/SeloReputacao.test.tsx"
+        },
+        {
+          "key": "AUT-236",
+          "title": "perfil público mostra o selo de reputação do usuário",
+          "rf": [
+            "RF054"
+          ],
+          "file": "src/components/__tests__/PerfilPublico.test.tsx"
+        },
+        {
           "key": "AUT-237",
           "title": "denunciarAvaliacao chama a RPC e devolve a mensagem do banco",
           "rf": [
@@ -3756,6 +3903,14 @@
             "RF055"
           ],
           "file": "src/lib/__tests__/admin.test.ts"
+        },
+        {
+          "key": "AUT-242",
+          "title": "VERSAO_TERMOS é '2026-12-v4' e quem aceitou a v3 aceita de novo",
+          "rf": [
+            "RF047"
+          ],
+          "file": "src/lib/__tests__/termos.test.ts"
         },
         {
           "key": "AUT-203",
@@ -4012,7 +4167,7 @@
         },
         {
           "key": "AUT-232",
-          "title": "VERSAO_TERMOS é '2026-12-v3' e quem aceitou a v2 aceita de novo",
+          "title": "VERSAO_TERMOS é posterior à '2026-12-v2' e quem aceitou a v2 aceita de novo",
           "rf": [
             "RF047"
           ],

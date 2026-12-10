@@ -33,6 +33,11 @@ jest.mock('../../lib/supabaseClient', () => ({
   },
 }));
 jest.mock('../Cabecalho', () => () => null);
+const mockSelo = jest.fn();
+jest.mock('../SeloReputacao', () => (props: { idUsuario: number }) => {
+  mockSelo(props.idUsuario);
+  return <p>Selo de reputação do usuário {props.idUsuario}</p>;
+});
 
 import PerfilPublico from '../PerfilPublico';
 
@@ -68,5 +73,17 @@ describe('Tela do perfil público (#200)', () => {
     expect(screen.queryByText('Tudo certo, recomendo.')).toBeNull();
     expect(screen.queryByRole('region', { name: 'Avaliações' })).toBeNull();
     expect(screen.queryByRole('heading', { name: 'Avaliações' })).toBeNull();
+  });
+});
+
+// RF054 — Reputação factual
+describe('Selo de reputação no perfil público (RF054)', () => {
+  test('[AUT-236] perfil público mostra o selo de reputação do usuário', async () => {
+    mockSelo.mockClear();
+    render(<PerfilPublico idUsuario={5} onFechar={jest.fn()} />);
+
+    expect(await screen.findByRole('heading', { name: 'Bruno Lima' })).toBeInTheDocument();
+    expect(screen.getByText('Selo de reputação do usuário 5')).toBeInTheDocument();
+    expect(mockSelo).toHaveBeenCalledWith(5);
   });
 });

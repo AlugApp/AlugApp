@@ -188,15 +188,33 @@ Jest da Entrega 3: AUT-203 a 232 e 243 a 257.
 - O dono rodou de novo o `teste_reclamacao.sql` corrigido: as 5 seções voltaram todas OK.
 - O dono ligou os 6 agendamentos SQL do fim da `20261226`. A conferência em `cron.job` mostrou os 6 ativos, sem repetição. Em `cron.job_run_details`, as primeiras execuções dos 5 jobs `reclamacao-*` (16h00 a 16h30 UTC) terminaram todas com `succeeded`; o `guarda-apagar-registros` roda só no dia 1 de cada mês.
 - "Última atualização" dos Termos e da Política passou para 10 de dezembro de 2026, o dia da publicação (roteiro 15.6).
+- Merge do AlugApp/AlugApp#65 (`6ef039a`). Depois da apresentação final, por decisão do dono, o CAMPUSCEUB/alugApp não recebe mais atualizações: tudo vai só para o AlugApp/AlugApp.
+- Edge Functions publicadas pelo painel, por decisão do dono, antes do roteiro de sandbox do Mercado Pago, que fica para depois.
+  - Antes de publicar, o código em produção do `mp-webhook-worker` e do `mp-reconcile` (`a3acafe`) e do `mp-estornar-pagamento` (`e513ff6`) foi conferido igual ao git.
+  - Publicadas iguais à main `6ef039a`: `mp-webhook-worker`, `mp-reconcile`, `mp-estornar-pagamento`, `dossie-gerar` e `mp-criar-pagamento-indenizacao` (JWT ligado nas duas últimas) e `acordos-executar` (JWT desligado). Cada uma leva `../_shared/mp.ts`, `acordo_regras.ts` e `split.ts`, mais `auth.ts` e `dossie_secoes.ts` quando importa.
+  - Depois de recarregar o painel, a impressão SHA-256 de cada arquivo bateu com a main, e cada função recusou a chamada sem login ou sem o segredo interno.
+- O dono ligou os agendamentos HTTP do README (`acordos-executar-estornos` e `acordos-executar-vencidos`), os 2 ativos. Nas primeiras execuções, do `vencidos` (17h30 UTC) e do `estornos` (17h35 UTC), as respostas foram 200 com `ok` e nada a verificar; o `mp-reconcile` novo já devolve os campos das indenizações.
 
 Próximos passos:
-1. Roteiro de sandbox do Mercado Pago (DOCUMENTACAO 15.6, itens 1 a 7).
-2. Publicar as Edge Functions pelo painel, na ordem da 15.6, conferindo o hash, e ligar os agendamentos HTTP do README (`acordos-executar-estornos` e `acordos-executar-vencidos`). Até lá, "Pagar indenização" e "Gerar dossiê" dão erro no site, e ninguém é restringido automaticamente, porque só `acordos-executar` marca descumprimento.
-3. Entrega 4: a branch `e4/reputacao` já está rebaseada sobre a main e enviada ao GitHub, sem PR. Faltam as migrations `20261230` e `20270101` e o `teste_reputacao.sql`.
+1. Roteiro de sandbox do Mercado Pago (DOCUMENTACAO 15.6, itens 1 a 7), adiado pelo dono. Até lá, acompanhar os primeiros estornos e indenizações reais.
+2. Entrega 4: PR AlugApp/AlugApp#66. Faltam as migrations `20261230` e `20270101`, a seção 1 do `teste_reputacao.sql` e o merge logo depois do SQL.
 
-### Entrega 4 — reputação (Tasks 1 e 2)
+### Entrega 4 — reputação e Termos v4 (estado em 10/12/2026)
 
-Na branch `e4/denuncia` (375b463, 8a923db), fora da publicação da Entrega 2. `20261230_reputacao_factual` depende das colunas da Entrega 3 (`reclamacao.idsolicitacao`, `aberta_por`, `status`, `quitado_em`, `solicitacao_aluguel.recebido_em`) e para com erro se faltarem. Conferir os nomes quando a Entrega 3 estiver pronta.
+A denúncia de avaliação (Task 3, `20261231`) já está em produção desde a Entrega 2. O resto está na branch `e4/reputacao`, rebaseada sobre a main com a Entrega 3 e a correção do `teste_reclamacao` (`6ef039a`), no PR AlugApp/AlugApp#66:
+- reputação factual no banco: `20261230_reputacao_factual`, rollback e seção 1 do `teste_reputacao.sql`. A migration para com erro se faltarem as colunas da Entrega 3 (`reclamacao.idsolicitacao`, `aberta_por`, `status`, `quitado_em`, `solicitacao_aluguel.recebido_em`). Os nomes batem com a Entrega 3 aplicada;
+- selo de fatos no perfil público e no pedido pendente (AUT-233 a 236);
+- Termos `2026-12-v4` com as seções 9 "Reputação" e 10 "Avaliações e denúncias" (as seguintes passam a 11 a 14), Política 3.1 e 3.2, `20270101_termos_v4` com rollback, AUT-242 e DOCUMENTACAO 16. Os casos manuais são CT-065 a 067.
+
+Conferido depois do rebase:
+- as referências internas dos Termos seguem a numeração nova;
+- fora da página, só há referências às seções 6 e 7, que não mudaram;
+- a `20270101` usa a mesma trava de versão da `20261223` e só troca se a vigente for a v3 ou a v4;
+- o QASE tem 334 casos, sem duplicados.
+
+Aplicação em produção (10/12/2026): o dono aplicou a `20261230` e a `20270101` sem erro; a conferência mostrou `2026-12-v4`, `anon` e `logado` true e ninguém com a v4 aceita ainda. No `teste_reputacao.sql`, a seção 2 deu tudo OK e a seção 1 teve uma linha FALHOU, erro do script: o caso "Canal de moderação" inseria um pedido com `eh_moderacao`, e o gatilho `fn_solicitacao_validar_insert` grava o status `moderacao`, que a lista de status recusa (esse tipo de linha não entra no banco; o canal de moderação do app usa outro mecanismo). O caso passou a marcar como de moderação um aluguel concluído com `recebido_em`.
+
+Para o dono validar: a base legal da reputação na Política 3.1, legítimo interesse (art. 7º, IX, da LGPD), foi escolhida na execução.
 
 As Tasks 4, 5 e 6 foram feitas em paralelo, cada uma numa branch própria (`feat/protecao-t4`, `-t5`, `-t6`) a partir de `ef9de65`, revisadas e depois mescladas aqui.
 

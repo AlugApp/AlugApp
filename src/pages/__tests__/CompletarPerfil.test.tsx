@@ -59,7 +59,7 @@ describe('Completar perfil do login Google (RF047)', () => {
     const [[primeira], [segunda]] = mockUpsert.mock.calls.map(([linhas]) => linhas);
     expect(primeira).toEqual(expect.objectContaining({
       auth_id: 'uuid-ana',
-      aceite_termos_versao: '2026-12-v3',
+      aceite_termos_versao: '2026-12-v4',
       aceite_termos_em: expect.any(String),
       aceite_privacidade_em: expect.any(String),
     }));

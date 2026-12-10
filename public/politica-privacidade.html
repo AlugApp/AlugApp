@@ -70,6 +70,7 @@
   <tr><td>Reclamações</td><td>Quem abriu, os motivos, a descrição, os valores e as mensagens das propostas e das respostas, as datas e os prazos, as provas da reclamação e da devolução registrada nela, a contestação da devolução e a situação final (acordo cumprido, sem acordo, acordo descumprido, quitação)</td><td>Ao abrir, responder ou acompanhar uma reclamação nos aluguéis com contrato a partir da versão 3</td></tr>
   <tr><td>Restrição da conta</td><td>Desde quando a conta está restrita por acordo ou estorno descumprido (a marca sai quando tudo é quitado). Se a equipe do AlugApp remover a restrição, ficam registrados quem removeu, quando e o motivo</td><td>Quando um acordo ou estorno vence sem pagamento, quando ele é quitado e quando a equipe remove a restrição</td></tr>
   <tr><td>Dossiê</td><td>Registro de cada dossiê gerado: a reclamação, quem gerou, quando e a impressão digital do PDF (código SHA-256). O PDF não fica guardado</td><td>Quando uma parte gera o dossiê de uma reclamação sem acordo ou com acordo descumprido</td></tr>
+  <tr><td>Denúncias de avaliação</td><td>Quem denunciou, o motivo escolhido, o detalhe escrito (até 500 caracteres), a data e uma cópia da avaliação denunciada (nota, comentário, quem escreveu, quem foi avaliado e o aluguel). Depois da análise, a decisão do Admin (remover ou manter), o motivo e a data</td><td>Quando você denuncia uma avaliação e quando a equipe do AlugApp decide a denúncia</td></tr>
 </table></div>
 
 <h3>2.2 Dados coletados automaticamente ou do dispositivo</h3>
@@ -96,6 +97,8 @@
   <li>Conduzir as reclamações entre locador e locatário (propostas, prazos, avisos, pagamento ou estorno do acordo), restringir a conta de quem não cumpre um acordo ou um estorno e gerar o dossiê pedido por uma das partes;</li>
   <li>Guardar os registros de cada aluguel para que as partes possam exercer seus direitos, inclusive na Justiça;</li>
   <li>Exibir avaliações para dar mais confiança às negociações;</li>
+  <li>Mostrar a reputação de cada pessoa, só com fatos registrados no app (item 3.2);</li>
+  <li>Receber e analisar denúncias de avaliações (item 3.2);</li>
   <li>Verificar a identidade e evitar contas duplicadas ou fraudulentas (por exemplo, pela validação do CPF e do e-mail);</li>
   <li>Moderar conteúdo, aplicar os termos de uso e garantir a segurança da plataforma;</li>
   <li>Enviar e-mails transacionais, como confirmação de cadastro e recuperação de senha.</li>
@@ -114,12 +117,23 @@
   <tr><td>Restrição da conta por acordo ou estorno descumprido</td><td>Aplicar a regra do contrato: quem deve não pede, não aceita pedidos nem anuncia até quitar ou até a equipe remover a restrição com motivo registrado</td>
 <td>Execução de contrato (art. 7º, V)</td></tr>
   <tr><td>Dossiê (o PDF entregue e o registro da impressão digital)</td><td>Reunir os registros do aluguel para a parte que quer levar o caso adiante, inclusive à Justiça</td><td>Exercício regular de direitos (art. 7º, VI)</td></tr>
+  <tr><td>Reputação: contagem de aluguéis realizados e de acordos não cumpridos no prazo, e se o CPF foi informado</td><td>Mostrar fatos do app a quem vai negociar com a pessoa, sem nota e sem bloqueio</td><td>Legítimo interesse (art. 7º, IX)</td></tr>
+  <tr><td>Denúncias de avaliação, com a cópia da avaliação</td><td>Analisar a denúncia, remover avaliações que violam os Termos e guardar o registro da decisão</td><td>Legítimo interesse (art. 7º, IX) e exercício regular de direitos (art. 7º, VI)</td></tr>
 </table></div>
+
+<h3>3.2 Reputação e denúncias de avaliação</h3>
+<ul>
+  <li><strong>Dados que a reputação usa:</strong> os aluguéis concluídos em que a pessoa foi locador ou locatário (sem contar os encerrados por reclamação do locatário antes de ele receber o item), as reclamações em que ela, sendo quem devia pagar, deixou vencer o prazo do acordo, e se esses acordos foram quitados depois; e se há CPF no cadastro. Do CPF, o AlugApp confere só os dígitos.</li>
+  <li><strong>O que aparece:</strong> só números e frases fixas, como "3 aluguéis realizados", "1 acordo não cumprido no prazo (quitado depois)" e "CPF informado". Não aparecem o CPF, detalhes dos aluguéis ou das reclamações, nomes de outras pessoas nem nota. Os fatos aparecem no perfil público e, para o locador, no pedido de aluguel, só para quem está logado. A conta anonimizada não mostra esses fatos.</li>
+  <li><strong>O que a denúncia guarda:</strong> quem denunciou, o motivo, o detalhe e a cópia da avaliação (nota, comentário, quem escreveu, quem foi avaliado e o aluguel). A cópia fica mesmo que a avaliação seja removida, para registrar o que foi analisado.</li>
+  <li><strong>Quem vê:</strong> só a equipe do AlugApp (Admin) vê as denúncias e quem denunciou. Quem escreveu a avaliação e quem foi avaliado não ficam sabendo quem denunciou. A decisão do Admin fica registrada com o motivo, a data e quem decidiu.</li>
+  <li>Se a conta de quem denunciou for apagada, a denúncia deixa de apontar para ela e o resto fica.</li>
+</ul>
 
 <h2>4. Com quem compartilhamos os dados</h2>
 <p>Não vendemos seus dados pessoais. Compartilhamos dados apenas nas situações abaixo:</p>
 <ul>
-  <li><strong>Outros usuários do AlugApp:</strong> seu nome, foto de perfil, anúncios (com fotos e localização aproximada), avaliações e as mensagens que você enviar ficam visíveis para os usuários com quem você interage. Seu CPF, e-mail, telefone e endereço completo não são exibidos publicamente. Em um aluguel pago, o endereço do ponto combinado (o do locador na retirada, o do locatário na entrega) é mostrado à outra parte até a devolução. Ao abrir a rota, o destino é enviado ao aplicativo de mapas escolhido (Waze, Google Maps ou Apple Maps).</li>
+  <li><strong>Outros usuários do AlugApp:</strong> seu nome, foto de perfil, anúncios (com fotos e localização aproximada), avaliações e as mensagens que você enviar ficam visíveis para os usuários com quem você interage. Seu CPF, e-mail, telefone e endereço completo não são exibidos publicamente. Os usuários logados também veem os fatos da sua reputação (item 3.2), só em números e frases fixas. Em um aluguel pago, o endereço do ponto combinado (o do locador na retirada, o do locatário na entrega) é mostrado à outra parte até a devolução. Ao abrir a rota, o destino é enviado ao aplicativo de mapas escolhido (Waze, Google Maps ou Apple Maps).</li>
   <li><strong>A outra parte do aluguel:</strong> vê o contrato, que identifica você pelo nome e pelo id AlugApp. Depois do pagamento, ela também vê o anexo de identificação, com o seu nome completo e o CPF com parte dos números oculta (por exemplo, <code>***.456.789-**</code>). O CPF completo e os endereços IP dos aceites nunca aparecem no app nem no dossiê. Ela também vê as provas que você registrar naquele aluguel (fotos e vídeos, com a hora e a impressão digital) enquanto os arquivos estiverem guardados e, se houver reclamação, as propostas, as respostas e as mensagens que você escrever nela. Se a reclamação terminar sem acordo ou com o acordo descumprido, ela pode gerar o dossiê em PDF, que reúne o anexo de identificação (com o CPF parcialmente oculto), o contrato e as datas dos aceites, a linha do tempo do aluguel, a lista de provas, as propostas e as mensagens do Chat do aluguel, e levá-lo adiante, inclusive à Justiça.</li>
   <li><strong>Mercado Pago</strong> (<a href="https://www.mercadopago.com.br/privacidade" target="_blank" rel="noopener">política</a>): processa o pagamento e o estorno do aluguel e, nas reclamações, o pagamento da indenização e o estorno do acordo. Recebe o valor, a descrição do aluguel e o e-mail de quem paga; o locador vincula a conta dele no Mercado Pago para receber.</li>
   <li><strong>Supabase</strong> (<a href="https://supabase.com/privacy" target="_blank" rel="noopener">política</a>): provedor de banco de dados, autenticação e armazenamento de imagens e vídeos onde os dados da plataforma ficam hospedados.</li>
@@ -152,6 +166,7 @@
   <tr><td>Reclamações: propostas e respostas, avisos de prazo enviados, pagamentos e estornos do acordo, estornos automáticos e o registro dos dossiês gerados</td><td><strong>5 anos</strong> depois do fim do aluguel; depois são apagados. Enquanto houver acordo ou estorno sem quitação, ficam guardados</td></tr>
   <tr><td>Fotos e vídeos do estado do item (arquivos das provas)</td><td><strong>90 dias</strong> depois do fim do aluguel. Se houver reclamação, o prazo conta do encerramento da última reclamação do aluguel: 90 dias se todas terminaram com acordo cumprido ou foram encerradas pelo Mercado Pago, ou <strong>1 ano</strong> se alguma terminou sem acordo ou com acordo descumprido. No caso de 1 ano, as duas partes recebem um aviso <strong>30 dias antes</strong> de os arquivos serem apagados e podem baixá-los em "Ver provas", no Chat do aluguel</td></tr>
   <tr><td>Registro de cada prova (conta, horários, impressão digital e carimbo de tempo)</td><td><strong>5 anos</strong> depois do fim do aluguel, como os demais registros (o arquivo pode já ter sido apagado); depois é apagado</td></tr>
+  <tr><td>Denúncias de avaliação (quem denunciou, motivo, detalhe, cópia da avaliação e decisão)</td><td><strong>5 anos</strong> depois da decisão do Admin; depois são apagadas por uma rotina mensal. A denúncia ainda não analisada fica guardada até a decisão</td></tr>
   <tr><td>Demais dados da conta</td><td>Enquanto a conta existir</td></tr>
 </table></div>
 
