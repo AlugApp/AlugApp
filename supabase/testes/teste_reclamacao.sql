@@ -2052,6 +2052,49 @@ begin
                     || ' / ' || (select s.status from public.solicitacao_aluguel s where s.idsolicitacao = v_sol)
                     || ' / ' || pg_temp.teste_restricao(b_id)];
 
+    -- Desistência com o recebimento negado e a conta Mercado Pago do locador
+    -- desconectada: o "Tentar de novo" volta a falhar; o locador informa de
+    -- novo o pagamento por fora e vale a nova resposta do locatário.
+    v_sol := pg_temp.teste_aluguel(b_auth, b_id, a_id, 'aprovado');
+    perform pg_temp.teste_transacao(v_sol, 'pago', pg_temp.teste_pid(v_sol, 1));
+    v_e := public.registrar_falha_estorno_server(v_sol, pg_temp.teste_pid(v_sol, 1), 'desistencia', 'conta_mp_revogada');
+    perform pg_temp.teste_rpc(b_auth, b_email, format('select public.oferecer_pagamento_por_fora(''estorno_automatico'', %s)', v_e));
+    perform pg_temp.teste_rpc(a_auth, a_email, format('select public.negar_recebimento_por_fora(''estorno_automatico'', %s)', v_e));
+    perform pg_temp.teste_rpc(b_auth, b_email, format('select public.tentar_estorno_de_novo(''estorno_automatico'', %s)', v_e));
+    perform public.registrar_resultado_estorno_server('estorno_automatico', v_e, false, true, 'conta_mp_token_revogado');
+    r := r || array['servidor', '"Tentar de novo" sem a conta do locador (status)', 'recebimento_negado',
+                    (select e.status from public.estorno_automatico e where e.id = v_e)];
+    r := r || array['locatário A', 'Informar de novo o pagamento por fora sendo quem recebe', m_so_quem_paga,
+      pg_temp.teste_rpc(a_auth, a_email, format('select public.oferecer_pagamento_por_fora(''estorno_automatico'', %s)', v_e))];
+    r := r || array['locador B', 'Informar de novo o pagamento por fora depois do recebimento negado (resposta / status / prazo / negativa anterior)',
+                    'ok / falhou / 72 h / limpa',
+                    pg_temp.teste_rpc(b_auth, b_email, format('select public.oferecer_pagamento_por_fora(''estorno_automatico'', %s)', v_e))
+                    || ' / ' || (select e.status || ' / ' || pg_temp.teste_72h(e.prazo_em) || ' / '
+                                        || case when e.recebimento_negado_em is null then 'limpa' else 'fica' end
+                                 from public.estorno_automatico e where e.id = v_e)];
+    r := r || array['locador B', 'Informar de novo antes da resposta', m_ja_informou,
+      pg_temp.teste_rpc(b_auth, b_email, format('select public.oferecer_pagamento_por_fora(''estorno_automatico'', %s)', v_e))];
+    r := r || array['servidor', 'Avisos de pagamento por fora ao locatário', '2',
+                    pg_temp.teste_avisos(a_id, v_sol, 'por_fora_oferecido')];
+    -- Viagem no tempo: o prazo do por fora venceu há 2 h, sem resposta.
+    update public.estorno_automatico set prazo_em = now() - interval '2 hours' where id = v_e;
+    perform public.marcar_descumprido_server('estorno_automatico', v_e);
+    r := r || array['servidor', 'Por fora informado de novo e sem resposta (vencidos / status / conta do locador)',
+                    'não listado / falhou / livre',
+                    pg_temp.teste_vencidos('estorno_automatico', v_e)
+                    || ' / ' || (select e.status from public.estorno_automatico e where e.id = v_e)
+                    || ' / ' || pg_temp.teste_restricao(b_id)];
+    r := r || array['locatário A', 'Negar de novo (resposta / status / conta do locador)', 'ok / recebimento_negado / livre',
+                    pg_temp.teste_rpc(a_auth, a_email, format('select public.negar_recebimento_por_fora(''estorno_automatico'', %s)', v_e))
+                    || ' / ' || (select e.status from public.estorno_automatico e where e.id = v_e)
+                    || ' / ' || pg_temp.teste_restricao(b_id)];
+    perform pg_temp.teste_rpc(b_auth, b_email, format('select public.oferecer_pagamento_por_fora(''estorno_automatico'', %s)', v_e));
+    r := r || array['locatário A', 'Confirmar o pagamento por fora informado pela terceira vez (resposta / estorno / aluguel)',
+                    'ok / cumprido_por_fora / cancelado',
+                    pg_temp.teste_rpc(a_auth, a_email, format('select public.confirmar_recebimento_por_fora(''estorno_automatico'', %s)', v_e))
+                    || ' / ' || (select e.status from public.estorno_automatico e where e.id = v_e)
+                    || ' / ' || (select s.status from public.solicitacao_aluguel s where s.idsolicitacao = v_sol)];
+
     -- Desistência com a devolução por fora informada e sem resposta, e o
     -- reembolso sai pelo Mercado Pago (webhook): possível pagamento em dobro.
     v_sol := pg_temp.teste_aluguel(b_auth, b_id, a_id, 'aprovado');
@@ -2475,12 +2518,13 @@ declare
   x_id bigint; x_auth uuid; x_email text; x_cpf text;   -- conta anonimizada sem dívida
   y_id bigint; y_auth uuid; y_email text; y_cpf text;   -- conta anonimizada com acordo descumprido
   z_id bigint; z_auth uuid; z_email text; z_cpf text;   -- conta anonimizada com estorno de recebimento negado
+  w_id bigint; w_auth uuid; w_email text; w_cpf text;   -- conta anonimizada com recebimento negado há mais de 5 anos
   v_s1 integer; v_s2 integer; v_s3 integer; v_s4 integer;
   v_sol integer; v_sol2 integer; v_sol3 integer;
   v_l1 integer; v_l2 integer; v_l3 integer; v_l5 integer; v_l6 integer;
   v_n1 integer; v_n2 integer;
   v_p1 integer; v_p2 integer; v_p3 integer;
-  v_g1 integer; v_g2 integer; v_g3 integer; v_g4 integer;
+  v_g1 integer; v_g2 integer; v_g3 integer; v_g4 integer; v_g5 integer; v_e5 bigint;
   v_q1 integer; v_q2 integer; v_rq1 bigint; v_rq2 bigint;
   v_r  bigint; v_r2 bigint; v_r3 bigint; v_r4 bigint; v_r5 bigint; v_r6 bigint;
   v_r7 bigint; v_r8 bigint; v_r9 bigint; v_rg1 bigint; v_rg2 bigint; v_rg3 bigint; v_ry bigint;
@@ -2503,6 +2547,7 @@ begin
     select * into x_id, x_auth, x_email, x_cpf from pg_temp.teste_criar_usuario('Carla Teste Prazos', true);
     select * into y_id, y_auth, y_email, y_cpf from pg_temp.teste_criar_usuario('Davi Teste Prazos', true);
     select * into z_id, z_auth, z_email, z_cpf from pg_temp.teste_criar_usuario('Elisa Teste Prazos', true);
+    select * into w_id, w_auth, w_email, w_cpf from pg_temp.teste_criar_usuario('Fábio Teste Prazos', true);
 
     -- ------------------------------------ confirmação automática do recebimento
     -- s1: início há 3 dias, entrega registrada depois; s2: entrega registrada
@@ -2856,31 +2901,49 @@ begin
     perform pg_temp.teste_rpc(a_auth, a_email, format('select public.negar_recebimento_por_fora(''estorno_automatico'', %s)', v_e));
     update public.solicitacao_aluguel set status = 'cancelado' where idsolicitacao = v_g4;
     update public.solicitacao_aluguel set encerrado_em = now() - interval '5 years 1 day' where idsolicitacao = v_g4;
+    -- g5: igual a g4 (desistência de w, locador), mas com o recebimento negado
+    -- há 5 anos e 1 dia: segue a guarda normal (registro apagado, cpf_hash de
+    -- w limpo), como a reclamação sem_acordo.
+    v_g5 := pg_temp.teste_aluguel(w_auth, w_id, a_id, 'aprovado');
+    perform pg_temp.teste_transacao(v_g5, 'pago', pg_temp.teste_pid(v_g5, 1));
+    v_e5 := public.registrar_falha_estorno_server(v_g5, pg_temp.teste_pid(v_g5, 1), 'desistencia', 'conta_mp_revogada');
+    perform pg_temp.teste_rpc(w_auth, w_email, format('select public.oferecer_pagamento_por_fora(''estorno_automatico'', %s)', v_e5));
+    perform pg_temp.teste_rpc(a_auth, a_email, format('select public.negar_recebimento_por_fora(''estorno_automatico'', %s)', v_e5));
+    update public.solicitacao_aluguel set status = 'cancelado' where idsolicitacao = v_g5;
+    update public.solicitacao_aluguel set encerrado_em = now() - interval '5 years 1 day' where idsolicitacao = v_g5;
+    update public.estorno_automatico set recebimento_negado_em = now() - interval '5 years 1 day' where id = v_e5;
     begin
       perform privado.anonimizar_usuario(x_id);
       perform privado.anonimizar_usuario(y_id);
       perform privado.anonimizar_usuario(z_id);
+      perform privado.anonimizar_usuario(w_id);
       v_txt := 'ok';
     exception when others then
       v_txt := sqlerrm;
     end;
-    r := r || array['servidor (postgres)', 'Anonimizar as contas de teste x, y e z', 'ok', v_txt];
+    r := r || array['servidor (postgres)', 'Anonimizar as contas de teste x, y, z e w', 'ok', v_txt];
     r := r || array['servidor (postgres)', 'Estorno de z com o recebimento negado (status / acordo em aberto / conta de z)',
                     'recebimento_negado / sim / livre',
                     (select e.status from public.estorno_automatico e where e.id = v_e)
                     || ' / ' || case when privado.tem_acordo_em_aberto(z_id) then 'sim' else 'não' end
                     || ' / ' || pg_temp.teste_restricao(z_id)];
+    r := r || array['servidor (postgres)', 'Estorno de w com o recebimento negado há 5 anos e 1 dia (status / acordo em aberto / conta de w)',
+                    'recebimento_negado / não / livre',
+                    (select e.status from public.estorno_automatico e where e.id = v_e5)
+                    || ' / ' || case when privado.tem_acordo_em_aberto(w_id) then 'sim' else 'não' end
+                    || ' / ' || pg_temp.teste_restricao(w_id)];
     update public.users set cpf_hash = null where id = x_id;
     r := r || array['servidor (postgres)', 'Limpar cpf_hash de conta anonimizada fora do job', 'fica',
                     (select case when u.cpf_hash is null then 'limpo' else 'fica' end from public.users u where u.id = x_id)];
 
     begin
-      v_n := privado.apagar_registros_vencidos(array[v_g1, v_g2, v_g3, v_g4], array[x_id, y_id, a_id, z_id]);
+      v_n := privado.apagar_registros_vencidos(array[v_g1, v_g2, v_g3, v_g4, v_g5], array[x_id, y_id, a_id, z_id, w_id]);
       v_txt := v_n::text;
     exception when others then
       v_txt := sqlerrm;
     end;
-    r := r || array['servidor (postgres)', 'Guarda de 5 anos (linhas apagadas ou limpas)', '7', v_txt];
+    -- 7 de g1 e x; 3 de g5 e w (estorno, contrato e cpf_hash).
+    r := r || array['servidor (postgres)', 'Guarda de 5 anos (linhas apagadas ou limpas)', '10', v_txt];
     r := r || array['servidor (postgres)', 'Aluguel encerrado há 5 anos e 1 dia', '0 / 0 / 0 / 0 / 0 / 0 / pedido fica',
                     pg_temp.teste_registros(v_g1, v_rg1)];
     r := r || array['servidor (postgres)', 'Aluguel encerrado há 4 anos', '1 / 1 / 1 / 1 / 1 / 1 / pedido fica',
@@ -2893,11 +2956,17 @@ begin
                     || ' / ' || (select count(*) from public.estorno_automatico e where e.idsolicitacao = v_g4)::text
                     || ' / ' || case when exists (select 1 from public.solicitacao_aluguel s where s.idsolicitacao = v_g4)
                                      then 'pedido fica' else 'pedido apagado' end];
-    r := r || array['servidor (postgres)', 'cpf_hash: anonimizada sem dívida / anonimizada com dívida / conta normal / anonimizada com estorno de recebimento negado',
-                    'limpo / fica / fica / fica',
+    r := r || array['servidor (postgres)', 'Aluguel de 5 anos e 1 dia com o recebimento negado há 5 anos e 1 dia (contrato / estorno / pedido)',
+                    '0 / 0 / pedido fica',
+                    (select count(*) from public.contrato_aluguel c where c.idsolicitacao = v_g5)::text
+                    || ' / ' || (select count(*) from public.estorno_automatico e where e.idsolicitacao = v_g5)::text
+                    || ' / ' || case when exists (select 1 from public.solicitacao_aluguel s where s.idsolicitacao = v_g5)
+                                     then 'pedido fica' else 'pedido apagado' end];
+    r := r || array['servidor (postgres)', 'cpf_hash: anonimizada sem dívida / anonimizada com dívida / conta normal / anonimizada com estorno de recebimento negado / negado há mais de 5 anos',
+                    'limpo / fica / fica / fica / limpo',
                     (select string_agg(case when u.cpf_hash is null then 'limpo' else 'fica' end, ' / '
-                                       order by array_position(array[x_id, y_id, a_id, z_id], u.id))
-                     from public.users u where u.id in (x_id, y_id, a_id, z_id))];
+                                       order by array_position(array[x_id, y_id, a_id, z_id, w_id], u.id))
+                     from public.users u where u.id in (x_id, y_id, a_id, z_id, w_id))];
 
     -- ------------------------------------------------------ permissões
     r := r || array['servidor', 'Jobs que a service role executa',

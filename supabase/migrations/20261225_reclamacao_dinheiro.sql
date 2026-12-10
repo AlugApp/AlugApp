@@ -82,8 +82,8 @@
 -- idempotência do estorno). Indenização sem a conta do locador -> por fora
 -- liberado e 72 h (liberar_por_fora_server, idempotente). Oferecer o por fora
 -- dá 72 h para quem recebe responder. Negar o recebimento -> sem_acordo (ou
--- recebimento_negado: o locador pode tentar o estorno de novo pelo app), sem
--- restrição.
+-- recebimento_negado: o locador pode tentar o estorno de novo pelo app ou
+-- informar de novo o pagamento por fora), sem restrição.
 --
 -- mp_processar_pagamento_server parte do texto de
 -- 20261220_z_pix_pago_com_saldo.sql (versão em produção; mantém o checkout de
@@ -2486,7 +2486,8 @@ $$;
 
 -- Quem paga informa que pagou por fora (só com o por fora liberado). Quem
 -- recebe tem 72 h para confirmar ou negar; enquanto isso, nada vence nem é
--- estornado pelo app.
+-- estornado pelo app. Estorno automático com o recebimento negado: o locador
+-- pode informar de novo (volta a falhou, com a nova informação).
 create or replace function public.oferecer_pagamento_por_fora(p_tipo text, p_id bigint)
 returns void
 language plpgsql security definer
@@ -2565,7 +2566,8 @@ begin
     if v_est.status = 'pendente' and v_est.por_fora_disponivel then
       raise exception 'Há uma nova tentativa de estorno em andamento. Aguarde o resultado.' using errcode = '22023';
     end if;
-    if not (v_est.status = 'falhou' or (v_est.status = 'descumprido' and v_est.quitado_em is null)) then
+    if not (v_est.status in ('falhou', 'recebimento_negado')
+            or (v_est.status = 'descumprido' and v_est.quitado_em is null)) then
       raise exception 'Não há pagamento pendente neste estorno.' using errcode = '22023';
     end if;
     if not v_est.por_fora_disponivel then
@@ -2576,11 +2578,20 @@ begin
       raise exception 'Você já informou o pagamento por fora. Aguarde a confirmação.' using errcode = '22023';
     end if;
 
+    -- Recebimento negado (o "Tentar de novo" pode nunca sair, com a conta do
+    -- locador desconectada): o locador informa de novo o pagamento por fora. A
+    -- negativa anterior sai da linha (só o necessário para a nova resposta; o
+    -- aviso por_fora_negado continua nos avisos das partes) e o estorno volta a
+    -- falhou com o por fora informado: quem recebe confirma (cumprido_por_fora)
+    -- ou nega de novo (recebimento_negado). Enquanto não há resposta, nada
+    -- vence nem restringe, como no primeiro pagamento por fora.
     update public.estorno_automatico
        set por_fora_oferecido_em = now(),
            recebido_confirmado_em = null,
            recebimento_negado_em = null,
-           prazo_em = case when status = 'falhou' then now() + interval '72 hours' else prazo_em end
+           status = case when status = 'recebimento_negado' then 'falhou' else status end,
+           prazo_em = case when status in ('falhou', 'recebimento_negado') then now() + interval '72 hours'
+                           else prazo_em end
      where id = p_id;
   end if;
 
