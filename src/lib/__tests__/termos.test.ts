@@ -40,10 +40,16 @@ describe('Termos de Uso (RF047)', () => {
     expect(precisaAceitarTermos({ aceite_termos_versao: '2026-12-v1' })).toBe(true);
   });
 
-  test("[AUT-232] VERSAO_TERMOS é '2026-12-v3' e quem aceitou a v2 aceita de novo", () => {
-    // Termos v3 (Entrega 3): reclamação, acordo, restrição e dossiê. Igual a termos_versao_vigente() da 20261223.
-    expect(VERSAO_TERMOS).toBe('2026-12-v3');
+  test("[AUT-232] VERSAO_TERMOS é posterior à '2026-12-v2' e quem aceitou a v2 aceita de novo", () => {
+    // Termos v3 (Entrega 3) trouxeram reclamação, acordo, restrição e dossiê; a versão vigente é conferida no AUT-242.
+    expect(VERSAO_TERMOS > '2026-12-v2').toBe(true);
     expect(precisaAceitarTermos({ aceite_termos_versao: '2026-12-v2' })).toBe(true);
-    expect(precisaAceitarTermos({ aceite_termos_versao: '2026-12-v3' })).toBe(false);
+  });
+
+  test("[AUT-242] VERSAO_TERMOS é '2026-12-v4' e quem aceitou a v3 aceita de novo", () => {
+    // Termos v4 (Entrega 4): reputação, avaliações e denúncias. Igual a termos_versao_vigente() da 20270101.
+    expect(VERSAO_TERMOS).toBe('2026-12-v4');
+    expect(precisaAceitarTermos({ aceite_termos_versao: '2026-12-v3' })).toBe(true);
+    expect(precisaAceitarTermos({ aceite_termos_versao: '2026-12-v4' })).toBe(false);
   });
 });
