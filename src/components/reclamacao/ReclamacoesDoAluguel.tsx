@@ -29,7 +29,9 @@ import ModalAbrirReclamacao from './ModalAbrirReclamacao';
  * Tudo da reclamação dentro do cartão do aluguel no Chat: os botões para
  * abrir (só em contrato v3 ou maior, na janela de cada motivo), os cartões
  * das reclamações e os estornos automáticos. Recarrega quando o status do
- * aluguel muda, quando a pessoa volta para o app e depois de cada ação.
+ * aluguel muda, quando a pessoa volta para o app, depois de cada ação e
+ * quando o Chat pede (refreshKey: estorno da desistência que falhou, aviso
+ * novo do aluguel).
  */
 export interface AluguelDaReclamacao {
   idsolicitacao: number;
@@ -53,6 +55,16 @@ interface ReclamacoesDoAluguelProps {
    * não deixa começar a entrega nem o recebimento), com os estornos já lidos aqui.
    */
   onDesistenciaEmAberto?: (emAberto: boolean) => void;
+  /** Muda quando o Chat precisa que as reclamações e os estornos sejam lidos de novo. */
+  refreshKey?: number;
+  /**
+   * Versão do contrato lida pelo Chat (resumo do contrato). Decide o aviso de
+   * erro de leitura quando os valores do contrato não são lidos aqui (status
+   * aprovado, por exemplo).
+   */
+  versaoContrato?: number | null;
+  /** Avisa a cada nova leitura (o Chat relê a restrição da conta junto). */
+  onRecarregar?: () => void;
 }
 
 /** Antes do pagamento não há reclamação nem estorno automático. */
@@ -67,6 +79,9 @@ export default function ReclamacoesDoAluguel({
   meuId,
   onAtualizarAluguel,
   onDesistenciaEmAberto,
+  refreshKey = 0,
+  versaoContrato = null,
+  onRecarregar,
 }: ReclamacoesDoAluguelProps) {
   const { idsolicitacao, status } = aluguel;
   const papel: Papel | null =
@@ -80,8 +95,13 @@ export default function ReclamacoesDoAluguel({
   const [modal, setModal] = useState<{ motivoInicial?: MotivoReclamacao } | null>(null);
   const [agora, setAgora] = useState(() => new Date());
 
+  // O Chat passa uma função nova a cada renderização: a última fica na ref.
+  const avisarRecarga = useRef(onRecarregar);
+  avisarRecarga.current = onRecarregar;
+
   const carregar = useCallback(async () => {
     setAgora(new Date());
+    if (carregaDados) avisarRecarga.current?.();
     const [v, d] = await Promise.allSettled([
       carregaValores ? buscarValoresContrato(idsolicitacao) : Promise.resolve(null),
       carregaDados ? listarReclamacoes(idsolicitacao) : Promise.resolve(null),
@@ -93,8 +113,9 @@ export default function ReclamacoesDoAluguel({
 
   useEffect(() => {
     carregar();
-    // O status entra nas dependências para recarregar quando o aluguel muda de etapa.
-  }, [carregar, status]);
+    // O status entra nas dependências para recarregar quando o aluguel muda de
+    // etapa; o refreshKey, quando o Chat pede uma leitura nova sem mudança de status.
+  }, [carregar, status, refreshKey]);
 
   // Ao voltar para o app (depois do checkout ou de outra aba), relê; e o relógio anda a cada minuto.
   useEffect(() => {
@@ -126,6 +147,13 @@ export default function ReclamacoesDoAluguel({
   if (!carregaDados) return null;
 
   const v3 = (valores?.versaoNumero ?? 0) >= 3;
+  // Aviso de erro de leitura: pela versão do contrato do aluguel. Fora das
+  // etapas com janela (aprovado, por exemplo) os valores não são lidos aqui e
+  // vale a versão lida pelo Chat; sem nenhuma das duas, o pedido com contrato
+  // mostra o aviso (melhor avisar à toa do que esconder um estorno em aberto).
+  const versaoConhecida = valores?.versaoNumero ?? versaoContrato ?? null;
+  const mostraErro =
+    erro && (versaoConhecida !== null ? versaoConhecida >= 3 : Boolean(aluguel.hash_contrato_visto));
   const reclamacoes = dados?.reclamacoes ?? [];
   const estornos = dados?.estornos ?? [];
 
@@ -206,7 +234,7 @@ export default function ReclamacoesDoAluguel({
         </div>
       )}
 
-      {erro && v3 && (
+      {mostraErro && (
         <div className="mx-4 mb-3 space-y-1.5">
           <p role="alert" className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
             {MENSAGEM_ERRO_CARREGAR}

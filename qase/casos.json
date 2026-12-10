@@ -3621,6 +3621,52 @@
           "behavior": "negative"
         },
         {
+          "key": "AUT-251",
+          "title": "o estorno da desistência falha: quem cancelou e a outra parte veem o estorno em aberto e a entrega e o recebimento não começam",
+          "rf": [
+            "RF051",
+            "RF052"
+          ],
+          "file": "src/pages/__tests__/ChatEstornoDesistencia.test.tsx",
+          "behavior": "negative"
+        },
+        {
+          "key": "AUT-252",
+          "title": "no status aprovado, o erro de leitura dos estornos aparece pela versão do contrato do aluguel, sem travar a tela",
+          "rf": [
+            "RF051",
+            "RF052"
+          ],
+          "file": "src/components/__tests__/ReclamacoesDoAluguel.test.tsx",
+          "behavior": "negative"
+        },
+        {
+          "key": "AUT-253",
+          "title": "a faixa \"Conta restrita\" e o Aceitar acompanham a restrição com o Chat aberto (avisos, volta ao app e releitura das reclamações)",
+          "rf": [
+            "RF052"
+          ],
+          "file": "src/pages/__tests__/ChatRestricao.test.tsx"
+        },
+        {
+          "key": "AUT-254",
+          "title": "conta restrita: o locador vê a faixa e o Aceitar desabilitado; quem pediu vê a faixa no pedido parado",
+          "rf": [
+            "RF052"
+          ],
+          "file": "src/pages/__tests__/ChatRestricao.test.tsx",
+          "behavior": "negative"
+        },
+        {
+          "key": "AUT-255",
+          "title": "quem pediu ficou restrito (pedidoPodeSerAceito = false): o Chat avisa antes de abrir o contrato e não aceita",
+          "rf": [
+            "RF052"
+          ],
+          "file": "src/pages/__tests__/ChatRestricao.test.tsx",
+          "behavior": "negative"
+        },
+        {
           "key": "AUT-250",
           "title": "indenização recebida é o valor pago menos a tarifa real; sem a tarifa, o acordado",
           "rf": [

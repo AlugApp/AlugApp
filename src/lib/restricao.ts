@@ -14,6 +14,10 @@ export const MENSAGEM_CONTA_RESTRITA = 'Sua conta está restrita até você quit
 export const MENSAGEM_ANUNCIO_SEM_PEDIDOS = 'Este anúncio não está recebendo pedidos no momento.';
 /** Quem pediu está restrito; o locador não fica sabendo o motivo. */
 export const MENSAGEM_PEDIDO_NAO_ACEITAVEL = 'Este pedido não pode ser aceito no momento.';
+/** Faixa da conta restrita no pedido pendente, para cada lado (Chat). */
+export const DETALHE_RESTRICAO_LOCADOR = 'Enquanto isso, você não pode aceitar pedidos.';
+export const DETALHE_RESTRICAO_LOCATARIO =
+  'Enquanto isso, o locador não pode aceitar este pedido. Você pode quitar e esperar a resposta, ou cancelar o pedido.';
 
 export interface MinhaRestricao {
   restrito: boolean;
