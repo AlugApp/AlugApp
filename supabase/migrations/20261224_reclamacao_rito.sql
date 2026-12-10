@@ -361,7 +361,7 @@ begin
     else
       v_tipo := 'reclamacao_resolvida_mp';
       v_tit  := 'Reclamação encerrada: "' || v_item || '"';
-      v_msg  := 'O Mercado Pago devolveu o pagamento do aluguel na disputa aberta lá. A reclamação foi encerrada.';
+      v_msg  := 'O Mercado Pago devolveu o pagamento do aluguel ao locatário. A reclamação foi encerrada.';
   end case;
 
   perform privado.notificar(v_sol.idlocador, v_rec.idsolicitacao, v_tipo, v_tit, v_msg, v_rec.valor_acordado_centavos);

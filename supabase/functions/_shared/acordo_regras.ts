@@ -90,13 +90,15 @@ const STATUS_ESTORNO_FINAL = new Set(["approved", "rejected", "cancelled", "canc
  * `in_process` ou outro que não é final (`approved`, `rejected`, `cancelled`).
  * Enquanto isso, `transaction_amount_refunded` não diz se o valor voltou: o resultado
  * é indefinido (não pedir outro estorno, não contar tentativa, não dar por feito nem
- * por descumprido). Conservador: sem a lista `refunds` (formato inesperado) ou com um
- * estorno sem status, responde `true`.
+ * por descumprido). Conservador com o que veio: um estorno da lista sem status (ou com
+ * status desconhecido) conta como em processamento. Sem a lista `refunds` não há sinal de
+ * estorno em andamento e a conferência segue como antes (`false`); senão uma mudança de
+ * formato no MP pararia todos os estornos.
  */
 export function estornoEmProcessamentoNoMp(pagamento: unknown): boolean {
   if (!pagamento || typeof pagamento !== "object") return true;
   const refunds = (pagamento as Record<string, unknown>).refunds;
-  if (!Array.isArray(refunds)) return true;
+  if (!Array.isArray(refunds)) return false;
   return refunds.some((r) => {
     if (!r || typeof r !== "object") return true;
     const status = (r as Record<string, unknown>).status;

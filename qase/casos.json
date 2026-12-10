@@ -3676,6 +3676,14 @@
           "file": "src/components/__tests__/CartaoReclamacao.test.tsx"
         },
         {
+          "key": "AUT-257",
+          "title": "estorno ainda em processamento no Mercado Pago não gera outro pedido; status do estorno criado decide feito, recusado ou indefinido",
+          "rf": [
+            "RF051"
+          ],
+          "file": "src/lib/__tests__/acordoRegras.test.ts"
+        },
+        {
           "key": "AUT-250",
           "title": "indenização recebida é o valor pago menos a tarifa real; sem a tarifa, o acordado",
           "rf": [

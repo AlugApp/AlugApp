@@ -45,7 +45,7 @@ async function travarERegistrarFalhaEstorno(
     return jsonResponse(
       {
         error: contaDesconectada
-          ? "A conta do Mercado Pago do locador está desconectada. O estorno sai quando ele reconectar. O pedido não foi cancelado."
+          ? "A conta do Mercado Pago do locador está desconectada. O estorno só pode ser feito depois que ele reconectar. O pedido não foi cancelado."
           : "Não foi possível concluir o estorno na conta do locador. O pedido não foi cancelado. Tente de novo mais tarde.",
         codigo: "estorno_bloqueado_moderacao",
       },

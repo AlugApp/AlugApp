@@ -5,8 +5,10 @@ import {
   ehReferenciaIndenizacao,
   erroEstornoEhTecnico,
   estornoConfirmadoNoMp,
+  estornoEmProcessamentoNoMp,
   estornoHttpIndefinido,
   idReclamacaoDaReferencia,
+  resultadoEstornoCriado,
 } from '../../../supabase/functions/_shared/acordo_regras';
 
 describe('Regras do dinheiro do acordo nas Edge Functions', () => {
@@ -73,5 +75,24 @@ describe('Regras do dinheiro do acordo nas Edge Functions', () => {
     }
     expect(classificarFalhaConta('falha_refresh_oauth')).toBe('tentativa');
     expect(classificarFalhaConta(undefined)).toBe('tentativa');
+  });
+
+  // RF051 — estorno ainda em processamento no MP não gera outro pedido de estorno.
+  test('[AUT-257] estorno em processamento no MP e status do estorno criado', () => {
+    expect(estornoEmProcessamentoNoMp({ refunds: [] })).toBe(false);
+    expect(estornoEmProcessamentoNoMp({ refunds: [{ status: 'approved' }, { status: 'rejected' }] })).toBe(false);
+    expect(estornoEmProcessamentoNoMp({ refunds: [{ status: 'approved' }, { status: 'in_process' }] })).toBe(true);
+    expect(estornoEmProcessamentoNoMp({ refunds: [{ status: 'PENDING' }] })).toBe(true);
+    expect(estornoEmProcessamentoNoMp({ refunds: [{ id: 1 }] })).toBe(true);
+    // Sem a lista: nenhum sinal de estorno em andamento (formato diferente não para tudo).
+    expect(estornoEmProcessamentoNoMp({ id: 9 })).toBe(false);
+    expect(estornoEmProcessamentoNoMp(null)).toBe(true);
+
+    expect(resultadoEstornoCriado({ status: 'approved' })).toBe('ok');
+    expect(resultadoEstornoCriado({ status: 'rejected' })).toBe('recusado');
+    expect(resultadoEstornoCriado({ status: 'cancelled' })).toBe('recusado');
+    expect(resultadoEstornoCriado({ status: 'in_process' })).toBe('indefinido');
+    expect(resultadoEstornoCriado({})).toBe('indefinido');
+    expect(resultadoEstornoCriado(null)).toBe('indefinido');
   });
 });
