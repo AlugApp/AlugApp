@@ -11,8 +11,25 @@
 --     (cpf_hash de conta anonimizada não é limpo).
 -- Nenhuma linha de aluguel, reclamação, prova ou conta é alterada. Pode rodar
 -- mais de uma vez.
+-- Para com erro se já houver reclamação gravada: sem estes jobs, os prazos
+-- dela (propostas, confirmações automáticas, devolução registrada, lembretes)
+-- param, e a guarda dos arquivos volta a apagar as provas 90 dias depois do
+-- fim do aluguel, sem a guarda de 1 ano da reclamação sem acordo ou com o
+-- acordo descumprido.
 -- =============================================================================
 begin;
+
+do $$
+declare
+  v_total bigint;
+begin
+  if to_regclass('public.reclamacao') is not null then
+    execute 'select count(*) from public.reclamacao' into v_total;
+    if v_total > 0 then
+      raise exception 'Existem % reclamações gravadas. Sem esta migration, os prazos delas param e as provas passam a ser apagadas 90 dias depois do fim do aluguel, sem a guarda de 1 ano. Guarde uma cópia de public.reclamacao e public.reclamacao_proposta antes de decidir.', v_total;
+    end if;
+  end if;
+end $$;
 
 do $$
 begin

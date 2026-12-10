@@ -1180,7 +1180,7 @@ Se o item está com o LOCATÁRIO durante a reclamação, ele registra a devoluç
 Há acordo quando uma parte aceita a proposta da outra. Quem paga tem 72 horas para cumprir o acordo:
 - reclamação do LOCADOR: o LOCATÁRIO paga o valor acordado pelo app, no meio de pagamento, direto para a conta do LOCADOR, mais a tarifa do meio de pagamento. O AlugApp não cobra taxa sobre esse valor.
 - reclamação do LOCATÁRIO: o valor acordado volta ao LOCATÁRIO como estorno parcial do pagamento deste aluguel, feito pelo servidor do AlugApp a partir da conta do LOCADOR. Vale sempre o valor acordado; nenhuma das partes informa o valor do estorno.
-Se o pagamento do aluguel entrar em disputa ou contestação no Mercado Pago, a reclamação fica pausada e os prazos param. Se o Mercado Pago devolver o pagamento ao LOCATÁRIO, a reclamação termina. Se a disputa terminar sem devolução, a reclamação continua de onde parou, com prazos renovados.
+Se o pagamento do aluguel entrar em disputa ou contestação no Mercado Pago, a reclamação fica pausada e os prazos param. Se o Mercado Pago devolver o pagamento ao LOCATÁRIO, a reclamação aberta pelo LOCATÁRIO termina, e a aberta pelo LOCADOR continua de onde parou, com 72 horas novas para responder e para pagar. Se a disputa terminar sem devolução, a reclamação continua de onde parou, também com 72 horas novas.
 
 12. QUANDO O APP NÃO CONSEGUE MOVER O DINHEIRO: PAGAMENTO POR FORA
 Se o app não conseguir fazer o pagamento ou o estorno (por exemplo, prazo de estorno do meio de pagamento vencido, falhas repetidas ou conta do LOCADOR desconectada), quem paga pode pagar por fora, por Pix direto à outra parte, e avisar no app. Quem recebe confirma ou nega no app o recebimento. Com a confirmação, a obrigação está cumprida.
