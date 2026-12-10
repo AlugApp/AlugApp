@@ -2816,7 +2816,9 @@ begin
     update public.solicitacao_aluguel set encerrado_em = now() - interval '89 days' where idsolicitacao = v_p1;
     update public.solicitacao_aluguel set encerrado_em = now() - interval '91 days' where idsolicitacao in (v_p2, v_p3);
     update public.reclamacao set encerrada_em = now() - interval '91 days' where idreclamacao in (v_r8, v_r9);
-    v_txt := (select string_agg(case when exists (select 1 from public.evidencias_para_apagar(1000) x
+    -- A regra de public.evidencias_para_apagar, só com os pedidos do teste (a
+    -- fila real pode ter mais de 1000 provas antes das do teste).
+    v_txt := (select string_agg(case when exists (select 1 from privado.evidencias_para_apagar(1000, array[v_p1, v_p2, v_p3]) x
                                                   join public.evidencia e on e.id = x.id
                                                   where e.idsolicitacao = t.sol)
                                      then 'sim' else 'não' end, ' / ' order by t.o)
@@ -2825,13 +2827,18 @@ begin
     update public.solicitacao_aluguel set encerrado_em = now() - interval '366 days' where idsolicitacao = v_p2;
     update public.reclamacao set encerrada_em = now() - interval '366 days' where idreclamacao = v_r8;
     v_txt := v_txt || ' | '
-             || (select string_agg(case when exists (select 1 from public.evidencias_para_apagar(1000) x
+             || (select string_agg(case when exists (select 1 from privado.evidencias_para_apagar(1000, array[v_p1, v_p2, v_p3]) x
                                                      join public.evidencia e on e.id = x.id
                                                      where e.idsolicitacao = t.sol)
                                         then 'sim' else 'não' end, ' / ' order by t.o)
                  from (values (1, v_p1), (2, v_p2), (3, v_p3)) as t(o, sol));
     r := r || array['servidor', 'Arquivos para apagar: sem reclamação / sem acordo / acordo cumprido (89, 91 e 91 dias | 91, 366 e 91 dias)',
                     'não / não / sim | sim / sim / sim', v_txt];
+    r := r || array['servidor', 'evidencias_para_apagar (service role) usa a mesma regra, para todos os pedidos', 'sim',
+                    case when (select p.prosrc from pg_proc p
+                               where p.oid = 'public.evidencias_para_apagar(integer)'::regprocedure)
+                              ~ 'privado\.evidencias_para_apagar\(\s*p_limite\s*,\s*null\s*\)'
+                         then 'sim' else 'não' end];
 
     -- ----------------------- aviso antes de apagar as provas (regra de 1 ano)
     -- q1: faltam 30 dias para os arquivos serem apagados; q2: faltam 31.

@@ -6,7 +6,9 @@
 --     também os avisos provas_serao_apagadas (30 dias antes de apagar os
 --     arquivos pela regra de 1 ano);
 --   * evidencias_para_apagar volta à versão de 20261221_evidencias.sql (sem
---     reclamação: 90 dias depois do fim do aluguel, para todos);
+--     reclamação: 90 dias depois do fim do aluguel, para todos), e sai a
+--     função interna dela (privado.evidencias_para_apagar com o filtro de
+--     pedidos);
 --   * privado.fn_users_cpf_aceite volta à versão de 20261218_guarda_exclusao.sql
 --     (cpf_hash de conta anonimizada não é limpo).
 -- Nenhuma linha de aluguel, reclamação, prova ou conta é alterada. Pode rodar
@@ -81,6 +83,9 @@ $$;
 
 revoke all on function public.evidencias_para_apagar(integer) from public, anon, authenticated;
 grant execute on function public.evidencias_para_apagar(integer) to service_role;
+
+-- A versão de 20261221 não usa a função interna com o filtro de pedidos.
+drop function if exists privado.evidencias_para_apagar(integer, integer[]);
 
 -- CPF: versão de 20261218_guarda_exclusao.sql.
 create or replace function privado.fn_users_cpf_aceite()

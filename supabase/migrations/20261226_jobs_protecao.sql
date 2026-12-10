@@ -79,7 +79,9 @@
 --     terminaram: 90 dias depois da última encerrada_em se todas terminaram em
 --     acordo_cumprido ou resolvida_no_mp; 365 dias se alguma terminou em
 --     sem_acordo ou acordo_descumprido (as partes recebem o aviso
---     provas_serao_apagadas 30 dias antes, por job_lembrar_prazos).
+--     provas_serao_apagadas 30 dias antes, por job_lembrar_prazos). A regra
+--     fica em privado.evidencias_para_apagar(limite, pedidos), que a pública
+--     chama com nulo (todos) e o script de teste com os próprios pedidos.
 --   * privado.fn_users_cpf_aceite (versão de 20261218_guarda_exclusao.sql)
 --     ganha um desvio: em conta anonimizada, cpf_hash pode ficar nulo quando
 --     quem grava é o job de guarda (alugapp.limpar_cpf_hash = 'on' na
@@ -829,11 +831,13 @@ grant execute on function public.job_lembrar_prazos() to service_role;
 -- -----------------------------------------------------------------------------
 -- 10. Guarda dos arquivos das provas
 -- -----------------------------------------------------------------------------
--- Mesma assinatura, retorno e permissões de 20261221_evidencias.sql. Os mais
--- antigos primeiro; até 1000 por chamada.
-create or replace function public.evidencias_para_apagar(p_limite integer)
+-- A regra fica numa função interna com o filtro de pedidos (como os jobs):
+-- public.evidencias_para_apagar passa nulo (todos); o script de teste passa só
+-- os próprios pedidos, para a conferência não depender de quantas provas
+-- reais estão na fila. Os mais antigos primeiro; até 1000 por chamada.
+create or replace function privado.evidencias_para_apagar(p_limite integer, p_somente integer[])
 returns table (id uuid, caminho text)
-language sql stable security definer
+language sql stable
 set search_path = ''
 as $$
   select e.id, e.caminho
@@ -850,6 +854,7 @@ as $$
   where e.registrado_em is not null
     and e.arquivo_apagado_em is null
     and s.encerrado_em is not null
+    and (p_somente is null or e.idsolicitacao = any (p_somente))
     and case
           when rc.total = 0 then s.encerrado_em < now() - interval '90 days'
           when rc.em_andamento > 0 then false
@@ -858,6 +863,16 @@ as $$
         end
   order by s.encerrado_em, e.registrado_em
   limit greatest(least(coalesce(p_limite, 100), 1000), 0);
+$$;
+revoke all on function privado.evidencias_para_apagar(integer, integer[]) from public, anon, authenticated, service_role;
+
+-- Mesma assinatura, retorno e permissões de 20261221_evidencias.sql.
+create or replace function public.evidencias_para_apagar(p_limite integer)
+returns table (id uuid, caminho text)
+language sql stable security definer
+set search_path = ''
+as $$
+  select x.id, x.caminho from privado.evidencias_para_apagar(p_limite, null) x;
 $$;
 
 revoke all on function public.evidencias_para_apagar(integer) from public, anon, authenticated;
