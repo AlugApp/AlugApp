@@ -2,7 +2,8 @@ import React from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import JanelaSobreposta from '../JanelaSobreposta';
 import DialogoHost from '../DialogoHost';
-import { confirmar } from '../../lib/dialogo';
+import { avisar, confirmar } from '../../lib/dialogo';
+import { tratarVoltar } from '../../lib/voltar';
 
 // Varredura do front-end (lote 2): as janelas montadas à mão nas páginas
 // passam a seguir o padrão dos modais novos.
@@ -79,5 +80,65 @@ describe('Janela sobre a tela', () => {
     // Sem a confirmação, a janela volta a tratar as teclas.
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(aoFechar).toHaveBeenCalledTimes(1);
+  });
+});
+
+// A11 da varredura do front-end (lote 3): botão voltar do Android e do navegador
+describe('Janelas e o botão voltar', () => {
+  test('[AUT-320] o voltar cancela a confirmação de cima, depois fecha a janela como o X; travada, a janela segura o voltar sem fechar', async () => {
+    const aoFechar = jest.fn();
+    const { rerender } = render(
+      <>
+        <JanelaSobreposta titulo="Registrar Devolução" aoFechar={aoFechar}>
+          <input aria-label="Foto" />
+        </JanelaSobreposta>
+        <DialogoHost />
+      </>,
+    );
+
+    let resposta!: Promise<boolean>;
+    act(() => {
+      resposta = confirmar({ titulo: 'Informar sem foto?', mensagem: 'A devolução segue sem foto.' });
+    });
+    // A confirmação abriu depois, mas fica por cima: o voltar é dela (como o Cancelar).
+    act(() => {
+      expect(tratarVoltar()).toBe(true);
+    });
+    await expect(resposta).resolves.toBe(false);
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(aoFechar).not.toHaveBeenCalled();
+
+    // O aviso também fecha com o voltar.
+    let fechouAviso = false;
+    act(() => {
+      void avisar({ titulo: 'Foto enviada', mensagem: 'Tudo certo.' }).then(() => { fechouAviso = true; });
+    });
+    act(() => {
+      tratarVoltar();
+    });
+    await act(async () => undefined);
+    expect(fechouAviso).toBe(true);
+    expect(aoFechar).not.toHaveBeenCalled();
+
+    // Sem confirmação: o voltar fecha a janela.
+    act(() => {
+      tratarVoltar();
+    });
+    expect(aoFechar).toHaveBeenCalledTimes(1);
+
+    // Ação em andamento: o voltar é segurado pela janela e nada fecha.
+    aoFechar.mockClear();
+    rerender(
+      <>
+        <JanelaSobreposta titulo="Registrar Devolução" aoFechar={aoFechar} podeFechar={false}>
+          <input aria-label="Foto" />
+        </JanelaSobreposta>
+        <DialogoHost />
+      </>,
+    );
+    act(() => {
+      expect(tratarVoltar()).toBe(true);
+    });
+    expect(aoFechar).not.toHaveBeenCalled();
   });
 });

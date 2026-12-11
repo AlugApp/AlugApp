@@ -3,6 +3,7 @@ import { Bell, Check, CheckCheck } from 'lucide-react';
 import { supabase } from '../lib/supabaseClient';
 import { useAuth } from '../contexts/AuthContext';
 import { useNavegacao } from '../contexts/NavegacaoContext';
+import { useTratarVoltar } from '../hooks/useTratarVoltar';
 import {
   contarNaoLidas,
   ehNotificacaoFinanceira,
@@ -27,6 +28,8 @@ export default function NotificacoesBell({ onGoToChat, onGoToPerfil, onGoToPagam
   const [carregando, setCarregando] = useState(false);
   const [marcandoTodas, setMarcandoTodas] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
+  // Botão voltar (Android e navegador) fecha a lista aberta, antes de sair da tela.
+  useTratarVoltar(() => setAberta(false), aberta);
 
   const carregarNotificacoes = useCallback(async () => {
     if (!profile?.id) {

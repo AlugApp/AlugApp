@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { X } from 'lucide-react';
+import { useTratarVoltar } from '../hooks/useTratarVoltar';
 
 const PERGUNTAS: { pergunta: string; resposta: string }[] = [
   {
@@ -37,6 +38,8 @@ const REGRAS = [
 /** Janela com perguntas sobre o aluguel, regras de uso e contato da equipe (issue #34). */
 export default function CentralAjuda({ onClose }: { onClose: () => void }) {
   const fechar = useRef<HTMLButtonElement>(null);
+  // Botão voltar (Android e navegador) fecha, como o Esc.
+  useTratarVoltar(() => onClose());
 
   useEffect(() => {
     fechar.current?.focus();

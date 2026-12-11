@@ -1,5 +1,5 @@
 import React from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 // Cada consulta ao banco vira uma "chamada" (tabela, operação, valores, filtros);
 // mockResponder decide a resposta. Os uploads do Storage ficam em mockUploads.
@@ -46,6 +46,8 @@ jest.mock('../../hooks/useTaxaAlugapp', () => ({ useTaxaAlugapp: () => ({ bps: 1
 jest.mock('../../components/Cabecalho', () => () => null);
 
 import EditarItem from '../EditarItem';
+import DialogoHost from '../../components/DialogoHost';
+import { registrarVoltar, tratarVoltar } from '../../lib/voltar';
 
 const ITEM = {
   iditem: 7, nome: 'Furadeira', descricao: 'Furadeira 800W', idcategoria: 1, estado: 'Usado',
@@ -162,5 +164,57 @@ describe('Fotos no Editar Anúncio (A5, A6)', () => {
     expect(botao).toBeDisabled();
     fireEvent.click(botao);
     await waitFor(() => expect(chamadas('item', 'update')).toHaveLength(2));
+  });
+});
+
+// A11 da varredura do front-end (lote 3): botão voltar do Android e do navegador
+describe('Botão voltar no Editar Anúncio (A11)', () => {
+  test('[AUT-323] sem alteração o voltar sai direto; com alteração não salva (ou foto pendente depois de salvar), pergunta; salvo, sai direto', async () => {
+    // Faz o papel do App: a tela anterior.
+    const saidas: string[] = [];
+    const pararTelaAnterior = registrarVoltar(() => saidas.push('tela anterior'), 'tela');
+    render(
+      <>
+        <EditarItem id={7} onGoBack={jest.fn()} />
+        <DialogoHost />
+      </>,
+    );
+    await screen.findByRole('button', { name: 'Remover foto 1' });
+
+    // Aberto e sem mudança: sai direto.
+    act(() => { tratarVoltar(); });
+    expect(saidas).toEqual(['tela anterior']);
+
+    // Título mudado: pergunta; "Continuar editando" fica.
+    fireEvent.change(screen.getByDisplayValue('Furadeira'), { target: { name: 'nome', value: 'Furadeira nova' } });
+    act(() => { tratarVoltar(); });
+    const pergunta = await screen.findByRole('alertdialog', { name: 'Sair sem salvar?' });
+    fireEvent.click(within(pergunta).getByRole('button', { name: 'Continuar editando' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(saidas).toHaveLength(1);
+
+    // Desfeita a mudança, sai direto de novo.
+    fireEvent.change(screen.getByDisplayValue('Furadeira nova'), { target: { name: 'nome', value: 'Furadeira' } });
+    act(() => { tratarVoltar(); });
+    expect(saidas).toHaveLength(2);
+
+    // Salvou os campos, mas a foto marcada não saiu: ainda há o que perder.
+    fireEvent.click(screen.getByRole('button', { name: 'Remover foto 1' }));
+    mockFalhaDelete = true;
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar Alterações' }));
+    await screen.findByText(/As alterações do anúncio foram salvas, mas a foto 1 não foi removida/);
+    act(() => { tratarVoltar(); });
+    fireEvent.click(within(await screen.findByRole('alertdialog', { name: 'Sair sem salvar?' })).getByRole('button', { name: 'Continuar editando' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(saidas).toHaveLength(2);
+
+    // Tudo salvo: o voltar sai direto.
+    mockFalhaDelete = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Tentar de novo' }));
+    await screen.findByText('Anúncio atualizado com sucesso!');
+    act(() => { tratarVoltar(); });
+    expect(saidas).toHaveLength(3);
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    pararTelaAnterior();
   });
 });

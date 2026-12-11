@@ -8,7 +8,10 @@ import type { UserProfile } from '../contexts/AuthContext';
  */
 export const VERSAO_TERMOS = '2026-12-v4';
 
-export const URL_TERMOS = 'https://alugapp.vercel.app/termos-de-uso.html';
+/** Endereço do AlugApp na web. */
+export const URL_SITE = 'https://alugapp.vercel.app';
+
+export const URL_TERMOS = `${URL_SITE}/termos-de-uso.html`;
 
 /**
  * Sem perfil quem decide é a tela de completar o perfil, não esta. Coluna

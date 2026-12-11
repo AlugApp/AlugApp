@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, CheckCircle, Info, XCircle } from 'lucide-react';
 import { ouvirDialogos, PedidoDialogo, responderDialogo, TomDialogo } from '../lib/dialogo';
+import { useTratarVoltar } from '../hooks/useTratarVoltar';
 
 const ESTILO: Record<TomDialogo, { icone: React.ReactNode; fundoIcone: string; botao: string }> = {
   padrao: {
@@ -32,6 +33,15 @@ export default function DialogoHost() {
   const atual = fila[0];
 
   useEffect(() => ouvirDialogos(setFila), []);
+
+  // O botão voltar (Android e navegador) responde como o Esc: Cancelar ou fechar o aviso.
+  useTratarVoltar(
+    () => {
+      if (atual) responderDialogo(atual.id, false);
+    },
+    Boolean(atual),
+    'dialogo',
+  );
 
   useEffect(() => {
     if (!atual) return;

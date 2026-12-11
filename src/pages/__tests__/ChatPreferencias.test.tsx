@@ -1,5 +1,5 @@
 import React from 'react';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 (Element.prototype as any).scrollIntoView = () => undefined;
 
@@ -58,6 +58,7 @@ jest.mock('../../components/Cabecalho', () => () => null);
 
 import Chat from '../Chat';
 import { confirmar } from '../../lib/dialogo';
+import { tratarVoltar } from '../../lib/voltar';
 
 // RF044 e RF045 — Menu da conversa (issue #199) e perfil público (issue #200)
 describe('Chat: menu da conversa (#199)', () => {
@@ -95,5 +96,33 @@ describe('Chat: menu da conversa (#199)', () => {
     fireEvent.click(within(perfil).getByRole('button', { name: 'Voltar' }));
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.getByText('Obrigado!')).toBeInTheDocument();
+  });
+
+  // A11 da varredura do front-end (lote 3): botão voltar do Android e do navegador
+  test('[AUT-321] o botão voltar fecha o perfil aberto na conversa, depois a conversa, e volta para a lista', async () => {
+    mockTabelas.conversa_preferencia = [];
+    render(<Chat onGoBack={jest.fn()} onGoToPerfil={jest.fn()} onGoToMyAnnouncements={jest.fn()} onOpenItem={jest.fn()} />);
+    fireEvent.click(await screen.findByText('Bruno Lima'));
+    await screen.findByText('Obrigado!');
+    fireEvent.click(screen.getByRole('button', { name: /^Ver perfil de Bruno Lima/ }));
+    await screen.findByRole('dialog', { name: 'Perfil de Bruno Lima' });
+
+    act(() => {
+      expect(tratarVoltar()).toBe(true);
+    });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByText('Obrigado!')).toBeInTheDocument();
+
+    act(() => {
+      expect(tratarVoltar()).toBe(true);
+    });
+    expect(screen.queryByText('Obrigado!')).toBeNull();
+    expect(screen.getByRole('heading', { name: 'Chat' })).toBeInTheDocument();
+    expect(screen.getByText('Bruno Lima')).toBeInTheDocument();
+
+    // Na lista, o Chat não segura o voltar: ele vai para a tela anterior do App.
+    act(() => {
+      expect(tratarVoltar()).toBe(false);
+    });
   });
 });

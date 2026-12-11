@@ -19,6 +19,8 @@ import { validarImagem } from "../lib/validacoes";
 import { MENSAGEM_CONTA_RESTRITA, MinhaRestricao, buscarMinhaRestricao } from "../lib/restricao";
 import { descreverFotos, enviarFotoAnuncio } from "../lib/anuncios";
 import FaixaContaRestrita from "../components/FaixaContaRestrita";
+import { confirmar } from "../lib/dialogo";
+import { useTratarVoltar } from "../hooks/useTratarVoltar";
 
 /**
  * Foto escolhida; `idfoto` quando já subiu, `falhou` quando o envio não deu
@@ -133,6 +135,26 @@ export default function AnunciarItem({ onGoBack, onAbrirAluguel }: AnunciarItemP
   const { semanalFinal, mensalFinal } = calcularPrecosPeriodo(diario, lerDesconto(descontoSemanal), lerDesconto(descontoMensal));
   // Anúncio novo vale por 1 ano a partir de hoje (#198); a indisponibilidade é conferida até lá.
   const [fimAnuncio] = useState(() => fimPadraoAnuncio());
+
+  // Algo já foi preenchido ou mudado no formulário (os valores de partida são os do useState acima).
+  const preenchido =
+    Object.values(formData).some((v) => v !== "") ||
+    outraCategoria !== "" || fotos.length > 0 || datasIndisponiveis.length > 0 || adicionaisSelecionados.length > 0 ||
+    descontoSemanal !== "10" || descontoMensal !== "20" || permiteParcelamento || maxParcelas !== 1 ||
+    valorReposicao !== "" || diariaAtrasoTocada || avisoAceito || video.tocado;
+  // Botão voltar (Android e navegador) com o formulário preenchido e o anúncio
+  // ainda não criado: pergunta antes de sair, para não perder o que foi digitado.
+  useTratarVoltar((continuar) => {
+    void confirmar({
+      titulo: "Sair sem publicar?",
+      mensagem: "O anúncio ainda não foi publicado. Se sair agora, o que você preencheu será perdido.",
+      textoConfirmar: "Sair sem publicar",
+      textoCancelar: "Continuar editando",
+      tom: "perigo",
+    }).then((sair) => {
+      if (sair) continuar();
+    });
+  }, preenchido && itemCriado == null && !concluido, "tela");
 
   const handleChange = (
     e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>

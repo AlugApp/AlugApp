@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle, CheckCircle, Download, PauseCircle, Scale } from 'lucide-react';
 import RegistroProvas from '../RegistroProvas';
-import { confirmar } from '../../lib/dialogo';
+import { avisar, confirmar } from '../../lib/dialogo';
+import { isNativeApp } from '../../lib/deepLink';
+import { URL_SITE } from '../../lib/termos';
 import { formatarValorCentavosBRL } from '../../lib/notificacoes';
 import {
   formatarPrazo,
@@ -95,6 +97,17 @@ function BotaoDossie({ idreclamacao }: { idreclamacao: number }) {
 
   const baixar = async () => {
     if (baixando) return;
+    // No app, o WebView do Capacitor não baixa o arquivo (o link de download não
+    // faz nada e nada avisa). Até o app salvar o PDF no aparelho, o caminho é o site.
+    if (isNativeApp()) {
+      await avisar({
+        titulo: 'Baixe o dossiê pelo navegador',
+        mensagem:
+          `No app, o dossiê ainda não pode ser baixado. Abra o AlugApp no navegador (${URL_SITE.replace(/^https?:\/\//, '')}), `
+          + 'entre na sua conta e baixe o dossiê por lá, no Chat, na conversa deste aluguel.',
+      });
+      return;
+    }
     setBaixando(true);
     setErro(null);
     const pdf = await baixarDossie(idreclamacao);

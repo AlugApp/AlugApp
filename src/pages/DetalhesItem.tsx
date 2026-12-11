@@ -17,6 +17,7 @@ import { CHAVE_NOVA_CONVERSA, NovaConversa } from "../lib/conversas";
 import { ArrowLeft, Star, MessageSquare, Package, ShoppingBag, ChevronLeft, ChevronRight, CheckCircle, XCircle, Calendar, Heart } from "lucide-react";
 import Cabecalho from "../components/Cabecalho";
 import BotaoFavorito from "../components/BotaoFavorito";
+import { useTratarVoltar } from "../hooks/useTratarVoltar";
 import { useFavoritos } from "../contexts/FavoritosContext";
 import { AreaFoto, areaDaFotoContida, fracoesDaPosicao } from "../lib/fotoContida";
 import { totalFavoritosItem } from "../lib/favoritos";
@@ -243,6 +244,14 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat, onOpenItem }: D
   // com o valor de reposição relido junto (o dono pode ter mudado o anúncio).
   const [previa, setPrevia] = useState<(PreviaContrato & { valorReposicao: number | string | null }) | null>(null);
   const [erroContrato, setErroContrato] = useState<string | null>(null);
+  // Botão voltar (Android e navegador) no "Solicitar Aluguel": como o "Cancelar"
+  // (ou o "Fechar", depois do pedido enviado); durante o envio, não fecha.
+  useTratarVoltar(() => {
+    if (sending) return;
+    setShowAluguel(false);
+    if (sendMsg?.type === "success") setAluguel({ inicio: "", fim: "", observacoes: "" });
+    setSendMsg(null);
+  }, showAluguel);
   const [tarifas, setTarifas] = useState<TarifaPagamentoConfig[]>([...TARIFAS_FALLBACK_PADRAO]);
 
   useEffect(() => {

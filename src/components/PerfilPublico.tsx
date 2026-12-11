@@ -6,6 +6,7 @@ import {
   AnuncioPublico, PerfilPublico as Perfil, carregarAnunciosAtivos, carregarPerfilPublico, membroDesdeTexto, tempoNoAlugApp,
 } from '../lib/perfilPublico';
 import { supabase } from '../lib/supabaseClient';
+import { useTratarVoltar } from '../hooks/useTratarVoltar';
 
 const fmtBRL = (v: number) => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(v);
 
@@ -59,6 +60,8 @@ export default function PerfilPublico({
   // Foco no "Voltar" ao abrir e Esc para fechar (a tela de trás pode recriar onFechar a cada render).
   const fecharRef = useRef(onFechar);
   fecharRef.current = onFechar;
+  // Botão voltar (Android e navegador) fecha o perfil e a pessoa continua onde estava.
+  useTratarVoltar(() => onFechar());
   useEffect(() => {
     voltarRef.current?.focus();
     const aoTeclar = (e: KeyboardEvent) => {

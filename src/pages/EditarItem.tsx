@@ -21,6 +21,8 @@ import {
 } from "../lib/anuncios";
 import { validarImagem } from "../lib/validacoes";
 import { ErroCarregar } from "../components/HistoricoPecas";
+import { confirmar } from "../lib/dialogo";
+import { useTratarVoltar } from "../hooks/useTratarVoltar";
 
 /**
  * Foto na tela. O X só marca `remover`: a foto sai do banco quando a pessoa
@@ -83,6 +85,8 @@ export default function EditarItem({ id, onGoBack }: EditarItemProps) {
   const [msg, setMsg] = useState<{ type: "success" | "error"; text: string; tentarFotos?: boolean } | null>(null);
   // Salvo com sucesso: o botão fica travado até voltar (M1).
   const [concluido, setConcluido] = useState(false);
+  // Formulário como estava ao abrir (ou no último salvar), para o voltar saber se há alteração.
+  const [retratoSalvo, setRetratoSalvo] = useState<string | null>(null);
   // Trava contra dois envios no mesmo instante (toque duplo, Enter repetido).
   const enviandoRef = useRef(false);
   // Mensagem no topo: rola até ela, senão quem está no fim do formulário não vê (M2).
@@ -131,6 +135,7 @@ export default function EditarItem({ id, onGoBack }: EditarItemProps) {
       setLoading(true);
       setErroCarregar(false);
       setNaoEncontrado(false);
+      setRetratoSalvo(null);
       const { data: cats, error: erroCategorias } = await supabase.from("categoria").select("*");
 
       // maybeSingle: anúncio inexistente volta sem erro (data null); erro é só falha de verdade.
@@ -210,6 +215,30 @@ export default function EditarItem({ id, onGoBack }: EditarItemProps) {
   const fimAnuncio = ultimoDiaAnuncio(expiraEm) ?? fimPadraoAnuncio();
   const expirado = anuncioExpirado(expiraEm);
   const { semanalFinal, mensalFinal } = calcularPrecosPeriodo(diario, lerDesconto(descontoSemanal), lerDesconto(descontoMensal));
+
+  // O formulário como está na tela: comparado com o retrato salvo, diz se há alteração.
+  const retrato = JSON.stringify([
+    formData, outraCategoria, adicionaisSelecionados, datasIndisponiveis, descontoSemanal, descontoMensal,
+    permiteParcelamento, maxParcelas, valorReposicao, diariaAtrasoTocada ? diariaAtraso : null, avisoAceito, video.marcado,
+    fotos.map((f) => (f.kind === "existing" ? `${f.id}${f.remover ? "-" : ""}` : "nova")),
+  ]);
+  const aberto = !loading && !erroCarregar && !naoEncontrado;
+  if (aberto && retratoSalvo === null) setRetratoSalvo(retrato);
+  // Foto nova que não subiu ou marcada que não saiu (mesmo depois de salvar os campos).
+  const fotosPendentes = fotos.some((f) => (f.kind === "new" && !f.remover) || (f.kind === "existing" && f.remover));
+  const alterado = aberto && retratoSalvo !== null && !concluido && (retrato !== retratoSalvo || fotosPendentes);
+  // Botão voltar (Android e navegador) com alteração não salva: pergunta antes de sair.
+  useTratarVoltar((continuar) => {
+    void confirmar({
+      titulo: "Sair sem salvar?",
+      mensagem: "As alterações deste anúncio ainda não foram salvas. Se sair agora, elas serão perdidas.",
+      textoConfirmar: "Sair sem salvar",
+      textoCancelar: "Continuar editando",
+      tom: "perigo",
+    }).then((sair) => {
+      if (sair) continuar();
+    });
+  }, alterado, "tela");
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
     const { name, value } = e.target;
@@ -452,6 +481,8 @@ export default function EditarItem({ id, onGoBack }: EditarItemProps) {
     }
 
     await salvarFotos(fotos);
+    // Os campos foram salvos: o que está na tela passa a ser o retrato salvo.
+    setRetratoSalvo(null);
     setSaving(false);
     enviandoRef.current = false;
   };

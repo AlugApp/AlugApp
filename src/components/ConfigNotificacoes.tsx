@@ -5,6 +5,7 @@ import {
 import type { LucideIcon } from 'lucide-react';
 import Cabecalho from './Cabecalho';
 import { usePreferenciasNotificacao } from '../contexts/PreferenciasNotificacaoContext';
+import { useTratarVoltar } from '../hooks/useTratarVoltar';
 import {
   CATEGORIAS_NOTIFICACAO, CategoriaNotificacao, PREFERENCIAS_PADRAO, PermissaoNavegador,
   desligarNavegador, ligarNavegador, navegadorLigado, permissaoNavegador,
@@ -73,6 +74,8 @@ export default function ConfigNotificacoes({ onFechar }: { onFechar: () => void 
   const voltarRef = useRef<HTMLButtonElement>(null);
   const fecharRef = useRef(onFechar);
   fecharRef.current = onFechar;
+  // Botão voltar (Android e navegador) volta ao Perfil, como o "Voltar" do topo.
+  useTratarVoltar(() => onFechar());
   useEffect(() => {
     voltarRef.current?.focus();
     const aoTeclar = (e: KeyboardEvent) => {

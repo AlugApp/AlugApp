@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Flag, X } from 'lucide-react';
+import { useTratarVoltar } from '../hooks/useTratarVoltar';
 import {
   LIMITE_DETALHE_DENUNCIA,
   MOTIVOS_DENUNCIA,
@@ -37,6 +38,10 @@ function PainelDenuncia({ idavaliacao, onFechar }: { idavaliacao: number; onFech
   onFecharRef.current = onFechar;
   const enviandoRef = useRef(enviando);
   enviandoRef.current = enviando;
+  // Botão voltar (Android e navegador): como o Esc, fecha fora do envio.
+  useTratarVoltar(() => {
+    if (!enviando) onFechar();
+  });
 
   // Foco para dentro ao abrir, Esc fecha (fora do envio), Tab não sai do
   // modal e, ao fechar, o foco volta para quem abriu.

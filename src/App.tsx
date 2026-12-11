@@ -38,6 +38,10 @@ import { FavoritosProvider } from './contexts/FavoritosContext';
 import { avisar } from './lib/dialogo';
 import { ErroCarregar } from './components/HistoricoPecas';
 import { LogOut } from 'lucide-react';
+import {
+  empilharTela, iniciarVoltar, lerPilha, OpcoesPilha, sincronizarHistorico, TelaPilha, voltarPilha,
+} from './lib/voltar';
+import { useTratarVoltar } from './hooks/useTratarVoltar';
 
 // ─── Tipos ────────────────────────────────────────────────────────────────────
 
@@ -239,6 +243,29 @@ const ErroAbrirConta: React.FC<{
 // ─── Conteúdo principal ───────────────────────────────────────────────────────
 
 const VALID_MODES: AppMode[] = ['home', 'announce', 'details', 'perfil', 'editar-perfil', 'my-announcements', 'edit-item', 'dashboard', 'chat', 'admin', 'historico', 'pagamentos', 'favoritos'];
+
+// ─── Pilha de telas (botão voltar, A11) ───────────────────────────────────────
+
+/** Tela aberta; `item` é o anúncio do detalhe ou da edição. */
+type Tela = TelaPilha<AppMode>;
+
+const INICIO: Tela = { modo: 'home' };
+// O detalhe do anúncio é aberto de várias telas e o voltar leva de volta à de origem.
+const OPCOES_PILHA: OpcoesPilha<AppMode> = { raiz: 'home', folhas: ['details'] };
+
+/** Pilha guardada na aba: recarregar a página não perde a tela nem o caminho do voltar. */
+function pilhaInicial(): Tela[] {
+  try {
+    const salva = sessionStorage.getItem('app_pilha');
+    if (salva) return lerPilha(JSON.parse(salva), VALID_MODES, OPCOES_PILHA);
+  } catch {
+    /* guardada ilegível: segue com a tela salva */
+  }
+  // Aba aberta antes da pilha existir: só a tela e o anúncio guardados.
+  const modo = sessionStorage.getItem('app_mode');
+  const item = Number(sessionStorage.getItem('app_item_id'));
+  return lerPilha([{ modo, ...(item > 0 ? { item } : {}) }], VALID_MODES, OPCOES_PILHA);
+}
 
 const AppContent: React.FC = () => {
   const { session, loading, erroPerfil, signOut, profile, isAdmin, refreshProfile } = useAuth();
@@ -497,31 +524,43 @@ const AppContent: React.FC = () => {
       supabase.removeChannel(convChannel);
     };
   }, [profile?.id, temSessao, notificar]);
-  const [mode, setMode] = useState<AppMode>(() => {
-    const saved = sessionStorage.getItem('app_mode') as AppMode | null;
-    return saved && VALID_MODES.includes(saved) ? saved : 'home';
-  });
-  const [prevMode, setPrevMode] = useState<AppMode>('home');
+  // Telas abertas, do Início até a atual (topo): o botão voltar anda por ela.
+  const [pilha, setPilha] = useState<Tela[]>(pilhaInicial);
+  // Cópia imediata: dois toques seguidos no voltar, antes de a tela renderizar, veem a pilha certa.
+  const pilhaRef = useRef(pilha);
+  const mudarPilha = useCallback((proxima: (atual: Tela[]) => Tela[]) => {
+    const nova = proxima(pilhaRef.current);
+    if (nova === pilhaRef.current) return;
+    pilhaRef.current = nova;
+    setPilha(nova);
+  }, []);
+  const navegar = useCallback(
+    (destino: Tela) => mudarPilha((atual) => empilharTela(atual, destino, OPCOES_PILHA)),
+    [mudarPilha]
+  );
+  const navigate = useCallback((newMode: AppMode) => navegar({ modo: newMode }), [navegar]);
+  const telaAtual = pilha[pilha.length - 1];
+  const mode = telaAtual.modo;
+  const selectedItemId = telaAtual.item ?? null;
+
+  useEffect(() => {
+    sessionStorage.setItem('app_pilha', JSON.stringify(pilha));
+    sessionStorage.setItem('app_mode', pilha[pilha.length - 1].modo);
+  }, [pilha]);
+
+  // Sem conta aberta (saiu, a sessão acabou ou outra pessoa vai entrar), a pilha
+  // volta ao Início: quem entrar começa do Início, e o voltar não leva a uma
+  // tela da conta anterior.
+  useEffect(() => {
+    if (!loading && !temSessao) mudarPilha((atual) => empilharTela(atual, INICIO, OPCOES_PILHA));
+  }, [loading, temSessao, mudarPilha]);
+
   // Favoritos abre pelo Perfil ou pelo Início; o voltar devolve para onde a pessoa estava.
   const [origemFavoritos, setOrigemFavoritos] = useState<'home' | 'perfil'>(
     () => (sessionStorage.getItem('fav_origem') === 'home' ? 'home' : 'perfil')
   );
-  const [selectedItemId, setSelectedItemId] = useState<number | null>(() => {
-    const saved = sessionStorage.getItem('app_item_id');
-    return saved ? Number(saved) : null;
-  });
 
-  const navigate = (newMode: AppMode) => {
-    sessionStorage.setItem('app_mode', newMode);
-    setMode(newMode);
-  };
-
-  const goToDetails = (id: number) => {
-    setPrevMode(mode);
-    sessionStorage.setItem('app_item_id', String(id));
-    setSelectedItemId(id);
-    navigate('details');
-  };
+  const goToDetails = (id: number) => navegar({ modo: 'details', item: id });
 
   // Incrementado no retorno do Mercado Pago para recarregar o Chat (eventos Realtime
   // perdidos com o app em segundo plano não são reenviados).
@@ -550,8 +589,7 @@ const AppContent: React.FC = () => {
       // Volta do checkout do Mercado Pago (navegador do sistema → app).
       // O status real chega pelo webhook/Realtime; aqui só levamos o usuário ao Chat.
       onPagamentoRetorno: () => {
-        sessionStorage.setItem('app_mode', 'chat');
-        setMode('chat');
+        navigate('chat');
         setChatReloadKey((k) => k + 1); // remonta o Chat e recarrega do banco
         showToast(
           'Pagamento em processamento',
@@ -564,7 +602,40 @@ const AppContent: React.FC = () => {
       subscription.unsubscribe();
       stopDeepLinks();
     };
-  }, []);
+  }, [navigate, showToast]);
+
+  // A conta aparece na tela (não o login, o código das duas etapas ou os Termos):
+  // só então o voltar anda pelas telas. Atualizado a cada render (ver o fim do componente).
+  const contaAbertaRef = useRef(false);
+
+  // Botão voltar do Android e do navegador (A11): janelas e estados de tela
+  // registram o que fazem (useTratarVoltar); aqui fica a tela anterior.
+  useEffect(
+    () =>
+      iniciarVoltar({
+        voltarTela: () => {
+          if (!contaAbertaRef.current || pilhaRef.current.length <= 1) return false;
+          mudarPilha(voltarPilha);
+          return true;
+        },
+        profundidade: () => (contaAbertaRef.current ? pilhaRef.current.length - 1 : 0),
+      }),
+    [mudarPilha]
+  );
+  // Tela nova (ou a conta que acabou de abrir) ganha a sua entrada no histórico do navegador.
+  useEffect(() => {
+    sincronizarHistorico();
+  });
+
+  // Cadastro aberto pelo Login e "Esqueci a senha": o voltar leva ao Login, como o
+  // botão da própria tela. O Cadastro aberto direto pela landing page (/?cadastro)
+  // deixa o navegador voltar para ela.
+  const [cadastroPeloLogin, setCadastroPeloLogin] = useState(false);
+  useTratarVoltar(
+    () => setAuthMode('login'),
+    !loading && !temSessao && ((authMode === 'register' && cadastroPeloLogin) || authMode === 'forgot-password'),
+    'tela'
+  );
 
   // Verifica se a conta exige o código (AAL2). O nível vem da sessão guardada,
   // sem rede; o autenticador e o desafio ficam na tela do código, onde uma
@@ -606,6 +677,10 @@ const AppContent: React.FC = () => {
       <div className="w-10 h-10 border-4 border-blue-700 border-t-transparent rounded-full animate-spin" />
     </div>
   );
+
+  // Carregando, login, duas etapas, Termos...: o voltar não anda pelas telas da
+  // conta. Só o return do fim, com a conta na tela, liga de novo.
+  contaAbertaRef.current = false;
 
   // ── Loading ──
   if (loading) {
@@ -676,7 +751,10 @@ const AppContent: React.FC = () => {
     }
     return (
       <Login
-        onGoToRegister={() => setAuthMode('register')}
+        onGoToRegister={() => {
+          setCadastroPeloLogin(true);
+          setAuthMode('register');
+        }}
         onForgotPassword={() => setAuthMode('forgot-password')}
         onLoginSuccess={() => {}}
       />
@@ -688,12 +766,12 @@ const AppContent: React.FC = () => {
       return (
         <ItemDetalhes
           id={selectedItemId}
-          onGoBack={() => navigate(prevMode)}
+          // A tela de onde o anúncio foi aberto (a de baixo na pilha), como o botão voltar.
+          onGoBack={() => mudarPilha(voltarPilha)}
           onGoToChat={() => navigate('chat')}
           onOpenItem={(outro) => {
             // Outro anúncio do mesmo anunciante (#200): o voltar continua indo para a tela de origem.
-            sessionStorage.setItem('app_item_id', String(outro));
-            setSelectedItemId(outro);
+            navegar({ modo: 'details', item: outro });
             window.scrollTo({ top: 0 });
           }}
         />
@@ -781,7 +859,7 @@ const AppContent: React.FC = () => {
           onGoToPerfil={() => navigate('perfil')}
           onGoToAnnounce={() => navigate('announce')}
           onOpenItem={(id) => goToDetails(id)}
-          onEditItem={(id) => { sessionStorage.setItem('app_item_id', String(id)); setSelectedItemId(id); navigate('edit-item'); }}
+          onEditItem={(id) => navegar({ modo: 'edit-item', item: id })}
         />
       );
     }
@@ -863,6 +941,7 @@ const AppContent: React.FC = () => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  contaAbertaRef.current = true;
   return (
     <NavegacaoProvider value={{ irParaInicio, irParaFavoritos }}>
       <FavoritosProvider idusuario={profile?.id ?? null}>

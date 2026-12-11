@@ -37,14 +37,24 @@ jest.mock('../../lib/reclamacoes', () => ({
   buscarProvasSemReclamacao: jest.fn(),
 }));
 jest.mock('../../lib/dossie', () => ({ baixarDossie: jest.fn() }));
-// Guarda o texto de cada confirmação (o resetMocks do CRA apaga jest.fn entre os testes).
+// Guarda o texto de cada confirmação e aviso (o resetMocks do CRA apaga jest.fn entre os testes).
 const mockDialogos: string[] = [];
+const mockAvisos: { titulo?: string; mensagem: string }[] = [];
 jest.mock('../../lib/dialogo', () => ({
   confirmar: (o: { mensagem: string }) => {
     mockDialogos.push(o.mensagem);
     return Promise.resolve(true);
   },
-  avisar: () => Promise.resolve(),
+  avisar: (o: any) => {
+    mockAvisos.push(typeof o === 'string' ? { mensagem: o } : o);
+    return Promise.resolve();
+  },
+}));
+// No app Android (A15) ou no navegador (o padrão dos testes).
+let mockNoApp = false;
+jest.mock('../../lib/deepLink', () => ({
+  ...jest.requireActual('../../lib/deepLink'),
+  isNativeApp: () => mockNoApp,
 }));
 jest.mock('../RegistroProvas', () => () => null);
 jest.mock('../../lib/supabaseClient', () => ({ supabase: {} }));
@@ -397,6 +407,27 @@ describe('Cartão da reclamação no Chat (RF051)', () => {
 
     mostrar(null, r);
     expect(botao('Baixar dossiê')).toBeNull();
+  });
+
+  // A15 da varredura do front-end (lote 3): o WebView do app não baixa o arquivo
+  test('[AUT-324] no app, "Baixar dossiê" não tenta baixar: avisa que, por enquanto, o dossiê sai pelo site', async () => {
+    mockNoApp = true;
+    mockAvisos.length = 0;
+    try {
+      const r = reclamacao({ status: 'sem_acordo', encerrada_em: '2027-01-16T10:00:00-03:00' });
+      mostrar('locatario', r, [proposta({ resposta: 'recusada' })]);
+      fireEvent.click(botao('Baixar dossiê')!);
+      await waitFor(() => expect(mockAvisos).toHaveLength(1));
+      expect(mockAvisos[0].titulo).toBe('Baixe o dossiê pelo navegador');
+      expect(mockAvisos[0].mensagem).toBe(
+        'No app, o dossiê ainda não pode ser baixado. Abra o AlugApp no navegador (alugapp.vercel.app), '
+        + 'entre na sua conta e baixe o dossiê por lá, no Chat, na conversa deste aluguel.'
+      );
+      expect(baixarDossie).not.toHaveBeenCalled();
+      expect(botao('Baixar dossiê')).toBeEnabled();
+    } finally {
+      mockNoApp = false;
+    }
   });
 
   test('[AUT-223] reclamação pausada mostra "Pausada: há uma disputa no Mercado Pago" e nenhuma ação', () => {

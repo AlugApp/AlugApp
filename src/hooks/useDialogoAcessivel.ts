@@ -1,4 +1,5 @@
 import { RefObject, useEffect, useRef } from 'react';
+import { registrarVoltar } from '../lib/voltar';
 
 const FOCAVEIS = 'button, input, a[href], textarea, select, video[controls], [tabindex]:not([tabindex="-1"])';
 const JANELA_MODAL = '[aria-modal="true"]';
@@ -40,7 +41,9 @@ function prenderTab(e: KeyboardEvent, janela: Element) {
  * Janela sobre a tela (o mesmo comportamento do ModalContrato): ao abrir, o
  * foco vai para dentro (focoInicial ou o primeiro controle); Esc fecha
  * quando podeFechar; Tab não sai da janela; ao fechar, o foco volta para
- * quem abriu. Com ativo = false (outra janela por cima), nada disso vale.
+ * quem abriu. O botão voltar (Android e navegador) faz o mesmo que o Esc:
+ * fecha quando podeFechar e, travada, não faz nada (lib/voltar.ts).
+ * Com ativo = false (outra janela por cima), nada disso vale.
  * Tecla dada dentro de outra janela modal (a confirmação do DialogoHost
  * aberta sobre esta) fica com ela: Esc é dela, e o Tab roda dentro dela em
  * vez de trazer o foco para esta janela, atrás.
@@ -88,8 +91,12 @@ export function useDialogoAcessivel(
       if (atual) prenderTab(e, atual);
     };
     document.addEventListener('keydown', aoTeclar);
+    const pararVoltar = registrarVoltar(() => {
+      if (podeFecharRef.current) aoFecharRef.current();
+    }, 'janela');
     return () => {
       document.removeEventListener('keydown', aoTeclar);
+      pararVoltar();
       if (origem && origem.isConnected) origem.focus();
     };
   }, [ativo, painelRef, focoInicialRef]);

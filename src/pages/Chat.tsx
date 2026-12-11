@@ -102,6 +102,7 @@ import {
 } from '../lib/conversaPreferencia';
 import Cabecalho from '../components/Cabecalho';
 import PerfilPublico from '../components/PerfilPublico';
+import { useTratarVoltar } from '../hooks/useTratarVoltar';
 import SeloReputacao from '../components/SeloReputacao';
 import { tituloSobre } from '../lib/reputacao';
 import { LIMITES_TEXTO } from '../lib/limites';
@@ -747,6 +748,16 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
   }, [profile?.id]);
 
   useEffect(() => { loadModeracao(); }, [loadModeracao]);
+
+  // Botão voltar (Android e navegador), como o "Voltar" do topo: o canal de
+  // moderação e a conversa aberta voltam para a lista de conversas.
+  useTratarVoltar(() => {
+    setCanalModeracao(null);
+    loadModeracao();
+  }, canalModeracao !== null, 'tela');
+  useTratarVoltar(() => setSelectedConversa(null), selectedConversa !== null && canalModeracao === null, 'tela');
+  // O menu da conversa fecha antes da conversa.
+  useTratarVoltar(() => setMenuConversa(false), menuConversa && selectedConversa !== null);
 
   // Abre o Canal Direto de Moderação iniciado pelo administrador (painel Admin → "Conversar").
   // Não cria solicitação de aluguel: as mensagens ficam em mensagem_moderacao (issue #96).

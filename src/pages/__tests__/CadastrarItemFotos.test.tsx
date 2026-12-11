@@ -1,5 +1,5 @@
 import React from 'react';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 // Cada consulta ao banco vira uma "chamada" (tabela, operação, valores, filtros);
 // mockResponder decide a resposta. Os uploads do Storage ficam em mockUploads.
@@ -50,6 +50,8 @@ jest.mock('../../hooks/useTaxaAlugapp', () => ({ useTaxaAlugapp: () => ({ bps: 1
 jest.mock('../../components/Cabecalho', () => () => null);
 
 import CadastrarItem from '../CadastrarItem';
+import DialogoHost from '../../components/DialogoHost';
+import { registrarVoltar, tratarVoltar } from '../../lib/voltar';
 import { AVISO_SEM_CAUCAO } from '../../components/FormAnuncio';
 
 const chamadas = (tabela: string, op: string) => mockChamadas.filter((c) => c.tabela === tabela && c.op === op);
@@ -193,5 +195,48 @@ describe('Criar Anúncio travado da publicação em diante', () => {
     expect(chamadas('item', 'insert')[0].valores[0]).toEqual(expect.objectContaining({ nome: 'Furadeira 800W', valor_reposicao: 2000 }));
     expect(mockUploads).toHaveLength(2);
     expect(chamadas('fotoitem', 'insert')).toHaveLength(1);
+  });
+});
+
+// A11 da varredura do front-end (lote 3): botão voltar do Android e do navegador
+describe('Botão voltar no Criar Anúncio (A11)', () => {
+  test('[AUT-322] com o formulário em branco o voltar sai direto; preenchido, pergunta, e "Continuar editando" (ou o voltar de novo) mantém o que foi digitado', async () => {
+    // Faz o papel do App: a tela anterior.
+    const saidas: string[] = [];
+    const pararTelaAnterior = registrarVoltar(() => saidas.push('tela anterior'), 'tela');
+    const { container } = render(
+      <>
+        <CadastrarItem onGoBack={jest.fn()} />
+        <DialogoHost />
+      </>,
+    );
+    await screen.findByRole('option', { name: 'Ferramentas' });
+
+    act(() => { tratarVoltar(); });
+    expect(saidas).toEqual(['tela anterior']);
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+
+    const nome = container.querySelector('[name="nome"]') as HTMLInputElement;
+    fireEvent.change(nome, { target: { name: 'nome', value: 'Furadeira 800W' } });
+    act(() => { tratarVoltar(); });
+    const pergunta = await screen.findByRole('alertdialog', { name: 'Sair sem publicar?' });
+    expect(pergunta).toHaveTextContent('Se sair agora, o que você preencheu será perdido.');
+    fireEvent.click(within(pergunta).getByRole('button', { name: 'Continuar editando' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(saidas).toHaveLength(1);
+    expect(nome).toHaveValue('Furadeira 800W');
+
+    // O voltar com a pergunta aberta é o "Continuar editando".
+    act(() => { tratarVoltar(); });
+    await screen.findByRole('alertdialog', { name: 'Sair sem publicar?' });
+    act(() => { tratarVoltar(); });
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(saidas).toHaveLength(1);
+
+    // "Sair sem publicar" segue para a tela anterior.
+    act(() => { tratarVoltar(); });
+    fireEvent.click(await screen.findByRole('button', { name: 'Sair sem publicar' }));
+    await waitFor(() => expect(saidas).toEqual(['tela anterior', 'tela anterior']));
+    pararTelaAnterior();
   });
 });

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { FileText, X } from 'lucide-react';
+import { useTratarVoltar } from '../hooks/useTratarVoltar';
 
 /**
  * Contrato do aluguel (RF049). Modo "aceitar": a pessoa lê, marca a caixa e
@@ -42,6 +43,10 @@ export default function ModalContrato({
   onFecharRef.current = onFechar;
   const enviandoRef = useRef(enviando);
   enviandoRef.current = enviando;
+  // Botão voltar (Android e navegador): como o Esc, fecha fora do envio.
+  useTratarVoltar(() => {
+    if (!enviando) onFechar();
+  });
 
   // Foco para dentro ao abrir, Esc fecha (fora do envio), Tab não sai do
   // modal e, ao fechar, o foco volta para quem abriu.
