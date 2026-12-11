@@ -34,6 +34,8 @@ import { STATUS_ALUGUEL_CONFIG } from '../lib/aluguel';
 import { avisar, confirmar } from '../lib/dialogo';
 import Cabecalho from '../components/Cabecalho';
 import AdminReclamacoes from '../components/AdminReclamacoes';
+import JanelaSobreposta from '../components/JanelaSobreposta';
+import { ErroCarregar } from '../components/HistoricoPecas';
 import {
   Shield,
   ShieldAlert,
@@ -138,6 +140,53 @@ interface ReviewRecord {
 const fmtBRL = (v: number) =>
   new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(v);
 
+/**
+ * Leituras do painel que podem falhar sozinhas. Cada uma avisa na sua seção,
+ * em vez de virar uma lista vazia ("nenhum log", "nenhuma tarifa") em silêncio.
+ * Usuários e anúncios não estão aqui: são a base de todas as abas (ver erroBase).
+ */
+type SecaoLeitura =
+  | 'fotos'
+  | 'alugueis'
+  | 'transacoes'
+  | 'avaliacoes'
+  | 'logs'
+  | 'tarifas'
+  | 'categorias'
+  | 'admins'
+  | 'alertas';
+
+/** Aviso de leitura que falhou numa parte da aba, com "Tentar de novo". */
+function AvisoSecao({ texto, onTentar }: { texto: string; onTentar: () => void }) {
+  return (
+    <div
+      role="alert"
+      className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl px-3 py-2 flex flex-wrap items-center justify-between gap-2"
+    >
+      <span className="flex items-center gap-1.5">
+        <AlertTriangle size={13} className="flex-shrink-0" aria-hidden="true" />
+        {texto}
+      </span>
+      <button type="button" onClick={onTentar} className="font-semibold underline hover:text-red-900">
+        Tentar de novo
+      </button>
+    </div>
+  );
+}
+
+/** Erro de uma ação dentro da janela, junto dos botões (sempre à vista). */
+function ErroJanela({ id, texto }: { id: string; texto: string }) {
+  return (
+    <p
+      id={id}
+      role="alert"
+      className="mb-3 text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl px-3 py-2 text-center"
+    >
+      {texto}
+    </p>
+  );
+}
+
 export default function Admin({
   onGoBack,
   onGoToChatWithUser,
@@ -157,6 +206,10 @@ export default function Admin({
   const [denunciasAbertas, setDenunciasAbertas] = useState<DenunciaAvaliacao[]>([]);
   // A leitura das denúncias falhou: avisa em vez de mostrar "Só denunciadas (0)".
   const [erroDenuncias, setErroDenuncias] = useState(false);
+  // Usuários ou anúncios não carregaram: nenhuma aba é confiável, a tela mostra o erro.
+  const [erroBase, setErroBase] = useState(false);
+  // Outras leituras que falharam na última carga (cada seção avisa a sua).
+  const [errosLeitura, setErrosLeitura] = useState<Set<SecaoLeitura>>(new Set());
   const [auditLogsList, setAuditLogsList] = useState<AdminAuditLog[]>([]);
   const [mpAlertas, setMpAlertas] = useState<any[]>([]);
   const [tarifasPagamento, setTarifasPagamento] = useState<TarifaPagamentoAdmin[]>([]);
@@ -187,12 +240,15 @@ export default function Admin({
     desconto: 0,
   });
   const [savingPrices, setSavingPrices] = useState(false);
+  // Erro da validação ou do servidor: fica na janela, com os valores digitados.
   const [erroPrecos, setErroPrecos] = useState<string | null>(null);
   const [deletingItemId, setDeletingItemId] = useState<number | null>(null);
   const [deletingItemName, setDeletingItemName] = useState('');
+  const [erroExcluirAnuncio, setErroExcluirAnuncio] = useState<string | null>(null);
 
   // Modal de Exclusão de Conta de Usuário
   const [deletingUserTarget, setDeletingUserTarget] = useState<UserItem | null>(null);
+  const [erroExcluirConta, setErroExcluirConta] = useState<string | null>(null);
 
   // Modal "Remover restrição" (RF052): sempre com motivo. O erro fica no
   // modal, com o motivo digitado, até tentar de novo ou cancelar.
@@ -218,6 +274,11 @@ export default function Admin({
     [adminEmails]
   );
 
+  // Sem a lista de admins do servidor não dá para saber quem é admin: banir,
+  // excluir conta e mudar o papel ficam fora até a lista carregar (senão um
+  // admin apareceria como usuário comum, com "Banir" e lixeira).
+  const adminsConfirmados = !errosLeitura.has('admins');
+
   // Modal de decisão sobre avaliação: "Remover" (com ou sem denúncia) e
   // "Manter" (só com denúncia aberta). Com denúncia, pede o motivo.
   const [reviewAction, setReviewAction] = useState<{
@@ -237,6 +298,7 @@ export default function Admin({
   // e limpar aqui apagava o aviso de sucesso ou de erro antes de aparecer.
   const loadData = useCallback(async () => {
     setLoading(true);
+    const erros = new Set<SecaoLeitura>();
 
     try {
       // 1. Carrega Usuários
@@ -256,10 +318,11 @@ export default function Admin({
       if (itemsErr) throw itemsErr;
 
       const itemIds = (itemsData || []).map((i: any) => i.iditem);
-      const { data: fotosData } = await supabase
+      const { data: fotosData, error: fotosErr } = await supabase
         .from('fotoitem')
         .select('iditem, url_foto, ordem_exibicao')
         .in('iditem', itemIds);
+      if (fotosErr) erros.add('fotos');
 
       const fotoMap = new Map<number, string>();
       (fotosData || []).forEach((f: any) => {
@@ -317,15 +380,17 @@ export default function Admin({
       });
 
       // 3. Carrega Aluguéis em Transação (solicitacao_aluguel + transacao_aluguel)
-      const { data: solData } = await supabase
+      const { data: solData, error: solErr } = await supabase
         .from('solicitacao_aluguel')
         .select('*')
         .order('idsolicitacao', { ascending: false });
+      if (solErr) erros.add('alugueis');
 
-      const { data: transData } = await supabase
+      const { data: transData, error: transErr } = await supabase
         .from('transacao_aluguel')
         .select('*')
         .order('idtransacao', { ascending: false });
+      if (transErr) erros.add('transacoes');
 
       const transBySolId = new Map<number, any>();
       (transData || []).forEach((t: any) => {
@@ -361,10 +426,11 @@ export default function Admin({
       });
 
       // 4. Carrega Avaliações
-      const { data: avData } = await supabase
+      const { data: avData, error: avErr } = await supabase
         .from('avaliacao')
         .select('*')
         .order('idavaliacao', { ascending: false });
+      if (avErr) erros.add('avaliacoes');
 
       const formattedReviews: ReviewRecord[] = (avData || []).map((a: any) => {
         const avaliador = userById.get(a.idavaliador);
@@ -391,18 +457,25 @@ export default function Admin({
         listarDenunciasAbertas(),
       ]);
 
+      if (adminsServer === null) erros.add('admins');
+      if (logsServer === null) erros.add('logs');
+      if (tarifasServer === null) erros.add('tarifas');
+      if (categoriasServer === null) erros.add('categorias');
+
       setUsersList(formattedUsers);
-      setAdminEmails(new Set(adminsServer));
+      // Sem a lista nova, fica a anterior (se houver); as ações que dependem
+      // dela ficam fora enquanto errosLeitura tiver 'admins'.
+      if (adminsServer !== null) setAdminEmails(new Set(adminsServer));
       setItemsList(formattedItems);
       setRentalsList(formattedRentals);
       setReviewsList(formattedReviews);
       setDenunciasAbertas(denunciasServer ?? []);
       setErroDenuncias(denunciasServer === null);
-      setAuditLogsList(logsServer);
-      setTarifasPagamento(tarifasServer);
-      setCategoriasVideo(categoriasServer);
+      setAuditLogsList(logsServer ?? []);
+      setTarifasPagamento(tarifasServer ?? []);
+      setCategoriasVideo(categoriasServer ?? []);
       const rascunho: Record<number, { gatewayPct: string; plataformaPct: string; fixaReais: string; ativo: boolean }> = {};
-      tarifasServer.forEach((t) => {
+      (tarifasServer ?? []).forEach((t) => {
         rascunho[t.id] = {
           gatewayPct: (t.aliquota_gateway_bps / 100).toFixed(2),
           plataformaPct: (t.aliquota_plataforma_bps / 100).toFixed(2),
@@ -413,19 +486,26 @@ export default function Admin({
       setTarifaRascunho(rascunho);
 
       try {
-        const { data: alertasData } = await supabase
+        const { data: alertasData, error: alertasErr } = await supabase
           .from('mp_alertas')
           .select('*')
           .eq('resolvido', false)
           .order('criado_em', { ascending: false })
           .limit(20);
-        setMpAlertas((alertasData as any[]) || []);
+        if (alertasErr) erros.add('alertas');
+        setMpAlertas(alertasErr ? [] : (alertasData as any[]) || []);
       } catch {
+        erros.add('alertas');
         setMpAlertas([]);
       }
+
+      setErrosLeitura(erros);
+      setErroBase(false);
     } catch (err: any) {
+      // Usuários ou anúncios: sem eles as abas mostrariam listas vazias ou nomes
+      // trocados, então a tela inteira mostra o erro com "Tentar novamente".
       console.error('[Admin] Erro ao carregar dados:', err);
-      setFeedback({ type: 'error', text: err?.message || 'Falha ao carregar dados do painel.' });
+      setErroBase(true);
     } finally {
       setLoading(false);
     }
@@ -438,6 +518,7 @@ export default function Admin({
   // ─── Ações de Moderação de Usuários (Ban / Unban) ────────────────────────────
 
   const handleBanToggle = async (targetUser: UserItem) => {
+    if (!adminsConfirmados) return;
     const isTargetAdmin = isUserEmailAdmin(targetUser.email);
     if (isTargetAdmin) {
       await avisar({
@@ -484,14 +565,25 @@ export default function Admin({
 
   // ─── Exclusão Definitiva de Conta ───────────────────────────────────────────
 
+  const abrirExcluirConta = (u: UserItem) => {
+    setErroExcluirConta(null);
+    setDeletingUserTarget(u);
+  };
+
+  const fecharExcluirConta = () => {
+    setDeletingUserTarget(null);
+    setErroExcluirConta(null);
+  };
+
+  // O erro fica na janela (ela só fecha no sucesso), não na faixa do topo, fora da vista.
   const handleConfirmDeleteUser = async () => {
     if (!deletingUserTarget) return;
+    if (!adminsConfirmados) {
+      setErroExcluirConta('A lista de administradores não carregou. Atualize o painel e tente de novo.');
+      return;
+    }
     if (isUserEmailAdmin(deletingUserTarget.email)) {
-      setDeletingUserTarget(null);
-      setFeedback({
-        type: 'error',
-        text: 'Ação não permitida: Não é possível excluir a conta de um administrador.',
-      });
+      setErroExcluirConta('Ação não permitida: não é possível excluir a conta de um administrador.');
       return;
     }
     setActionInProgress(true);
@@ -501,11 +593,13 @@ export default function Admin({
       fullName: deletingUserTarget.fullName,
     });
     setActionInProgress(false);
-    setDeletingUserTarget(null);
-    setFeedback({ type: res.success ? 'success' : 'error', text: res.message });
-    if (res.success) {
-      loadData();
+    if (!res.success) {
+      setErroExcluirConta(res.message);
+      return;
     }
+    fecharExcluirConta();
+    setFeedback({ type: 'success', text: res.message });
+    loadData();
   };
 
   // ─── Remoção da Restrição por Acordo Descumprido (RF052) ────────────────────
@@ -540,27 +634,53 @@ export default function Admin({
   // ─── Ações de Moderação de Anúncios ──────────────────────────────────────────
 
   const handleOpenDeleteModal = (item: ItemRecord) => {
+    setErroExcluirAnuncio(null);
     setDeletingItemId(item.iditem);
     setDeletingItemName(item.nome);
   };
 
+  const fecharExcluirAnuncio = () => {
+    setDeletingItemId(null);
+    setDeletingItemName('');
+    setErroExcluirAnuncio(null);
+  };
+
+  // O erro fica na janela (ela só fecha no sucesso), não na faixa do topo, fora da vista.
   const handleConfirmDelete = async () => {
     if (!deletingItemId) return;
     setActionInProgress(true);
     const res = await forceDeleteItem(deletingItemId);
     setActionInProgress(false);
-    setDeletingItemId(null);
-    setDeletingItemName('');
-    setFeedback({ type: res.success ? 'success' : 'error', text: res.message });
-    if (res.success) {
-      loadData();
+    if (!res.success) {
+      setErroExcluirAnuncio(res.message);
+      return;
     }
+    fecharExcluirAnuncio();
+    setFeedback({ type: 'success', text: res.message });
+    loadData();
   };
 
   // ─── Promoção / Revogação de Administrador no Servidor (Edge Function) ──────
+  const abrirAcaoAdmin = (u: UserItem, acao: 'promover' | 'revogar') => {
+    setAdminActionTarget({ user: u, acao });
+    setAuthPassword('');
+    setAuthError(null);
+  };
+
+  const fecharAcaoAdmin = () => {
+    setAdminActionTarget(null);
+    setAuthPassword('');
+    setAuthError(null);
+  };
+
   const handleAdminRoleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!adminActionTarget) return;
+
+    if (!adminsConfirmados) {
+      setAuthError('A lista de administradores não carregou. Atualize o painel e tente de novo.');
+      return;
+    }
 
     if (!user?.email) {
       setAuthError('Sessão de administrador inválida.');
@@ -597,9 +717,7 @@ export default function Admin({
       return;
     }
 
-    setAdminActionTarget(null);
-    setAuthPassword('');
-    setAuthError(null);
+    fecharAcaoAdmin();
     setFeedback({ type: 'success', text: res.message });
     loadData();
   };
@@ -615,6 +733,11 @@ export default function Admin({
       mensal: item.valor_aluguel_mensal,
       desconto: item.desconto_percentual || 0,
     });
+  };
+
+  const fecharPrecos = () => {
+    setEditingItem(null);
+    setErroPrecos(null);
   };
 
   const handleSavePrices = async (e: React.FormEvent) => {
@@ -640,12 +763,14 @@ export default function Admin({
     });
 
     setSavingPrices(false);
-    setEditingItem(null);
-    setFeedback({ type: res.success ? 'success' : 'error', text: res.message });
-
-    if (res.success) {
-      loadData();
+    if (!res.success) {
+      // A janela fica aberta com os valores digitados, para corrigir ou tentar de novo.
+      setErroPrecos(res.message);
+      return;
     }
+    fecharPrecos();
+    setFeedback({ type: 'success', text: res.message });
+    loadData();
   };
 
   // ─── Moderação de Avaliações ─────────────────────────────────────────────────
@@ -760,6 +885,12 @@ export default function Admin({
         lg.details?.toLowerCase().includes(q)
     );
   }, [auditLogsList, searchLogs]);
+
+  const tentarDeNovo = () => {
+    loadData();
+  };
+  // Durante uma nova tentativa as abas voltam a mostrar "Carregando...".
+  const mostrarErroBase = erroBase && !loading;
 
   return (
     <div className="min-h-screen bg-slate-50 pb-20">
@@ -888,8 +1019,15 @@ export default function Admin({
           </div>
         )}
 
+        {mostrarErroBase && (
+          <ErroCarregar
+            texto="Não foi possível carregar os usuários e os anúncios do painel. Verifique a conexão e tente de novo."
+            onTentar={tentarDeNovo}
+          />
+        )}
+
         {/* ─── ABA 1: MODERAÇÃO DE ANÚNCIOS ─────────────────────────────────── */}
-        {tab === 'items' && (
+        {tab === 'items' && !mostrarErroBase && (
           <div className="space-y-4">
             <div className="bg-white border border-gray-200 rounded-2xl p-4 shadow-sm space-y-3">
               <div>
@@ -901,7 +1039,9 @@ export default function Admin({
                   Anúncio novo de uma categoria ligada já vem com a caixa de vídeo obrigatório marcada. O locador pode desmarcar.
                 </p>
               </div>
-              {categoriasVideo.length === 0 ? (
+              {errosLeitura.has('categorias') ? (
+                <AvisoSecao texto="Não foi possível carregar as categorias." onTentar={tentarDeNovo} />
+              ) : categoriasVideo.length === 0 ? (
                 <p className="text-xs text-gray-500">Nenhuma categoria carregada.</p>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
@@ -952,6 +1092,10 @@ export default function Admin({
                 className="w-full bg-transparent text-sm text-gray-800 placeholder-gray-400 focus:outline-none"
               />
             </div>
+
+            {!loading && errosLeitura.has('fotos') && (
+              <AvisoSecao texto="Não foi possível carregar as fotos dos anúncios." onTentar={tentarDeNovo} />
+            )}
 
             {loading ? (
               <div className="p-12 text-center text-gray-500">
@@ -1062,7 +1206,7 @@ export default function Admin({
         )}
 
         {/* ─── ABA 2: MODERAÇÃO DE USUÁRIOS ─────────────────────────────────── */}
-        {tab === 'users' && (
+        {tab === 'users' && !mostrarErroBase && (
           <div className="space-y-4">
             <div className="bg-white p-3 rounded-2xl border border-gray-200 shadow-sm flex items-center gap-3">
               <Search size={18} className="text-gray-400 ml-2" />
@@ -1074,6 +1218,13 @@ export default function Admin({
                 className="w-full bg-transparent text-sm text-gray-800 placeholder-gray-400 focus:outline-none"
               />
             </div>
+
+            {!loading && !adminsConfirmados && (
+              <AvisoSecao
+                texto="Não foi possível carregar a lista de administradores. Banir, excluir conta e mudar quem é administrador ficam indisponíveis até a lista carregar."
+                onTentar={tentarDeNovo}
+              />
+            )}
 
             {loading ? (
               <div className="p-12 text-center text-gray-500">
@@ -1180,14 +1331,13 @@ export default function Admin({
                             </button>
                           )}
 
+                          {/* Sem a lista de admins: nada que dependa de saber quem é admin */}
+                          {adminsConfirmados && (
+                          <>
                           {/* Promoção / Revogação de Administrador */}
                           {!isTargetAdmin ? (
                             <button
-                              onClick={() => {
-                                setAdminActionTarget({ user: u, acao: 'promover' });
-                                setAuthPassword('');
-                                setAuthError(null);
-                              }}
+                              onClick={() => abrirAcaoAdmin(u, 'promover')}
                               className="px-3 py-1.5 rounded-xl bg-purple-50 hover:bg-purple-100 text-purple-700 text-xs font-semibold flex items-center gap-1.5 transition border border-purple-200"
                               title="Promover este usuário a Administrador do sistema"
                             >
@@ -1197,11 +1347,7 @@ export default function Admin({
                           ) : (
                             !isSelf && (
                               <button
-                                onClick={() => {
-                                  setAdminActionTarget({ user: u, acao: 'revogar' });
-                                  setAuthPassword('');
-                                  setAuthError(null);
-                                }}
+                                onClick={() => abrirAcaoAdmin(u, 'revogar')}
                                 className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold flex items-center gap-1.5 transition border border-slate-200"
                                 title="Revogar privilégios de administrador"
                               >
@@ -1247,12 +1393,15 @@ export default function Admin({
                           {/* Excluir Conta Definitivamente (apenas não-admins) */}
                           {!isTargetAdmin && (
                             <button
-                              onClick={() => setDeletingUserTarget(u)}
+                              onClick={() => abrirExcluirConta(u)}
                               className="p-1.5 rounded-xl text-red-500 hover:bg-red-50 transition border border-transparent hover:border-red-200"
                               title="Excluir conta definitivamente"
+                              aria-label={`Excluir a conta de ${u.fullName}`}
                             >
                               <Trash2 size={16} />
                             </button>
+                          )}
+                          </>
                           )}
                         </div>
                       </div>
@@ -1261,81 +1410,11 @@ export default function Admin({
                 </div>
               </div>
             )}
-
-            {/* Modal "Remover restrição" (RF052) */}
-            {restricaoTarget && (
-              <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
-                <div
-                  role="dialog"
-                  aria-modal="true"
-                  aria-labelledby="remover-restricao-titulo"
-                  className="bg-white rounded-3xl max-w-sm w-full p-6 shadow-2xl animate-in fade-in zoom-in-95"
-                >
-                  <div className="w-12 h-12 rounded-full flex items-center justify-center mx-auto mb-3 bg-red-100 text-red-600">
-                    <LockOpen size={24} />
-                  </div>
-                  <h3 id="remover-restricao-titulo" className="font-bold text-gray-900 text-base text-center">
-                    Remover restrição?
-                  </h3>
-                  <p className="text-xs text-gray-500 mt-2 text-center">
-                    {restricaoTarget.fullName} volta a pedir, aceitar pedidos e anunciar. As dívidas de agora continuam
-                    em aberto no Chat, mas não restringem de novo; um novo descumprimento restringe. A decisão fica no
-                    log de auditoria.
-                  </p>
-
-                  <div className="mt-4">
-                    <label htmlFor="motivo-remover-restricao" className="block text-xs font-semibold text-gray-700 mb-1">
-                      Motivo da remoção
-                    </label>
-                    <textarea
-                      id="motivo-remover-restricao"
-                      value={motivoRestricao}
-                      onChange={(e) => setMotivoRestricao(e.target.value)}
-                      maxLength={500}
-                      rows={3}
-                      disabled={actionInProgress}
-                      placeholder="Ex.: a dívida foi paga por fora e a outra parte confirmou ao suporte"
-                      className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                    />
-                  </div>
-
-                  {erroRestricao && (
-                    <p
-                      id="remover-restricao-erro"
-                      role="alert"
-                      className="mt-4 text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl px-3 py-2 text-center"
-                    >
-                      {erroRestricao}
-                    </p>
-                  )}
-
-                  <div className="flex gap-2 mt-6">
-                    <button
-                      type="button"
-                      disabled={actionInProgress}
-                      onClick={fecharRemoverRestricao}
-                      className="flex-1 py-2.5 rounded-xl border border-gray-200 text-gray-700 text-xs font-semibold hover:bg-gray-50 transition"
-                    >
-                      Cancelar
-                    </button>
-                    <button
-                      type="button"
-                      disabled={actionInProgress || !motivoRestricao.trim()}
-                      aria-describedby={erroRestricao ? 'remover-restricao-erro' : undefined}
-                      onClick={handleConfirmRemoverRestricao}
-                      className="flex-1 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-semibold transition flex items-center justify-center gap-1.5 shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
-                    >
-                      {actionInProgress ? <RefreshCw size={14} className="animate-spin" /> : 'Remover restrição'}
-                    </button>
-                  </div>
-                </div>
-              </div>
-            )}
           </div>
         )}
 
         {/* ─── ABA 3: MONITORAR ALUGUÉIS EM TRANSAÇÃO ───────────────────────── */}
-        {tab === 'rentals' && (
+        {tab === 'rentals' && !mostrarErroBase && (
           <div className="space-y-4">
             <div className="bg-white border border-gray-200 rounded-2xl p-4 shadow-sm space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1365,7 +1444,9 @@ export default function Admin({
                 </button>
               </div>
 
-              {tarifasPagamento.length === 0 ? (
+              {errosLeitura.has('tarifas') ? (
+                <AvisoSecao texto="Não foi possível carregar as tarifas de pagamento." onTentar={tentarDeNovo} />
+              ) : tarifasPagamento.length === 0 ? (
                 <p className="text-xs text-gray-500">Nenhuma tarifa carregada (execute a migration V1 no Supabase para editar aqui).</p>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -1507,6 +1588,10 @@ export default function Admin({
             {/* Reclamações e estornos automáticos: só leitura (RF051). */}
             <AdminReclamacoes alugueis={rentalsList} />
 
+            {!loading && errosLeitura.has('alertas') && (
+              <AvisoSecao texto="Não foi possível carregar os alertas do Mercado Pago." onTentar={tentarDeNovo} />
+            )}
+
             {mpAlertas.length > 0 && (
               <div className="bg-red-50 border border-red-200 rounded-2xl p-4 space-y-2">
                 <p className="text-xs font-bold text-red-800 flex items-center gap-1.5">
@@ -1559,11 +1644,20 @@ export default function Admin({
               />
             </div>
 
+            {!loading && !errosLeitura.has('alugueis') && errosLeitura.has('transacoes') && (
+              <AvisoSecao
+                texto="Não foi possível carregar as transações: período, valor e status do pagamento podem estar incompletos."
+                onTentar={tentarDeNovo}
+              />
+            )}
+
             {loading ? (
               <div className="p-12 text-center text-gray-500">
                 <RefreshCw size={24} className="animate-spin mx-auto mb-2 text-blue-600" />
                 Carregando transações e solicitações...
               </div>
+            ) : errosLeitura.has('alugueis') ? (
+              <ErroCarregar texto="Não foi possível carregar os aluguéis." onTentar={tentarDeNovo} />
             ) : filteredRentals.length === 0 ? (
               <div className="bg-white p-12 text-center rounded-2xl border border-gray-200">
                 <Repeat size={40} className="mx-auto text-gray-300 mb-2" />
@@ -1651,7 +1745,7 @@ export default function Admin({
         )}
 
         {/* ─── ABA 4: MODERAÇÃO DE AVALIAÇÕES ───────────────────────────────── */}
-        {tab === 'reviews' && (
+        {tab === 'reviews' && !mostrarErroBase && (
           <div className="space-y-4">
             <div className="bg-white p-3 rounded-2xl border border-gray-200 shadow-sm flex items-center gap-3">
               <Search size={18} className="text-gray-400 ml-2" />
@@ -1688,6 +1782,8 @@ export default function Admin({
                 <RefreshCw size={24} className="animate-spin mx-auto mb-2 text-blue-600" />
                 Carregando avaliações...
               </div>
+            ) : errosLeitura.has('avaliacoes') ? (
+              <ErroCarregar texto="Não foi possível carregar as avaliações." onTentar={tentarDeNovo} />
             ) : filteredReviews.length === 0 ? (
               <div className="bg-white p-12 text-center rounded-2xl border border-gray-200">
                 <Star size={40} className="mx-auto text-gray-300 mb-2" />
@@ -1791,7 +1887,7 @@ export default function Admin({
         )}
 
         {/* ─── ABA 5: LOG DE AÇÕES DA FERRAMENTA (AUDITORIA) ─────────────────── */}
-        {tab === 'logs' && (
+        {tab === 'logs' && !mostrarErroBase && (
           <div className="space-y-4">
             <div className="bg-white p-3 rounded-2xl border border-gray-200 shadow-sm flex items-center justify-between gap-3">
               <div className="flex items-center gap-3 flex-1">
@@ -1810,7 +1906,14 @@ export default function Admin({
               </span>
             </div>
 
-            {filteredLogs.length === 0 ? (
+            {loading ? (
+              <div className="p-12 text-center text-gray-500">
+                <RefreshCw size={24} className="animate-spin mx-auto mb-2 text-blue-600" />
+                Carregando logs de auditoria...
+              </div>
+            ) : errosLeitura.has('logs') ? (
+              <ErroCarregar texto="Não foi possível carregar os logs de auditoria." onTentar={tentarDeNovo} />
+            ) : filteredLogs.length === 0 ? (
               <div className="bg-white p-12 text-center rounded-2xl border border-gray-200">
                 <FileText size={40} className="mx-auto text-gray-300 mb-2" />
                 <p className="font-semibold text-gray-600">Nenhum log de auditoria registrado ainda.</p>
@@ -1878,391 +1981,399 @@ export default function Admin({
         )}
       </div>
 
+      {/* Modal "Remover restrição" (RF052) */}
+      {restricaoTarget && (
+        <JanelaSobreposta
+          titulo="Remover restrição?"
+          icone={<LockOpen size={18} className="text-red-600" aria-hidden="true" />}
+          largura="sm"
+          aoFechar={fecharRemoverRestricao}
+          podeFechar={!actionInProgress}
+          rodape={
+            <>
+              {erroRestricao && <ErroJanela id="remover-restricao-erro" texto={erroRestricao} />}
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  disabled={actionInProgress}
+                  onClick={fecharRemoverRestricao}
+                  className="flex-1 py-2.5 rounded-xl border border-gray-200 text-gray-700 text-xs font-semibold hover:bg-gray-50 transition disabled:opacity-50"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  disabled={actionInProgress || !motivoRestricao.trim()}
+                  aria-describedby={erroRestricao ? 'remover-restricao-erro' : undefined}
+                  onClick={handleConfirmRemoverRestricao}
+                  className="flex-1 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-semibold transition flex items-center justify-center gap-1.5 shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  {actionInProgress ? <RefreshCw size={14} className="animate-spin" /> : 'Remover restrição'}
+                </button>
+              </div>
+            </>
+          }
+        >
+          <p className="text-xs text-gray-500">
+            {restricaoTarget.fullName} volta a pedir, aceitar pedidos e anunciar. As dívidas de agora continuam
+            em aberto no Chat, mas não restringem de novo; um novo descumprimento restringe. A decisão fica no
+            log de auditoria.
+          </p>
+
+          <div className="mt-4">
+            <label htmlFor="motivo-remover-restricao" className="block text-xs font-semibold text-gray-700 mb-1">
+              Motivo da remoção
+            </label>
+            <textarea
+              id="motivo-remover-restricao"
+              value={motivoRestricao}
+              onChange={(e) => setMotivoRestricao(e.target.value)}
+              maxLength={500}
+              rows={3}
+              disabled={actionInProgress}
+              placeholder="Ex.: a dívida foi paga por fora e a outra parte confirmou ao suporte"
+              className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+          </div>
+        </JanelaSobreposta>
+      )}
+
       {/* ─── MODAL DE CONFIRMAÇÃO DE EXCLUSÃO DE ANÚNCIO ─────────────────────── */}
       {deletingItemId && (
-        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-sm w-full p-6 shadow-2xl animate-in fade-in zoom-in-95">
-            <div className="w-12 h-12 rounded-full bg-red-100 text-red-600 flex items-center justify-center mx-auto mb-3">
-              <Trash2 size={24} />
-            </div>
-            <h3 className="font-bold text-gray-900 text-base text-center">
-              Excluir Anúncio Permanentemente?
-            </h3>
-            <p className="text-xs text-gray-500 mt-2 text-center">
-              Você está prestes a remover o anúncio <strong>"{deletingItemName}"</strong>. Todas as fotos e mensagens associadas serão excluídas do banco de dados.
-            </p>
-            <div className="flex gap-2 mt-6">
-              <button
-                type="button"
-                disabled={actionInProgress}
-                onClick={() => setDeletingItemId(null)}
-                className="flex-1 py-2.5 rounded-xl border border-gray-200 text-gray-700 text-xs font-semibold hover:bg-gray-50 transition"
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                disabled={actionInProgress}
-                onClick={handleConfirmDelete}
-                className="flex-1 py-2.5 rounded-xl bg-red-600 text-white text-xs font-semibold hover:bg-red-700 transition flex items-center justify-center gap-1.5 shadow-sm"
-              >
-                {actionInProgress ? (
-                  <RefreshCw size={14} className="animate-spin" />
-                ) : (
-                  'Excluir'
-                )}
-              </button>
-            </div>
-          </div>
-        </div>
+        <JanelaSobreposta
+          titulo="Excluir Anúncio Permanentemente?"
+          icone={<Trash2 size={18} className="text-red-600" aria-hidden="true" />}
+          largura="sm"
+          aoFechar={fecharExcluirAnuncio}
+          podeFechar={!actionInProgress}
+          rodape={
+            <>
+              {erroExcluirAnuncio && <ErroJanela id="excluir-anuncio-erro" texto={erroExcluirAnuncio} />}
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  disabled={actionInProgress}
+                  onClick={fecharExcluirAnuncio}
+                  className="flex-1 py-2.5 rounded-xl border border-gray-200 text-gray-700 text-xs font-semibold hover:bg-gray-50 transition disabled:opacity-50"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  disabled={actionInProgress}
+                  aria-describedby={erroExcluirAnuncio ? 'excluir-anuncio-erro' : undefined}
+                  onClick={handleConfirmDelete}
+                  className="flex-1 py-2.5 rounded-xl bg-red-600 text-white text-xs font-semibold hover:bg-red-700 transition flex items-center justify-center gap-1.5 shadow-sm disabled:opacity-50"
+                >
+                  {actionInProgress ? (
+                    <RefreshCw size={14} className="animate-spin" />
+                  ) : (
+                    'Excluir'
+                  )}
+                </button>
+              </div>
+            </>
+          }
+        >
+          <p className="text-xs text-gray-500">
+            Você está prestes a remover o anúncio <strong>"{deletingItemName}"</strong>. Todas as fotos e mensagens associadas serão excluídas do banco de dados.
+          </p>
+        </JanelaSobreposta>
       )}
 
       {/* ─── MODAL DE CONFIRMAÇÃO DE EXCLUSÃO DE CONTA DE USUÁRIO ───────────── */}
       {deletingUserTarget && (
-        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-sm w-full p-6 shadow-2xl animate-in fade-in zoom-in-95">
-            <div className="w-12 h-12 rounded-full bg-red-100 text-red-600 flex items-center justify-center mx-auto mb-3">
-              <UserX size={24} />
-            </div>
-            <h3 className="font-bold text-gray-900 text-base text-center">
-              Excluir Conta Definitivamente?
-            </h3>
-            <p className="text-xs text-gray-500 mt-2 text-center">
-              Você está prestes a excluir a conta de <strong>"{deletingUserTarget.fullName}"</strong> ({deletingUserTarget.email}).
-            </p>
-            <p className="text-[11px] text-red-700 bg-red-50 p-2.5 rounded-xl border border-red-200 mt-3 text-center">
-              Sem contratos, esta ação apaga sem volta os anúncios, fotos, mensagens e transações do usuário.
-              Se a pessoa tiver contratos, a conta será anonimizada e os registros do aluguel ficam guardados por 5 anos depois do fim do aluguel.
-              Conta com aluguel em andamento não pode ser excluída.
-            </p>
-            <div className="flex gap-2 mt-6">
-              <button
-                type="button"
-                disabled={actionInProgress}
-                onClick={() => setDeletingUserTarget(null)}
-                className="flex-1 py-2.5 rounded-xl border border-gray-200 text-gray-700 text-xs font-semibold hover:bg-gray-50 transition"
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                disabled={actionInProgress}
-                onClick={handleConfirmDeleteUser}
-                className="flex-1 py-2.5 rounded-xl bg-red-600 text-white text-xs font-semibold hover:bg-red-700 transition flex items-center justify-center gap-1.5 shadow-sm"
-              >
-                {actionInProgress ? (
-                  <RefreshCw size={14} className="animate-spin" />
-                ) : (
-                  'Confirmar Exclusão'
-                )}
-              </button>
-            </div>
-          </div>
-        </div>
+        <JanelaSobreposta
+          titulo="Excluir Conta Definitivamente?"
+          icone={<UserX size={18} className="text-red-600" aria-hidden="true" />}
+          largura="sm"
+          aoFechar={fecharExcluirConta}
+          podeFechar={!actionInProgress}
+          rodape={
+            <>
+              {erroExcluirConta && <ErroJanela id="excluir-conta-erro" texto={erroExcluirConta} />}
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  disabled={actionInProgress}
+                  onClick={fecharExcluirConta}
+                  className="flex-1 py-2.5 rounded-xl border border-gray-200 text-gray-700 text-xs font-semibold hover:bg-gray-50 transition disabled:opacity-50"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  disabled={actionInProgress}
+                  aria-describedby={erroExcluirConta ? 'excluir-conta-erro' : undefined}
+                  onClick={handleConfirmDeleteUser}
+                  className="flex-1 py-2.5 rounded-xl bg-red-600 text-white text-xs font-semibold hover:bg-red-700 transition flex items-center justify-center gap-1.5 shadow-sm disabled:opacity-50"
+                >
+                  {actionInProgress ? (
+                    <RefreshCw size={14} className="animate-spin" />
+                  ) : (
+                    'Confirmar Exclusão'
+                  )}
+                </button>
+              </div>
+            </>
+          }
+        >
+          <p className="text-xs text-gray-500">
+            Você está prestes a excluir a conta de <strong>"{deletingUserTarget.fullName}"</strong> ({deletingUserTarget.email}).
+          </p>
+          <p className="text-[11px] text-red-700 bg-red-50 p-2.5 rounded-xl border border-red-200 mt-3">
+            Sem contratos, esta ação apaga sem volta os anúncios, fotos, mensagens e transações do usuário.
+            Se a pessoa tiver contratos, a conta será anonimizada e os registros do aluguel ficam guardados por 5 anos depois do fim do aluguel.
+            Conta com aluguel em andamento não pode ser excluída.
+          </p>
+        </JanelaSobreposta>
       )}
 
       {/* ─── MODAL DE DECISÃO SOBRE AVALIAÇÃO (REMOVER / MANTER) ─────────────── */}
       {reviewAction && (
-        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="decisao-avaliacao-titulo"
-            className="bg-white rounded-3xl max-w-sm w-full p-6 shadow-2xl animate-in fade-in zoom-in-95"
-          >
-            <div
-              className={`w-12 h-12 rounded-full flex items-center justify-center mx-auto mb-3 ${
-                reviewAction.acao === 'remover' ? 'bg-red-100 text-red-600' : 'bg-green-100 text-green-700'
-              }`}
-            >
-              {reviewAction.acao === 'remover' ? <Star size={24} /> : <CheckCircle size={24} />}
-            </div>
-            <h3 id="decisao-avaliacao-titulo" className="font-bold text-gray-900 text-base text-center">
-              {reviewAction.acao === 'remover' ? 'Remover avaliação?' : 'Manter avaliação?'}
-            </h3>
-            <p className="text-xs text-gray-500 mt-2 text-center">
-              {reviewAction.acao === 'manter'
-                ? `A avaliação continua no perfil de ${reviewAction.rev.avaliado_nome}.`
-                : `A avaliação sai do perfil de ${reviewAction.rev.avaliado_nome}.`}
-              {reviewAction.iddenuncia !== null &&
-                ` ${
-                  reviewAction.totalDenuncias === 1
-                    ? 'A denúncia aberta dela é encerrada'
-                    : `As ${reviewAction.totalDenuncias} denúncias abertas dela são encerradas`
-                } e a decisão fica no log de auditoria.`}
-            </p>
-
-            {reviewAction.iddenuncia !== null && (
-              <div className="mt-4">
-                <label htmlFor="motivo-decisao-avaliacao" className="block text-xs font-semibold text-gray-700 mb-1">
-                  Motivo da decisão
-                </label>
-                <textarea
-                  id="motivo-decisao-avaliacao"
-                  value={motivoDecisao}
-                  onChange={(e) => setMotivoDecisao(e.target.value)}
-                  maxLength={500}
-                  rows={3}
+        <JanelaSobreposta
+          titulo={reviewAction.acao === 'remover' ? 'Remover avaliação?' : 'Manter avaliação?'}
+          icone={
+            reviewAction.acao === 'remover' ? (
+              <Star size={18} className="text-red-600" aria-hidden="true" />
+            ) : (
+              <CheckCircle size={18} className="text-green-700" aria-hidden="true" />
+            )
+          }
+          largura="sm"
+          aoFechar={fecharDecisaoAvaliacao}
+          podeFechar={!actionInProgress}
+          rodape={
+            <>
+              {erroDecisao && <ErroJanela id="decisao-avaliacao-erro" texto={erroDecisao} />}
+              <div className="flex gap-2">
+                <button
+                  type="button"
                   disabled={actionInProgress}
-                  placeholder={
-                    reviewAction.acao === 'remover'
-                      ? 'Ex.: ofensa ao usuário avaliado, viola os Termos'
-                      : 'Ex.: crítica ao aluguel, não viola os Termos'
-                  }
-                  className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
+                  onClick={fecharDecisaoAvaliacao}
+                  className="flex-1 py-2.5 rounded-xl border border-gray-200 text-gray-700 text-xs font-semibold hover:bg-gray-50 transition disabled:opacity-50"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  disabled={actionInProgress || (reviewAction.iddenuncia !== null && !motivoDecisao.trim())}
+                  aria-describedby={erroDecisao ? 'decisao-avaliacao-erro' : undefined}
+                  onClick={handleConfirmReviewAction}
+                  className={`flex-1 py-2.5 rounded-xl text-white text-xs font-semibold transition flex items-center justify-center gap-1.5 shadow-sm disabled:opacity-50 disabled:cursor-not-allowed ${
+                    reviewAction.acao === 'remover' ? 'bg-red-600 hover:bg-red-700' : 'bg-green-600 hover:bg-green-700'
+                  }`}
+                >
+                  {actionInProgress ? (
+                    <RefreshCw size={14} className="animate-spin" />
+                  ) : reviewAction.acao === 'remover' ? (
+                    'Remover'
+                  ) : (
+                    'Manter'
+                  )}
+                </button>
               </div>
-            )}
+            </>
+          }
+        >
+          <p className="text-xs text-gray-500">
+            {reviewAction.acao === 'manter'
+              ? `A avaliação continua no perfil de ${reviewAction.rev.avaliado_nome}.`
+              : `A avaliação sai do perfil de ${reviewAction.rev.avaliado_nome}.`}
+            {reviewAction.iddenuncia !== null &&
+              ` ${
+                reviewAction.totalDenuncias === 1
+                  ? 'A denúncia aberta dela é encerrada'
+                  : `As ${reviewAction.totalDenuncias} denúncias abertas dela são encerradas`
+              } e a decisão fica no log de auditoria.`}
+          </p>
 
-            {erroDecisao && (
-              <p
-                id="decisao-avaliacao-erro"
-                role="alert"
-                className="mt-4 text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl px-3 py-2 text-center"
-              >
-                {erroDecisao}
-              </p>
-            )}
-
-            <div className="flex gap-2 mt-6">
-              <button
-                type="button"
+          {reviewAction.iddenuncia !== null && (
+            <div className="mt-4">
+              <label htmlFor="motivo-decisao-avaliacao" className="block text-xs font-semibold text-gray-700 mb-1">
+                Motivo da decisão
+              </label>
+              <textarea
+                id="motivo-decisao-avaliacao"
+                value={motivoDecisao}
+                onChange={(e) => setMotivoDecisao(e.target.value)}
+                maxLength={500}
+                rows={3}
                 disabled={actionInProgress}
-                onClick={fecharDecisaoAvaliacao}
-                className="flex-1 py-2.5 rounded-xl border border-gray-200 text-gray-700 text-xs font-semibold hover:bg-gray-50 transition"
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                disabled={actionInProgress || (reviewAction.iddenuncia !== null && !motivoDecisao.trim())}
-                aria-describedby={erroDecisao ? 'decisao-avaliacao-erro' : undefined}
-                onClick={handleConfirmReviewAction}
-                className={`flex-1 py-2.5 rounded-xl text-white text-xs font-semibold transition flex items-center justify-center gap-1.5 shadow-sm disabled:opacity-50 disabled:cursor-not-allowed ${
-                  reviewAction.acao === 'remover' ? 'bg-red-600 hover:bg-red-700' : 'bg-green-600 hover:bg-green-700'
-                }`}
-              >
-                {actionInProgress ? (
-                  <RefreshCw size={14} className="animate-spin" />
-                ) : reviewAction.acao === 'remover' ? (
-                  'Remover'
-                ) : (
-                  'Manter'
-                )}
-              </button>
+                placeholder={
+                  reviewAction.acao === 'remover'
+                    ? 'Ex.: ofensa ao usuário avaliado, viola os Termos'
+                    : 'Ex.: crítica ao aluguel, não viola os Termos'
+                }
+                className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
             </div>
-          </div>
-        </div>
+          )}
+        </JanelaSobreposta>
       )}
 
       {/* ─── MODAL DE EDIÇÃO DE PREÇOS E DESCONTO ───────────────────────────── */}
       {editingItem && (
-        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl animate-in fade-in zoom-in-95">
-            <div className="flex items-center justify-between pb-3 border-b border-gray-100">
-              <div className="flex items-center gap-2 text-blue-600 font-bold text-sm">
-                <Tag size={18} />
-                <span>Gestão Forçada de Preços</span>
+        <JanelaSobreposta
+          titulo="Gestão Forçada de Preços"
+          icone={<Tag size={18} className="text-blue-600" aria-hidden="true" />}
+          aoFechar={fecharPrecos}
+          podeFechar={!savingPrices}
+          rodape={
+            <>
+              {erroPrecos && <ErroJanela id="precos-erro" texto={erroPrecos} />}
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  disabled={savingPrices}
+                  onClick={fecharPrecos}
+                  className="flex-1 py-2.5 rounded-xl border border-gray-200 text-gray-700 text-xs font-semibold hover:bg-gray-50 transition disabled:opacity-50"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  form="form-precos-admin"
+                  disabled={savingPrices}
+                  aria-describedby={erroPrecos ? 'precos-erro' : undefined}
+                  className="flex-1 py-2.5 rounded-xl bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 transition flex items-center justify-center gap-1.5 shadow-sm disabled:opacity-50"
+                >
+                  {savingPrices ? <RefreshCw size={14} className="animate-spin" /> : 'Salvar Alterações'}
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setEditingItem(null)}
-                className="text-gray-400 hover:text-gray-600 text-base"
-              >
-                ✕
-              </button>
+            </>
+          }
+        >
+          <p className="text-xs text-gray-500">
+            Item: <strong>{editingItem.nome}</strong>
+          </p>
+
+          <form id="form-precos-admin" onSubmit={handleSavePrices} className="space-y-3 mt-4">
+            <div>
+              <label htmlFor="preco-diario-admin" className="block text-xs font-semibold text-gray-700 mb-1">
+                Aluguel Diário (R$)
+              </label>
+              <input
+                id="preco-diario-admin"
+                type="number"
+                step="0.01"
+                min="0"
+                max="999999.99"
+                required
+                disabled={savingPrices}
+                value={editPrices.diario}
+                onChange={(e) =>
+                  setEditPrices({ ...editPrices, diario: parseFloat(e.target.value) || 0 })
+                }
+                className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
             </div>
 
-            <p className="text-xs text-gray-500 mt-3">
-              Item: <strong>{editingItem.nome}</strong>
-            </p>
-
-            <form onSubmit={handleSavePrices} className="space-y-3 mt-4">
+            <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-gray-700 mb-1">
-                  Aluguel Diário (R$)
+                <label htmlFor="preco-semanal-admin" className="block text-xs font-semibold text-gray-700 mb-1">
+                  Semanal (R$)
                 </label>
                 <input
+                  id="preco-semanal-admin"
                   type="number"
                   step="0.01"
                   min="0"
-                  max="999999.99"
-                  required
-                  value={editPrices.diario}
+                  max="6999999.99"
+                  disabled={savingPrices}
+                  value={editPrices.semana}
                   onChange={(e) =>
-                    setEditPrices({ ...editPrices, diario: parseFloat(e.target.value) || 0 })
+                    setEditPrices({ ...editPrices, semana: parseFloat(e.target.value) || 0 })
                   }
                   className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-gray-700 mb-1">
-                    Semanal (R$)
-                  </label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    max="6999999.99"
-                    value={editPrices.semana}
-                    onChange={(e) =>
-                      setEditPrices({ ...editPrices, semana: parseFloat(e.target.value) || 0 })
-                    }
-                    className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-gray-700 mb-1">
-                    Mensal (R$)
-                  </label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    max="29999999.99"
-                    value={editPrices.mensal}
-                    onChange={(e) =>
-                      setEditPrices({ ...editPrices, mensal: parseFloat(e.target.value) || 0 })
-                    }
-                    className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  />
-                </div>
-              </div>
-
               <div>
-                <label className="block text-xs font-semibold text-gray-700 mb-1">
-                  Desconto Percentual Promocional (%)
+                <label htmlFor="preco-mensal-admin" className="block text-xs font-semibold text-gray-700 mb-1">
+                  Mensal (R$)
                 </label>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="number"
-                    min="0"
-                    max="99"
-                    value={editPrices.desconto}
-                    onChange={(e) =>
-                      setEditPrices({
-                        ...editPrices,
-                        desconto: Math.min(99, Math.max(0, parseInt(e.target.value) || 0)),
-                      })
-                    }
-                    className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  />
-                  <span className="text-xs text-gray-500 font-bold">%</span>
-                </div>
-                <p className="text-[11px] text-gray-400 mt-1">
-                  0 = sem desconto. O valor é salvo no campo <code>desconto_percentual</code>.
-                </p>
-              </div>
-
-              {erroPrecos && (
-                <p role="alert" className="text-xs text-red-600">
-                  {erroPrecos}
-                </p>
-              )}
-
-              <div className="flex gap-2 pt-3">
-                <button
-                  type="button"
-                  onClick={() => setEditingItem(null)}
-                  className="flex-1 py-2.5 rounded-xl border border-gray-200 text-gray-700 text-xs font-semibold hover:bg-gray-50 transition"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
+                <input
+                  id="preco-mensal-admin"
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  max="29999999.99"
                   disabled={savingPrices}
-                  className="flex-1 py-2.5 rounded-xl bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 transition flex items-center justify-center gap-1.5 shadow-sm"
-                >
-                  {savingPrices ? <RefreshCw size={14} className="animate-spin" /> : 'Salvar Alterações'}
-                </button>
+                  value={editPrices.mensal}
+                  onChange={(e) =>
+                    setEditPrices({ ...editPrices, mensal: parseFloat(e.target.value) || 0 })
+                  }
+                  className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
               </div>
-            </form>
-          </div>
-        </div>
+            </div>
+
+            <div>
+              <label htmlFor="desconto-admin" className="block text-xs font-semibold text-gray-700 mb-1">
+                Desconto Percentual Promocional (%)
+              </label>
+              <div className="flex items-center gap-2">
+                <input
+                  id="desconto-admin"
+                  type="number"
+                  min="0"
+                  max="99"
+                  disabled={savingPrices}
+                  value={editPrices.desconto}
+                  onChange={(e) =>
+                    setEditPrices({
+                      ...editPrices,
+                      desconto: Math.min(99, Math.max(0, parseInt(e.target.value) || 0)),
+                    })
+                  }
+                  className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+                <span className="text-xs text-gray-500 font-bold">%</span>
+              </div>
+              <p className="text-[11px] text-gray-400 mt-1">
+                0 = sem desconto. O valor é salvo no campo <code>desconto_percentual</code>.
+              </p>
+            </div>
+          </form>
+        </JanelaSobreposta>
       )}
 
       {/* ─── MODAL DE PROMOÇÃO / REVOGAÇÃO DE ADMINISTRADOR COM SENHA NO SERVIDOR ─ */}
       {adminActionTarget && (
-        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl animate-in fade-in zoom-in-95">
-            <div
-              className={`w-12 h-12 rounded-full flex items-center justify-center mx-auto mb-3 ${
-                adminActionTarget.acao === 'promover'
-                  ? 'bg-purple-100 text-purple-600'
-                  : 'bg-slate-100 text-slate-700'
-              }`}
-            >
-              <Shield size={24} />
-            </div>
-            <h3 className="font-bold text-gray-900 text-base text-center">
-              {adminActionTarget.acao === 'promover'
-                ? 'Promover a Administrador'
-                : 'Revogar Privilégios de Administrador'}
-            </h3>
-            <p className="text-xs text-gray-500 mt-2 text-center">
-              {adminActionTarget.acao === 'promover' ? (
-                <>
-                  Você está concedendo privilégios de <strong>Administrador do Sistema</strong> para{' '}
-                  <strong className="text-gray-800">{adminActionTarget.user.fullName}</strong> (
-                  {adminActionTarget.user.email}).
-                </>
-              ) : (
-                <>
-                  Você está removendo os privilégios de <strong>Administrador do Sistema</strong> de{' '}
-                  <strong className="text-gray-800">{adminActionTarget.user.fullName}</strong> (
-                  {adminActionTarget.user.email}).
-                </>
-              )}
-            </p>
-            <p className="text-[11px] text-amber-700 bg-amber-50 p-2.5 rounded-xl border border-amber-200 mt-3 text-center">
-              Administradores possuem acesso irrestrito ao painel, moderação de anúncios, banimento de contas e gestão de preços.
-            </p>
-
-            {authError && (
-              <div className="mt-3 p-2.5 rounded-xl bg-red-50 text-red-700 text-xs font-medium text-center border border-red-200">
-                {authError}
-              </div>
-            )}
-
-            <form onSubmit={handleAdminRoleSubmit} className="space-y-4 mt-4">
-              <div>
-                <label className="block text-xs font-semibold text-gray-700 mb-1">
-                  Senha de Segurança de Administrador
-                </label>
-                <input
-                  type="password"
-                  required
-                  placeholder="Digite a senha de segurança administrativa"
-                  value={authPassword}
-                  onChange={(e) => setAuthPassword(e.target.value)}
-                  disabled={authLoading}
-                  className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-purple-500"
-                />
-                <p className="text-[11px] text-gray-400 mt-1">
-                  Validada exclusivamente no servidor (funciona para contas com senha ou Google OAuth).
-                </p>
-              </div>
-
-              <div className="flex gap-2 pt-2">
+        <JanelaSobreposta
+          titulo={
+            adminActionTarget.acao === 'promover'
+              ? 'Promover a Administrador'
+              : 'Revogar Privilégios de Administrador'
+          }
+          icone={
+            <Shield
+              size={18}
+              className={adminActionTarget.acao === 'promover' ? 'text-purple-600' : 'text-slate-700'}
+              aria-hidden="true"
+            />
+          }
+          aoFechar={fecharAcaoAdmin}
+          podeFechar={!authLoading}
+          rodape={
+            <>
+              {authError && <ErroJanela id="acao-admin-erro" texto={authError} />}
+              <div className="flex gap-2">
                 <button
                   type="button"
                   disabled={authLoading}
-                  onClick={() => {
-                    setAdminActionTarget(null);
-                    setAuthPassword('');
-                    setAuthError(null);
-                  }}
-                  className="flex-1 py-2.5 rounded-xl border border-gray-200 text-gray-700 text-xs font-semibold hover:bg-gray-50 transition"
+                  onClick={fecharAcaoAdmin}
+                  className="flex-1 py-2.5 rounded-xl border border-gray-200 text-gray-700 text-xs font-semibold hover:bg-gray-50 transition disabled:opacity-50"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
+                  form="form-acao-admin"
                   disabled={authLoading}
-                  className={`flex-1 py-2.5 rounded-xl text-white text-xs font-semibold transition flex items-center justify-center gap-1.5 shadow-sm ${
+                  aria-describedby={authError ? 'acao-admin-erro' : undefined}
+                  className={`flex-1 py-2.5 rounded-xl text-white text-xs font-semibold transition flex items-center justify-center gap-1.5 shadow-sm disabled:opacity-50 ${
                     adminActionTarget.acao === 'promover'
                       ? 'bg-purple-600 hover:bg-purple-700'
                       : 'bg-slate-700 hover:bg-slate-800'
@@ -2277,9 +2388,48 @@ export default function Admin({
                   )}
                 </button>
               </div>
-            </form>
-          </div>
-        </div>
+            </>
+          }
+        >
+          <p className="text-xs text-gray-500">
+            {adminActionTarget.acao === 'promover' ? (
+              <>
+                Você está concedendo privilégios de <strong>Administrador do Sistema</strong> para{' '}
+                <strong className="text-gray-800">{adminActionTarget.user.fullName}</strong> (
+                {adminActionTarget.user.email}).
+              </>
+            ) : (
+              <>
+                Você está removendo os privilégios de <strong>Administrador do Sistema</strong> de{' '}
+                <strong className="text-gray-800">{adminActionTarget.user.fullName}</strong> (
+                {adminActionTarget.user.email}).
+              </>
+            )}
+          </p>
+          <p className="text-[11px] text-amber-700 bg-amber-50 p-2.5 rounded-xl border border-amber-200 mt-3">
+            Administradores possuem acesso irrestrito ao painel, moderação de anúncios, banimento de contas e gestão de preços.
+          </p>
+
+          <form id="form-acao-admin" onSubmit={handleAdminRoleSubmit} className="mt-4">
+            <label htmlFor="senha-acao-admin" className="block text-xs font-semibold text-gray-700 mb-1">
+              Senha de Segurança de Administrador
+            </label>
+            <input
+              id="senha-acao-admin"
+              type="password"
+              required
+              autoComplete="current-password"
+              placeholder="Digite a senha de segurança administrativa"
+              value={authPassword}
+              onChange={(e) => setAuthPassword(e.target.value)}
+              disabled={authLoading}
+              className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-purple-500"
+            />
+            <p className="text-[11px] text-gray-400 mt-1">
+              Validada exclusivamente no servidor (funciona para contas com senha ou Google OAuth).
+            </p>
+          </form>
+        </JanelaSobreposta>
       )}
     </div>
   );

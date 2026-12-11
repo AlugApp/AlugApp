@@ -22,6 +22,7 @@ import {
   isUserBanned,
   lerRascunhoTarifa,
   listarAdminsServidor,
+  listarCategoriasVideo,
   listarDenunciasAbertas,
   listarLogsAuditoriaAdmin,
   listarTarifasPagamento,
@@ -184,7 +185,7 @@ describe('Módulo administrativo Zero Trust (RF032, RF034, RF037)', () => {
     const logs = await listarLogsAuditoriaAdmin();
     expect(supabase.from).toHaveBeenCalledWith('admin_audit_logs');
     expect(logs).toHaveLength(1);
-    expect(logs[0]).toMatchObject({
+    expect(logs?.[0]).toMatchObject({
       id: '1',
       admin_email: 'adm@alugapp.com',
       action: 'promote_admin',
@@ -225,7 +226,7 @@ describe('Módulo administrativo Zero Trust (RF032, RF034, RF037)', () => {
     const tarifas = await listarTarifasPagamento();
     expect(supabase.from).toHaveBeenCalledWith('config_tarifas_pagamento');
     expect(tarifas).toHaveLength(1);
-    expect(tarifas[0]).toMatchObject({ metodo: 'pix', aliquota_gateway_bps: 99, aliquota_plataforma_bps: 1000 });
+    expect(tarifas?.[0]).toMatchObject({ metodo: 'pix', aliquota_gateway_bps: 99, aliquota_plataforma_bps: 1000 });
 
     const upd = await atualizarTarifaPagamento({
       id: 1,
@@ -384,6 +385,39 @@ describe('Denúncias de avaliação no Admin (RF055)', () => {
       { id: 3, idavaliacao: 8, motivo: 'falsa', detalhe: null, criada_em: '2026-12-08T10:00:00Z' },
     ]);
     expect(supabase.from).toHaveBeenLastCalledWith('avaliacao_denuncia');
+  });
+
+  test('[AUT-294] leituras do painel devolvem null quando falham (a tela avisa) em vez de lista vazia', async () => {
+    const falha = { data: null, error: { message: 'Failed to fetch' } };
+    const consulta = (resposta: any) => {
+      const c: any = {};
+      ['select', 'eq', 'order'].forEach((m) => { c[m] = jest.fn(() => c); });
+      c.limit = jest.fn(() => Promise.resolve(resposta));
+      c.then = (ok: any, ko: any) => Promise.resolve(resposta).then(ok, ko);
+      return c;
+    };
+
+    // Sem a lista de admins, o painel mostraria admins como usuários comuns.
+    (supabase.rpc as jest.Mock).mockResolvedValueOnce(falha);
+    expect(await listarAdminsServidor()).toBeNull();
+    (supabase.rpc as jest.Mock).mockResolvedValueOnce({
+      data: null,
+      error: { code: 'PGRST202', message: 'Could not find the function' },
+    });
+    expect(await listarAdminsServidor()).toBeNull();
+    (supabase.rpc as jest.Mock).mockRejectedValueOnce(new Error('rede'));
+    expect(await listarAdminsServidor()).toBeNull();
+
+    (supabase.from as jest.Mock).mockReturnValue(consulta(falha));
+    expect(await listarLogsAuditoriaAdmin()).toBeNull();
+    expect(await listarTarifasPagamento()).toBeNull();
+    expect(await listarCategoriasVideo()).toBeNull();
+
+    // Leitura que deu certo e veio vazia continua sendo lista vazia.
+    (supabase.from as jest.Mock).mockReturnValue(consulta({ data: [], error: null }));
+    expect(await listarLogsAuditoriaAdmin()).toEqual([]);
+    expect(await listarTarifasPagamento()).toEqual([]);
+    expect(await listarCategoriasVideo()).toEqual([]);
   });
 });
 
