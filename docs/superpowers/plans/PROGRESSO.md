@@ -248,6 +248,8 @@ Varredura do código das telas em 10/12/2026 (5 frentes, só leitura): cerca de 
 
 Suíte do app: 83 suítes, 293 testes passando; `tsc` limpo. O próximo AUT livre é o 263.
 
+**Lote 1 publicado em 11/12/2026:** merge do AlugApp/AlugApp#68 (`c74d47a`), autorizado pelo dono; CI e Vercel com sucesso. Conferido no site: o cabeçalho `Permissions-Policy` já traz `camera=(self), microphone=(self)`, e o JavaScript publicado (`main.2e15f44d.js`) tem a conversa em `z-[60]`, o "Ver mais / Ver menos", a confirmação das tarifas e não tem mais o campo Biografia. Falta o dono conferir no site, com um aluguel real, as provas da entrega (a câmera abre e "Tirar foto" fica acima da barra inferior) e os avisos de mensagem depois de 1 hora com o site aberto.
+
 Lotes ainda não autorizados:
 - **Lote 2:** verificação em duas etapas que libera o acesso quando a checagem falha; X que apaga a foto do anúncio na hora; anúncio "publicado com sucesso" sem as fotos; "2.000" que vira R$ 2,00; erro de rede que manda para "Complete seu perfil"; modais do Perfil, do Admin e do Chat sem rolagem e sob a barra inferior; erro de rede mostrado como lista vazia; "Pagar" que não abre no iPhone e cria outro checkout a cada toque; e os médios do Chat.
 - **Lote 3 (Android):** botão voltar do Android, "Baixar dossiê" no app e área segura no Android 15+.
