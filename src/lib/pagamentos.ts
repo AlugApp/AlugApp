@@ -61,6 +61,12 @@ export interface ContaRecebedorResumo {
     mp_user_id?: string;
   };
   expira_em: string | null;
+  /**
+   * true quando a consulta falhou (rede, servidor): não se sabe se a conta
+   * está conectada. Nesse caso conectada vem false, mas não quer dizer
+   * "não conectada": quem chama não deve pedir para conectar.
+   */
+  erro?: boolean;
 }
 
 export const TARIFAS_FALLBACK_PADRAO: readonly TarifaPagamentoConfig[] = [
@@ -546,22 +552,27 @@ export async function buscarTarifasPagamento(
   }
 }
 
-/** Consulta de forma segura apenas o status da própria conta Mercado Pago conectada (nunca tokens). */
+/**
+ * Consulta de forma segura apenas o status da própria conta Mercado Pago conectada (nunca tokens).
+ * A função do banco sempre responde um objeto (inclusive "não conectada"); erro ou resposta
+ * vazia é falha de consulta e volta com erro = true.
+ */
 export async function buscarMinhaContaRecebedor(
   gateway = 'mercadopago'
 ): Promise<ContaRecebedorResumo> {
-  const padrao: ContaRecebedorResumo = {
+  const semResposta: ContaRecebedorResumo = {
     conectada: false,
     gateway,
     status: 'nao_conectada',
     resumo: {},
     expira_em: null,
+    erro: true,
   };
   try {
     const { data, error } = await supabase.rpc('minha_conta_recebedor', {
       p_gateway: gateway,
     });
-    if (error || !data || typeof data !== 'object') return padrao;
+    if (error || !data || typeof data !== 'object') return semResposta;
     const obj = data as Record<string, unknown>;
     return {
       conectada: Boolean(obj.conectada),
@@ -571,20 +582,24 @@ export async function buscarMinhaContaRecebedor(
       expira_em: obj.expira_em ? String(obj.expira_em) : null,
     };
   } catch {
-    return padrao;
+    return semResposta;
   }
 }
 
-/** Verifica se o locador de uma solicitação já possui conta Mercado Pago ativa conectada. */
-export async function locadorSolicitacaoTemContaMP(idsolicitacao: number): Promise<boolean> {
+/**
+ * Verifica se o locador de uma solicitação já possui conta Mercado Pago ativa conectada.
+ * null quando a consulta falhou (rede, servidor): não se sabe, e o Chat não trava o
+ * "Pagar" com um motivo que pode ser falso (o servidor recusa se faltar a conta).
+ */
+export async function locadorSolicitacaoTemContaMP(idsolicitacao: number): Promise<boolean | null> {
   try {
     const { data, error } = await supabase.rpc('locador_solicitacao_tem_conta_mp', {
       p_idsolicitacao: idsolicitacao,
     });
-    if (error) return false;
-    return Boolean(data);
+    if (error || typeof data !== 'boolean') return null;
+    return data;
   } catch {
-    return false;
+    return null;
   }
 }
 

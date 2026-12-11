@@ -139,8 +139,14 @@ export default function NotificacoesBell({ onGoToChat, onGoToPerfil, onGoToPagam
       </button>
 
       {aberta && (
-        <div className="fixed top-16 right-4 left-4 md:absolute md:top-full md:right-0 md:left-auto md:mt-2 md:w-96 w-auto bg-white rounded-2xl shadow-xl border border-gray-100 z-50 overflow-hidden">
-          <div className="flex items-center justify-between px-4 py-3 border-b border-gray-100">
+        // z-[90]: acima da barra inferior (z-50, que vem depois no DOM e cobria o menu).
+        // Altura limitada à tela visível, terminando acima da barra inferior (h-16):
+        // no celular, 4rem do topo + 4rem da barra + 1rem de folga; no PC, o
+        // cabeçalho é mais alto. Só a lista rola; o topo e "Abrir Chat" ficam à vista.
+        <div
+          className="fixed top-16 right-4 left-4 md:absolute md:top-full md:right-0 md:left-auto md:mt-2 md:w-96 w-auto bg-white rounded-2xl shadow-xl border border-gray-100 z-[90] overflow-hidden flex flex-col max-h-[calc(100vh-9rem)] supports-[height:100dvh]:max-h-[calc(100dvh-9rem)] md:max-h-[calc(100vh-11rem)] md:supports-[height:100dvh]:max-h-[calc(100dvh-11rem)]"
+        >
+          <div className="flex items-center justify-between px-4 py-3 border-b border-gray-100 flex-shrink-0">
             <div className="flex items-center gap-2">
               <p className="text-xs font-bold text-gray-700 uppercase tracking-wide">Notificações</p>
               {naoLidas > 0 && (
@@ -173,7 +179,7 @@ export default function NotificacoesBell({ onGoToChat, onGoToPerfil, onGoToPagam
               Nenhuma notificação por enquanto.
             </p>
           ) : (
-            <ul className="max-h-96 overflow-y-auto divide-y divide-gray-50">
+            <ul className="flex-1 min-h-0 md:max-h-96 overflow-y-auto overscroll-contain divide-y divide-gray-50">
               {notificacoes.map((n) => {
                 const visual = obterVisualNotificacao(n.tipo);
                 const valorFmt = formatarValorCentavosBRL(n.valor_centavos);
@@ -258,7 +264,7 @@ export default function NotificacoesBell({ onGoToChat, onGoToPerfil, onGoToPagam
               setAberta(false);
               onGoToChat();
             }}
-            className="w-full py-2.5 text-xs font-semibold text-blue-600 hover:bg-blue-50 transition border-t border-gray-100"
+            className="w-full py-2.5 text-xs font-semibold text-blue-600 hover:bg-blue-50 transition border-t border-gray-100 flex-shrink-0"
           >
             Abrir Chat →
           </button>

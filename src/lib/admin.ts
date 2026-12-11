@@ -37,26 +37,24 @@ export function getAdminEmails(): string[] {
 
 /**
  * Busca no servidor a lista real de e-mails administradores registrados na tabela public.admins.
+ * Devolve null quando a leitura falha: sem a lista, o painel mostraria os
+ * admins como usuários comuns (com "Banir", lixeira e "Tornar Admin"), então
+ * a tela avisa e esconde essas ações até a lista carregar.
  */
-export async function listarAdminsServidor(): Promise<string[]> {
+export async function listarAdminsServidor(): Promise<string[] | null> {
   try {
     const { data, error } = await supabase.rpc('admin_listar_admins');
-    if (error) {
-      if (isRpcIndisponivel(error)) {
-        return getAdminEmails();
-      }
-      return getAdminEmails();
+    if (error || !Array.isArray(data)) {
+      return null;
     }
 
-    const emails = Array.isArray(data)
-      ? data
-          .map((row: { email?: string }) => String(row?.email ?? '').trim().toLowerCase())
-          .filter(Boolean)
-      : [];
+    const emails = data
+      .map((row: { email?: string }) => String(row?.email ?? '').trim().toLowerCase())
+      .filter(Boolean);
 
     return emails.length > 0 ? Array.from(new Set(emails)) : getAdminEmails();
   } catch {
-    return getAdminEmails();
+    return null;
   }
 }
 
@@ -633,8 +631,9 @@ export interface TarifaPagamentoAdmin {
 
 /**
  * Lista as configurações vigentes de tarifas por método de pagamento.
+ * Devolve null quando a leitura falha, para a tela avisar em vez de mostrar "nenhuma tarifa".
  */
-export async function listarTarifasPagamento(): Promise<TarifaPagamentoAdmin[]> {
+export async function listarTarifasPagamento(): Promise<TarifaPagamentoAdmin[] | null> {
   try {
     const { data, error } = await supabase
       .from('config_tarifas_pagamento')
@@ -642,7 +641,7 @@ export async function listarTarifasPagamento(): Promise<TarifaPagamentoAdmin[]> 
       .order('ordem', { ascending: true });
 
     if (error || !Array.isArray(data)) {
-      return [];
+      return null;
     }
 
     return data.map((row: any) => ({
@@ -659,7 +658,7 @@ export async function listarTarifasPagamento(): Promise<TarifaPagamentoAdmin[]> 
       atualizado_em: String(row.atualizado_em ?? ''),
     }));
   } catch {
-    return [];
+    return null;
   }
 }
 
@@ -765,23 +764,24 @@ export function mudancasTarifa(
 /**
  * Categorias com a marca "sugere vídeo" (RF048): quando marcada, o anúncio novo
  * da categoria já nasce com a caixa de vídeo obrigatório marcada.
+ * Devolve null quando a leitura falha, para a tela avisar em vez de mostrar "nenhuma categoria".
  */
 export async function listarCategoriasVideo(): Promise<
-  Array<{ idcategoria: number; nome_categoria: string; sugere_video: boolean }>
+  Array<{ idcategoria: number; nome_categoria: string; sugere_video: boolean }> | null
 > {
   try {
     const { data, error } = await supabase
       .from('categoria')
       .select('idcategoria, nome_categoria, sugere_video')
       .order('nome_categoria', { ascending: true });
-    if (error || !Array.isArray(data)) return [];
+    if (error || !Array.isArray(data)) return null;
     return data.map((row: any) => ({
       idcategoria: Number(row.idcategoria),
       nome_categoria: String(row.nome_categoria ?? ''),
       sugere_video: Boolean(row.sugere_video),
     }));
   } catch {
-    return [];
+    return null;
   }
 }
 
@@ -856,9 +856,10 @@ export interface AdminAuditLog {
 }
 
 /**
- * Carrega os logs imutáveis de auditoria diretamente da tabela server-side public.admin_audit_logs
+ * Carrega os logs imutáveis de auditoria diretamente da tabela server-side public.admin_audit_logs.
+ * Devolve null quando a leitura falha, para a tela avisar em vez de mostrar "nenhum log".
  */
-export async function listarLogsAuditoriaAdmin(): Promise<AdminAuditLog[]> {
+export async function listarLogsAuditoriaAdmin(): Promise<AdminAuditLog[] | null> {
   try {
     const { data, error } = await supabase
       .from('admin_audit_logs')
@@ -867,7 +868,7 @@ export async function listarLogsAuditoriaAdmin(): Promise<AdminAuditLog[]> {
       .limit(300);
 
     if (error || !Array.isArray(data)) {
-      return [];
+      return null;
     }
 
     return data.map((row: any) => ({
@@ -879,7 +880,7 @@ export async function listarLogsAuditoriaAdmin(): Promise<AdminAuditLog[]> {
       details: row.detalhes ? String(row.detalhes) : undefined,
     }));
   } catch {
-    return [];
+    return null;
   }
 }
 

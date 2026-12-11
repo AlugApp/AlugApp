@@ -1,12 +1,49 @@
 import { RefObject, useEffect, useRef } from 'react';
 
 const FOCAVEIS = 'button, input, a[href], textarea, select, video[controls], [tabindex]:not([tabindex="-1"])';
+const JANELA_MODAL = '[aria-modal="true"]';
+
+/**
+ * Outra janela modal em que a tecla foi dada (a confirmação do DialogoHost
+ * aberta sobre esta, ou outra janela por cima), ou null se a tecla é desta.
+ */
+function outraJanela(e: KeyboardEvent, painel: HTMLElement | null): Element | null {
+  const nossa = painel ? painel.closest(JANELA_MODAL) ?? painel : null;
+  for (const el of [e.target, document.activeElement]) {
+    if (!(el instanceof Element)) continue;
+    const janela = el.closest(JANELA_MODAL);
+    if (janela && janela !== nossa) return janela;
+  }
+  return null;
+}
+
+/** Tab e Shift+Tab rodam entre os controles da janela, sem sair dela. */
+function prenderTab(e: KeyboardEvent, janela: Element) {
+  const focaveis = Array.from(janela.querySelectorAll<HTMLElement>(FOCAVEIS)).filter(
+    (el) => !el.hasAttribute('disabled'),
+  );
+  if (focaveis.length === 0) return;
+  const primeiro = focaveis[0];
+  const ultimo = focaveis[focaveis.length - 1];
+  const ativoAgora = document.activeElement;
+  const fora = !janela.contains(ativoAgora);
+  if (e.shiftKey && (ativoAgora === primeiro || fora)) {
+    e.preventDefault();
+    ultimo.focus();
+  } else if (!e.shiftKey && (ativoAgora === ultimo || fora)) {
+    e.preventDefault();
+    primeiro.focus();
+  }
+}
 
 /**
  * Janela sobre a tela (o mesmo comportamento do ModalContrato): ao abrir, o
  * foco vai para dentro (focoInicial ou o primeiro controle); Esc fecha
  * quando podeFechar; Tab não sai da janela; ao fechar, o foco volta para
  * quem abriu. Com ativo = false (outra janela por cima), nada disso vale.
+ * Tecla dada dentro de outra janela modal (a confirmação do DialogoHost
+ * aberta sobre esta) fica com ela: Esc é dela, e o Tab roda dentro dela em
+ * vez de trazer o foco para esta janela, atrás.
  */
 export function useDialogoAcessivel(
   painelRef: RefObject<HTMLElement | null>,
@@ -33,6 +70,14 @@ export function useDialogoAcessivel(
     inicial?.focus();
 
     const aoTeclar = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' && e.key !== 'Tab') return;
+      const atual = painelRef.current;
+      const outra = outraJanela(e, atual);
+      if (outra) {
+        // A confirmação do DialogoHost não prende o Tab: ele roda dentro dela.
+        if (e.key === 'Tab' && !e.defaultPrevented) prenderTab(e, outra);
+        return;
+      }
       if (e.key === 'Escape') {
         if (podeFecharRef.current) {
           e.preventDefault();
@@ -40,23 +85,7 @@ export function useDialogoAcessivel(
         }
         return;
       }
-      const atual = painelRef.current;
-      if (e.key !== 'Tab' || !atual) return;
-      const focaveis = Array.from(atual.querySelectorAll<HTMLElement>(FOCAVEIS)).filter(
-        (el) => !el.hasAttribute('disabled'),
-      );
-      if (focaveis.length === 0) return;
-      const primeiro = focaveis[0];
-      const ultimo = focaveis[focaveis.length - 1];
-      const ativoAgora = document.activeElement;
-      const fora = !atual.contains(ativoAgora);
-      if (e.shiftKey && (ativoAgora === primeiro || fora)) {
-        e.preventDefault();
-        ultimo.focus();
-      } else if (!e.shiftKey && (ativoAgora === ultimo || fora)) {
-        e.preventDefault();
-        primeiro.focus();
-      }
+      if (atual) prenderTab(e, atual);
     };
     document.addEventListener('keydown', aoTeclar);
     return () => {

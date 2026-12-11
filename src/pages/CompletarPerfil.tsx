@@ -110,6 +110,13 @@ export default function CompletarPerfil() {
     }
     const isoDate = `${yStr}-${mStr}-${dStr}`;
 
+    // Sessão aberta sem o usuário carregado: antes, o envio travava em "SALVANDO...".
+    const authId = user?.id;
+    if (!authId) {
+      setError('Sua conta ainda está carregando. Aguarde um instante e tente de novo.');
+      return;
+    }
+
     setLoading(true);
 
     // CPF duplicado: o banco não responde se um CPF existe (seria um oráculo
@@ -121,7 +128,7 @@ export default function CompletarPerfil() {
     if (phoneExists) { setError('Número de celular já cadastrado. Utilize outro número ou faça login.'); setLoading(false); return; }
 
     const perfil = {
-      auth_id: user!.id,
+      auth_id: authId,
       fullName: formData.fullName,
       email: googleEmail,
       cpf: formData.cpf,

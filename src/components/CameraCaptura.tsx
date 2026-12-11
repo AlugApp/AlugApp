@@ -7,6 +7,7 @@ import {
   restricoesDaCaptura,
 } from '../lib/gravacao';
 import type { TipoProva } from '../lib/evidencias';
+import { isNativeApp } from '../lib/deepLink';
 import { useDialogoAcessivel } from '../hooks/useDialogoAcessivel';
 
 /**
@@ -23,8 +24,41 @@ interface CameraCapturaProps {
   onCancelar: () => void;
 }
 
-export const MENSAGEM_PERMISSAO_CAMERA = 'Permita o acesso à câmera e ao microfone para continuar.';
 export const MENSAGEM_SEM_GRAVACAO = 'Este navegador não grava vídeo. Use o app AlugApp ou o Google Chrome.';
+
+/**
+ * Texto da falha ao abrir a câmera, pelo tipo do erro do getUserMedia: a
+ * pessoa precisa saber se negou a permissão, se não há câmera ou se outro
+ * app está com ela. Na foto não se fala de microfone (ela não o pede). No
+ * app Android, a permissão negada de vez só volta pelas Configurações.
+ */
+export function mensagemErroCamera(erro: unknown, tipo: TipoProva, nativo: boolean): string {
+  const nome = erro && typeof erro === 'object' && 'name' in erro ? String((erro as { name: unknown }).name) : '';
+  const recursos = tipo === 'video' ? 'a câmera e o microfone' : 'a câmera';
+  switch (nome) {
+    // PermissionDeniedError: nome antigo do Chrome. SecurityError: a página não pode pedir.
+    case 'NotAllowedError':
+    case 'PermissionDeniedError':
+    case 'SecurityError':
+      return nativo
+        ? `O AlugApp não tem permissão para usar ${recursos}. Libere em Configurações > Apps > AlugApp > Permissões e tente de novo.`
+        : `Permita o acesso ${tipo === 'video' ? 'à câmera e ao microfone' : 'à câmera'} para continuar. Se você negou antes, libere nas permissões do site (no ícone ao lado do endereço) e tente de novo.`;
+    case 'NotFoundError':
+    case 'DevicesNotFoundError':
+      return tipo === 'video'
+        ? 'Não encontramos câmera ou microfone neste aparelho.'
+        : 'Não encontramos uma câmera neste aparelho.';
+    case 'NotReadableError':
+    case 'TrackStartError':
+    case 'AbortError':
+      return `${tipo === 'video' ? 'A câmera ou o microfone está' : 'A câmera está'} em uso por outro app ou não respondeu. Feche os outros apps que usam a câmera e tente de novo.`;
+    default:
+      return 'Não foi possível abrir a câmera. Volte e tente de novo.';
+  }
+}
+
+/** Navegador sem getUserMedia (antigo, ou a página fora de HTTPS). */
+export const MENSAGEM_SEM_CAMERA = 'Este navegador não abre a câmera. Use o app AlugApp ou o Google Chrome atualizado.';
 const MENSAGEM_FALHA_FOTO = 'Não foi possível tirar a foto. Tente de novo.';
 const MENSAGEM_FALHA_VIDEO = 'Não foi possível gravar o vídeo. Tente de novo.';
 const MENSAGEM_CAMERA_ABRINDO = 'A câmera ainda está abrindo. Tente de novo em instantes.';
@@ -70,7 +104,7 @@ export default function CameraCaptura({ tipo, codigo, onCapturado, onCancelar }:
     let fechada = false;
     const dispositivos = typeof navigator !== 'undefined' ? navigator.mediaDevices : undefined;
     if (!dispositivos || typeof dispositivos.getUserMedia !== 'function') {
-      setErro(MENSAGEM_PERMISSAO_CAMERA);
+      setErro(MENSAGEM_SEM_CAMERA);
       return undefined;
     }
     dispositivos
@@ -89,8 +123,8 @@ export default function CameraCaptura({ tipo, codigo, onCapturado, onCancelar }:
         }
         setPronta(true);
       })
-      .catch(() => {
-        if (!fechada) setErro(MENSAGEM_PERMISSAO_CAMERA);
+      .catch((e: unknown) => {
+        if (!fechada) setErro(mensagemErroCamera(e, tipo, isNativeApp()));
       });
     return () => {
       fechada = true;

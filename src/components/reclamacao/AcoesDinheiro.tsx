@@ -1,6 +1,7 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CheckCircle, Clock, CreditCard, ExternalLink, RotateCcw, XCircle } from 'lucide-react';
 import { confirmar } from '../../lib/dialogo';
+import { LINK_RESERVA_VALE_MS, reservarJanela } from '../../lib/janelaExterna';
 import {
   buscarTarifasPagamento,
   calcularOpcoesPagamento,
@@ -72,8 +73,27 @@ export default function AcoesDinheiro({
   onAtualizar,
 }: AcoesDinheiroProps) {
   const [ocupado, setOcupado] = useState(false);
+  // Trava síncrona: dois toques seguidos não geram dois pagamentos.
+  const ocupadoRef = useRef(false);
   const [aviso, setAviso] = useState<Aviso | null>(null);
-  const [checkoutUrl, setCheckoutUrl] = useState<string | null>(null);
+  // Checkout da indenização gerado agora há pouco, só na memória da tela: cada
+  // "Pagar" chama o servidor de novo (que confere prazo, "por fora" informado e
+  // valor). O link fica à mostra para o caso de a aba não ter chegado ao
+  // Mercado Pago (no PWA instalado isso pode acontecer sem aviso) e sai quando
+  // a situação da dívida muda (e não volta se ela voltar) ou depois de
+  // LINK_RESERVA_VALE_MS.
+  const situacao = [pagarPeloApp?.acao, prazoEm, valorCentavos, porForaOferecidoEm, porForaDisponivel]
+    .map((v) => String(v ?? ''))
+    .join('|');
+  const [gerado, setGerado] = useState<{ url: string; metodo: string; situacao: string; abriu: boolean } | null>(null);
+  const prazoDoLink = useRef<number | undefined>(undefined);
+  const esquecerLink = useCallback((url: string) => {
+    setGerado((atual) => (atual?.url === url ? null : atual));
+  }, []);
+  useEffect(() => () => window.clearTimeout(prazoDoLink.current), []);
+  useEffect(() => {
+    setGerado((atual) => (atual && atual.situacao !== situacao ? null : atual));
+  }, [situacao]);
   const [tarifas, setTarifas] = useState<TarifaPagamentoConfig[]>([...TARIFAS_FALLBACK_PADRAO]);
   const [metodo, setMetodo] = useState<MetodoIndenizacao>('pix');
 
@@ -99,38 +119,55 @@ export default function AcoesDinheiro({
     return calcularOpcoesPagamento(valorCentavos, semTaxaAlugapp);
   }, [pagaIndenizacao, valorCentavos, tarifas]);
   const opcaoAtiva = opcoes.find((o) => o.metodo === metodo) ?? opcoes[0];
+  const metodoEscolhido = (opcaoAtiva?.metodo as MetodoIndenizacao | undefined) ?? 'pix';
+  // Link gerado para o meio escolhido, com a dívida na mesma situação.
+  const linkDoMeio =
+    pagaIndenizacao && gerado && gerado.situacao === situacao && gerado.metodo === metodoEscolhido ? gerado : null;
+  const abaBloqueada = Boolean(linkDoMeio && !linkDoMeio.abriu);
 
   const executar = async (fn: () => Promise<Aviso | null>) => {
-    if (ocupado) return;
+    if (ocupadoRef.current) return;
+    ocupadoRef.current = true;
     setOcupado(true);
     setAviso(null);
     try {
       setAviso(await fn());
     } finally {
+      ocupadoRef.current = false;
       setOcupado(false);
     }
   };
 
-  const pagar = () =>
-    executar(async () => {
+  // Pagamento da indenização (A14). Na web, a aba do pagamento abre no próprio
+  // toque e só depois vai para o link (o Safari do iPhone bloqueia em silêncio
+  // a aba aberta depois do await; lib/janelaExterna). Cada toque chama o servidor.
+  const pagar = () => {
+    if (ocupadoRef.current) return;
+    // Antes de qualquer await (no app não reserva nada).
+    const janela = pagarPeloApp?.acao === 'indenizacao' ? reservarJanela('Abrindo o pagamento no Mercado Pago...') : null;
+    return executar(async () => {
       if (pagarPeloApp?.acao === 'tentar_de_novo') {
         const r = await tentarEstornoDeNovo(tipo, id);
         if (!r.ok) return { tom: 'erro', texto: r.erro ?? 'Não foi possível pedir o estorno.' };
         onAtualizar();
         return { tom: 'info', texto: 'Pedido enviado. O estorno é refeito na sua conta do Mercado Pago em alguns minutos.' };
       }
-      const escolhido = (opcaoAtiva?.metodo as MetodoIndenizacao | undefined) ?? 'pix';
-      const r = await pagarIndenizacao(id, escolhido);
+      const r = await pagarIndenizacao(id, metodoEscolhido);
       if (r.ok) {
-        setCheckoutUrl(r.checkoutUrl);
-        window.open(r.checkoutUrl, '_blank', 'noopener,noreferrer');
+        const url = r.checkoutUrl;
+        const abriu = janela?.navegar(url) ?? false;
+        setGerado({ url, metodo: metodoEscolhido, situacao, abriu });
+        window.clearTimeout(prazoDoLink.current);
+        prazoDoLink.current = window.setTimeout(() => esquecerLink(url), LINK_RESERVA_VALE_MS);
         return null;
       }
+      janela?.fechar();
       // Por fora liberado (conta do locador sem Mercado Pago) ou já informado: recarrega para mostrar.
       const porFora = r.porFora || r.codigo === 'por_fora_aguardando';
       if (porFora) onAtualizar();
       return { tom: porFora ? 'info' : 'erro', texto: r.erro };
     });
+  };
 
   const pagueiPorFora = () =>
     executar(async () => {
@@ -228,7 +265,24 @@ export default function AcoesDinheiro({
               })}
             </fieldset>
           )}
-          {pagarPeloApp && (
+          {pagarPeloApp && linkDoMeio && abaBloqueada ? (
+            // O navegador bloqueou a aba aberta pelo app: o link gerado vira o
+            // botão principal (o toque no link abre direto, sem bloqueio).
+            <>
+              <p role="status" className="text-xs text-blue-800 bg-blue-50 border border-blue-200 rounded-lg px-3 py-2">
+                O navegador não abriu o pagamento sozinho. Toque no botão abaixo para abrir.
+              </p>
+              <a
+                href={linkDoMeio.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full py-2.5 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-xl transition flex items-center justify-center gap-2"
+              >
+                <ExternalLink className="w-4 h-4" aria-hidden="true" />
+                Abrir o pagamento
+              </a>
+            </>
+          ) : pagarPeloApp ? (
             <button
               type="button"
               onClick={pagar}
@@ -240,23 +294,24 @@ export default function AcoesDinheiro({
               ) : (
                 <RotateCcw className="w-4 h-4" aria-hidden="true" />
               )}
-              {rotuloPagar}
+              {ocupado && pagarPeloApp.acao === 'indenizacao' ? 'Gerando o pagamento...' : rotuloPagar}
             </button>
-          )}
+          ) : null}
           {pagaIndenizacao && valorCentavos ? (
             <p className="text-[11px] text-gray-500">
               {`Valor do acordo: ${formatarCentavosBRL(valorCentavos)}. A tarifa do meio de pagamento é somada; o AlugApp não cobra taxa sobre o acordo.`}
             </p>
           ) : null}
-          {checkoutUrl && (
+          {linkDoMeio && !abaBloqueada && (
+            // No PWA instalado a aba pode não chegar ao checkout sem dar sinal.
             <a
-              href={checkoutUrl}
+              href={linkDoMeio.url}
               target="_blank"
               rel="noopener noreferrer"
-              className="w-full py-2 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-xl transition flex items-center justify-center gap-1.5"
+              className="w-full py-1.5 text-[11px] font-semibold text-blue-700 underline hover:text-blue-800 flex items-center justify-center gap-1"
             >
-              <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
-              Abrir o pagamento de novo
+              <ExternalLink className="w-3 h-3" aria-hidden="true" />
+              Se o pagamento não abriu, toque aqui
             </a>
           )}
           {porForaDisponivel && (

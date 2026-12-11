@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import {
-  AVISO_SEM_CAUCAO, CaixaAvisoSemCaucao, CampoExigeVideo, CampoParcelamentoAnuncio, CampoValorDiaria, CartoesPreco,
-  IndisponibilidadeAnuncio, useExigeVideo,
+  AVISO_SEM_CAUCAO, CaixaAvisoSemCaucao, CampoExigeVideo, CampoParcelamentoAnuncio, CampoValorDiaria, CampoValorReposicao,
+  CartoesPreco, IndisponibilidadeAnuncio, useExigeVideo,
 } from '../FormAnuncio';
+import { lerValor } from '../../lib/limites';
 
 function Precos() {
   const [semanal, setSemanal] = useState('10');
@@ -153,5 +154,53 @@ describe('Formulário do anúncio: taxa do AlugApp', () => {
   test('[AUT-174] o cartão da diária mostra quanto o locador recebe depois da taxa', () => {
     render(<Precos />);
     expect(screen.getByText('Você recebe R$ 9,00')).toBeInTheDocument();
+  });
+});
+
+/** Campos de reposição e diária ligados como em Criar e Editar Anúncio (número lido com lerValor). */
+function ValoresDoAnuncio() {
+  const [reposicao, setReposicao] = useState('');
+  const [diaria, setDiaria] = useState('');
+  return (
+    <>
+      <CampoValorDiaria valor={diaria} onChange={setDiaria} numero={lerValor(diaria)} />
+      <CampoValorReposicao valor={reposicao} onChange={setReposicao} numero={lerValor(reposicao)} />
+    </>
+  );
+}
+
+/** Digita tecla a tecla, como no celular: cada tecla é um onChange com o texto do campo mais a tecla. */
+function digitarNoCampo(campo: HTMLInputElement, texto: string) {
+  for (const tecla of texto) fireEvent.change(campo, { target: { value: campo.value + tecla } });
+}
+
+// Varredura do front-end, lote 2 (A7): "2.000" na reposição ia para o contrato como R$ 2,00
+describe('Valor entendido nos campos de valor (A7)', () => {
+  test('[AUT-279] digitar "2.000" na reposição fica dois mil, com o valor entendido logo abaixo do campo', () => {
+    render(<ValoresDoAnuncio />);
+    const reposicao = screen.getByLabelText(/Valor de reposição do item/) as HTMLInputElement;
+    expect(screen.queryByText(/^Valor entendido/)).toBeNull();
+
+    digitarNoCampo(reposicao, '2.000');
+    expect(reposicao.value).toBe('2.000');
+    expect(screen.getByText('Valor entendido: R$ 2.000,00')).toBeInTheDocument();
+    expect(reposicao).toHaveAccessibleDescription(/Valor entendido: R\$ 2\.000,00/);
+    // R$ 2.000,00 está na faixa da reposição: sem erro.
+    expect(reposicao).toHaveAttribute('aria-invalid', 'false');
+
+    // Quem só tem ponto no teclado: "25.5" continua decimal.
+    const diaria = screen.getByLabelText(/Valor da diária/) as HTMLInputElement;
+    digitarNoCampo(diaria, '25.5');
+    expect(diaria.value).toBe('25.5');
+    expect(screen.getByText('Valor entendido: R$ 25,50')).toBeInTheDocument();
+
+    // Colado com "R$ " e milhar.
+    fireEvent.change(reposicao, { target: { value: 'R$ 1.234,56' } });
+    expect(reposicao.value).toBe('1.234,56');
+    expect(screen.getByText('Valor entendido: R$ 1.234,56')).toBeInTheDocument();
+
+    // Apagado, a linha some.
+    fireEvent.change(reposicao, { target: { value: '' } });
+    expect(screen.queryByText(/Valor entendido: R\$ 1\.234/)).toBeNull();
   });
 });

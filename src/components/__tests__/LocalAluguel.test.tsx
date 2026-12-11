@@ -42,6 +42,13 @@ test('sem endereço no cadastro, avisa e não oferece navegação', async () => 
   expect(screen.queryByRole('link', { name: 'Waze' })).not.toBeInTheDocument();
 });
 
+test('[AUT-274] em reclamação o local continua aparecendo (o item ainda pode voltar ao locador)', async () => {
+  responde(local);
+  render(<LocalAluguel idSolicitacao={7} status="em_reclamacao" />);
+  expect(await screen.findByText('Rua A, 10')).toBeInTheDocument();
+  expect(rpc).toHaveBeenCalledWith('local_do_aluguel', { p_idsolicitacao: 7 });
+});
+
 test('antes do pagamento não consulta nem mostra nada', () => {
   responde(local);
   const { container } = render(<LocalAluguel idSolicitacao={7} status="pendente" />);
