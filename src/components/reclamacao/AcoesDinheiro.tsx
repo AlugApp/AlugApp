@@ -1,14 +1,7 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CheckCircle, Clock, CreditCard, ExternalLink, RotateCcw, XCircle } from 'lucide-react';
 import { confirmar } from '../../lib/dialogo';
-import {
-  abrirNoToque,
-  guardarLinkPagamento,
-  lerLinkPagamento,
-  LinkPagamento,
-  linkServe,
-  reservarJanela,
-} from '../../lib/janelaExterna';
+import { LINK_RESERVA_VALE_MS, reservarJanela } from '../../lib/janelaExterna';
 import {
   buscarTarifasPagamento,
   calcularOpcoesPagamento,
@@ -83,14 +76,24 @@ export default function AcoesDinheiro({
   // Trava síncrona: dois toques seguidos não geram dois pagamentos.
   const ocupadoRef = useRef(false);
   const [aviso, setAviso] = useState<Aviso | null>(null);
-  // Último link de pagamento da indenização (também na sessionStorage): o mesmo
-  // meio, com o mesmo valor e o mesmo prazo, reabre o link em vez de criar
-  // outro pagamento (o checkout do Mercado Pago vence junto com o prazo).
-  const chaveLink = `indenizacao:${id}:${valorCentavos ?? ''}`;
-  const [linksGerados, setLinksGerados] = useState<Record<string, LinkPagamento>>({});
-  const link = linksGerados[chaveLink] ?? lerLinkPagamento(chaveLink);
-  // O navegador bloqueou a aba do pagamento: o link vira o botão principal.
-  const [abaBloqueada, setAbaBloqueada] = useState(false);
+  // Checkout da indenização gerado agora há pouco, só na memória da tela: cada
+  // "Pagar" chama o servidor de novo (que confere prazo, "por fora" informado e
+  // valor). O link fica à mostra para o caso de a aba não ter chegado ao
+  // Mercado Pago (no PWA instalado isso pode acontecer sem aviso) e sai quando
+  // a situação da dívida muda (e não volta se ela voltar) ou depois de
+  // LINK_RESERVA_VALE_MS.
+  const situacao = [pagarPeloApp?.acao, prazoEm, valorCentavos, porForaOferecidoEm, porForaDisponivel]
+    .map((v) => String(v ?? ''))
+    .join('|');
+  const [gerado, setGerado] = useState<{ url: string; metodo: string; situacao: string; abriu: boolean } | null>(null);
+  const prazoDoLink = useRef<number | undefined>(undefined);
+  const esquecerLink = useCallback((url: string) => {
+    setGerado((atual) => (atual?.url === url ? null : atual));
+  }, []);
+  useEffect(() => () => window.clearTimeout(prazoDoLink.current), []);
+  useEffect(() => {
+    setGerado((atual) => (atual && atual.situacao !== situacao ? null : atual));
+  }, [situacao]);
   const [tarifas, setTarifas] = useState<TarifaPagamentoConfig[]>([...TARIFAS_FALLBACK_PADRAO]);
   const [metodo, setMetodo] = useState<MetodoIndenizacao>('pix');
 
@@ -117,8 +120,10 @@ export default function AcoesDinheiro({
   }, [pagaIndenizacao, valorCentavos, tarifas]);
   const opcaoAtiva = opcoes.find((o) => o.metodo === metodo) ?? opcoes[0];
   const metodoEscolhido = (opcaoAtiva?.metodo as MetodoIndenizacao | undefined) ?? 'pix';
-  // Link já gerado para o meio escolhido e o prazo de agora.
-  const linkDoMeio = pagaIndenizacao && linkServe(link, metodoEscolhido, prazoEm) ? link : null;
+  // Link gerado para o meio escolhido, com a dívida na mesma situação.
+  const linkDoMeio =
+    pagaIndenizacao && gerado && gerado.situacao === situacao && gerado.metodo === metodoEscolhido ? gerado : null;
+  const abaBloqueada = Boolean(linkDoMeio && !linkDoMeio.abriu);
 
   const executar = async (fn: () => Promise<Aviso | null>) => {
     if (ocupadoRef.current) return;
@@ -135,15 +140,9 @@ export default function AcoesDinheiro({
 
   // Pagamento da indenização (A14). Na web, a aba do pagamento abre no próprio
   // toque e só depois vai para o link (o Safari do iPhone bloqueia em silêncio
-  // a aba aberta depois do await; lib/janelaExterna). O mesmo meio reaproveita
-  // o último link; outro só sai se a pessoa trocar de meio ou pedir.
-  const pagar = (gerarNovo = false) => {
+  // a aba aberta depois do await; lib/janelaExterna). Cada toque chama o servidor.
+  const pagar = () => {
     if (ocupadoRef.current) return;
-    if (pagarPeloApp?.acao === 'indenizacao' && !gerarNovo && linkDoMeio) {
-      setAviso(null);
-      setAbaBloqueada(!abrirNoToque(linkDoMeio.url));
-      return;
-    }
     // Antes de qualquer await (no app não reserva nada).
     const janela = pagarPeloApp?.acao === 'indenizacao' ? reservarJanela('Abrindo o pagamento no Mercado Pago...') : null;
     return executar(async () => {
@@ -155,10 +154,11 @@ export default function AcoesDinheiro({
       }
       const r = await pagarIndenizacao(id, metodoEscolhido);
       if (r.ok) {
-        const novo: LinkPagamento = { url: r.checkoutUrl, metodo: metodoEscolhido, validade: prazoEm ?? null };
-        guardarLinkPagamento(chaveLink, novo);
-        setLinksGerados((atual) => ({ ...atual, [chaveLink]: novo }));
-        setAbaBloqueada(!(janela?.navegar(r.checkoutUrl) ?? false));
+        const url = r.checkoutUrl;
+        const abriu = janela?.navegar(url) ?? false;
+        setGerado({ url, metodo: metodoEscolhido, situacao, abriu });
+        window.clearTimeout(prazoDoLink.current);
+        prazoDoLink.current = window.setTimeout(() => esquecerLink(url), LINK_RESERVA_VALE_MS);
         return null;
       }
       janela?.fechar();
@@ -285,7 +285,7 @@ export default function AcoesDinheiro({
           ) : pagarPeloApp ? (
             <button
               type="button"
-              onClick={() => pagar()}
+              onClick={pagar}
               disabled={ocupado}
               className="w-full py-2.5 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-xl transition flex items-center justify-center gap-2 disabled:opacity-50"
             >
@@ -303,25 +303,16 @@ export default function AcoesDinheiro({
             </p>
           ) : null}
           {linkDoMeio && !abaBloqueada && (
+            // No PWA instalado a aba pode não chegar ao checkout sem dar sinal.
             <a
               href={linkDoMeio.url}
               target="_blank"
               rel="noopener noreferrer"
-              className="w-full py-2 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-xl transition flex items-center justify-center gap-1.5"
+              className="w-full py-1.5 text-[11px] font-semibold text-blue-700 underline hover:text-blue-800 flex items-center justify-center gap-1"
             >
-              <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
-              Abrir o pagamento de novo
+              <ExternalLink className="w-3 h-3" aria-hidden="true" />
+              Se o pagamento não abriu, toque aqui
             </a>
-          )}
-          {linkDoMeio && (
-            <button
-              type="button"
-              onClick={() => pagar(true)}
-              disabled={ocupado}
-              className="w-full py-1.5 text-[11px] font-semibold text-gray-500 underline hover:text-gray-700 disabled:opacity-50"
-            >
-              Gerar outro link de pagamento
-            </button>
           )}
           {porForaDisponivel && (
             <>

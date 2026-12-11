@@ -43,14 +43,7 @@ import {
   textoTaxaAlugappLocador,
 } from '../lib/pagamentos';
 import { isNativeApp } from '../lib/deepLink';
-import {
-  abrirNoToque,
-  guardarLinkPagamento,
-  lerLinkPagamento,
-  LinkPagamento,
-  linkServe,
-  reservarJanela,
-} from '../lib/janelaExterna';
+import { LINK_RESERVA_VALE_MS, reservarJanela } from '../lib/janelaExterna';
 import JanelaSobreposta from '../components/JanelaSobreposta';
 import { ErroCarregar } from '../components/HistoricoPecas';
 import {
@@ -241,8 +234,26 @@ const INTERVALO_RELEITURA_AO_VOLTAR_MS = 5000;
 /** Distância do fim da conversa (px) em que a mensagem nova ainda rola a tela. */
 const PERTO_DO_FIM_PX = 120;
 
-/** Chave do último link de pagamento de um aluguel (lib/janelaExterna). */
-const chaveLinkAluguel = (id: number) => `aluguel:${id}`;
+/** Texto que voltou para o campo de uma conversa depois de um envio que falhou com outra conversa aberta. */
+export const MENSAGEM_TEXTO_NAO_ENVIADO =
+  'A mensagem que você escreveu aqui não foi enviada. O texto voltou para o campo: confira a conexão e envie de novo.';
+
+/**
+ * Checkout gerado agora há pouco, só na memória da tela: cada "Pagar" chama o
+ * servidor de novo (que confere o status e o prazo do pedido). O link fica à
+ * mostra para o caso de a aba não ter chegado ao Mercado Pago (no PWA instalado
+ * isso pode acontecer sem aviso) e sai quando o status do pedido muda ou depois
+ * de LINK_RESERVA_VALE_MS.
+ */
+interface CheckoutGerado {
+  url: string;
+  metodo: string;
+  /** Status do pedido quando o link foi gerado. */
+  status: string;
+  /** false: o navegador bloqueou a aba (o link vira o botão principal). */
+  abriu: boolean;
+}
+
 /** A pessoa de uma conversa aberta (o mesmo outro, no mesmo papel). */
 const chaveConversa = (c: { myRole: string; otherId: number } | null) => (c ? `${c.myRole}:${c.otherId}` : null);
 
@@ -292,11 +303,9 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
   const [payingSolId, setPayingSolId] = useState<number | null>(null);
   // Trava síncrona do "Pagar": dois toques seguidos não geram duas preferências.
   const pagandoRef = useRef(false);
-  // Último link de pagamento de cada aluguel (também na sessionStorage): o mesmo
-  // meio reaproveita o link em vez de criar outra preferência no Mercado Pago.
-  const [checkoutLinks, setCheckoutLinks] = useState<Record<number, LinkPagamento>>({});
-  // Aluguéis em que o navegador bloqueou a aba do checkout: o link vira o botão principal.
-  const [checkoutBloqueado, setCheckoutBloqueado] = useState<Record<number, boolean>>({});
+  // Último checkout gerado de cada aluguel (só na memória; ver CheckoutGerado).
+  const [checkoutGerados, setCheckoutGerados] = useState<Record<number, CheckoutGerado>>({});
+  const prazosCheckout = useRef<Record<number, number>>({});
   const [tarifas, setTarifas] = useState<TarifaPagamentoConfig[]>([...TARIFAS_FALLBACK_PADRAO]);
   const [selectedMetodos, setSelectedMetodos] = useState<Record<number, string>>({});
   const [minhaContaMp, setMinhaContaMp] = useState<ContaRecebedorResumo | null>(null);
@@ -417,166 +426,207 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
   // Já houve leitura boa: uma leitura em segundo plano que falha não troca a
   // lista mostrada pelo erro.
   const listaCarregada = useRef(false);
+  // A leitura mais recente (ver load).
+  const leituraMaisNova = useRef<Promise<void> | null>(null);
   useEffect(
     () => () => {
       leituraLista.current += 1;
+      leituraMaisNova.current = null;
     },
     []
   );
 
-  const load = useCallback(async (silent = false) => {
-    if (!profile?.id) return;
+  const load = useCallback((silent = false): Promise<void> => {
+    if (!profile?.id) return Promise.resolve();
+    const meuId = profile.id;
     const esta = ++leituraLista.current;
     const vigente = () => esta === leituraLista.current;
+    // Leitura que ficou velha espera a mais nova (que pode, por sua vez, esperar
+    // outra): quem fez `await load(true)` só segue com a tela já atualizada.
+    const daMaisNova = () => leituraMaisNova.current ?? undefined;
     const falhou = () => {
-      if (!vigente()) return;
       if (!silent || !listaCarregada.current) setQueryError(MENSAGEM_ERRO_LISTA_CHAT);
       setLoading(false);
     };
-    if (!silent) setLoading(true);
-    // Em paralelo e sem segurar a tela.
-    relerRestricao();
 
-    const [solRes, convRes] = await Promise.all([
-      supabase
-        .from('solicitacao_aluguel')
-        .select('*')
-        .or(`idlocador.eq.${profile.id},idlocatario.eq.${profile.id}`)
-        .order('idsolicitacao', { ascending: false }),
-      supabase
-        .from('conversa_item')
-        .select('*')
-        .or(`idinteressado.eq.${profile.id},idlocador.eq.${profile.id}`)
-        .order('idconversa', { ascending: false }),
-    ]);
-    if (!vigente()) return;
+    const ler = async (): Promise<void> => {
+      if (!silent) setLoading(true);
+      // Em paralelo e sem segurar a tela.
+      relerRestricao();
 
-    const { data: solData, error } = solRes;
-    if (error) {
-      falhou();
-      return;
-    }
-    // Sem a migration 20261205 a tabela não existe: o Chat segue só com os aluguéis.
-    const convData: any[] = convRes.error ? [] : convRes.data || [];
-    const sols: any[] = solData || [];
-    if (sols.length === 0 && convData.length === 0) {
-      setSolicitacoes([]);
-      setConversas([]);
+      const [solRes, convRes] = await Promise.all([
+        supabase
+          .from('solicitacao_aluguel')
+          .select('*')
+          .or(`idlocador.eq.${meuId},idlocatario.eq.${meuId}`)
+          .order('idsolicitacao', { ascending: false }),
+        supabase
+          .from('conversa_item')
+          .select('*')
+          .or(`idinteressado.eq.${meuId},idlocador.eq.${meuId}`)
+          .order('idconversa', { ascending: false }),
+      ]);
+      if (!vigente()) return daMaisNova();
+
+      const { data: solData, error } = solRes;
+      if (error) {
+        falhou();
+        return;
+      }
+      // Sem a migration 20261205 a tabela não existe: o Chat segue só com os aluguéis.
+      const convData: any[] = convRes.error ? [] : convRes.data || [];
+      const sols: any[] = solData || [];
+      if (sols.length === 0 && convData.length === 0) {
+        setSolicitacoes([]);
+        setConversas([]);
+        setQueryError(null);
+        listaCarregada.current = true;
+        setLoading(false);
+        return;
+      }
+
+      const itemIds = Array.from(
+        new Set(
+          [...sols.map((s: any) => s.iditem), ...convData.map((c: any) => c.iditem)].filter(
+            (id: any) => id !== null && id !== undefined
+          )
+        )
+      );
+      const userIds = Array.from(
+        new Set([
+          ...sols.map((s: any) => s.idlocador),
+          ...sols.map((s: any) => s.idlocatario),
+          ...convData.map((c: any) => c.idlocador),
+          ...convData.map((c: any) => c.idinteressado),
+        ])
+      );
+      const convIds = convData.map((c: any) => c.idconversa);
+
+      let itemsRes: { data: any[] | null; error?: any } = itemIds.length > 0
+        ? await supabase.from('item').select('iditem, nome, permite_parcelamento, max_parcelas').in('iditem', itemIds)
+        : { data: [] };
+      if (itemsRes.error && itemIds.length > 0) {
+        itemsRes = await supabase.from('item').select('iditem, nome').in('iditem', itemIds);
+      }
+
+      const [usersRes, fotosRes, avalsRes, msgConvRes, tarifasCarregadas, contaMp] = await Promise.all([
+        supabase.from('perfil_publico').select('id, fullName, avatar_url').in('id', userIds),
+        itemIds.length > 0 ? supabase.from('fotoitem').select('iditem, url_foto').in('iditem', itemIds) : Promise.resolve({ data: [] }),
+        supabase.from('avaliacao').select('idsolicitacao').eq('idavaliador', meuId),
+        convIds.length > 0
+          ? supabase.from('mensagem_conversa').select('idconversa').in('idconversa', convIds)
+          : Promise.resolve({ data: [] }),
+        buscarTarifasPagamento(),
+        buscarMinhaContaRecebedor('mercadopago'),
+      ]);
+      if (!vigente()) return daMaisNova();
+
+      // Só cresce: uma leitura que chegue atrasada não esconde a conversa que acabou de ganhar mensagem.
+      const idsComMensagem = (msgConvRes.data || []).map((m: any) => Number(m.idconversa));
+      setComMensagem((prev) =>
+        idsComMensagem.every((id) => prev.has(id)) ? prev : new Set([...Array.from(prev), ...idsComMensagem])
+      );
+      setTarifas(tarifasCarregadas);
+      // Consulta que falhou não vira "conta não conectada" (fica o que já se sabia).
+      if (!contaMp.erro) setMinhaContaMp(contaMp);
+      setConversas(
+        convData.map((c: any) => ({
+          ...c,
+          item: {
+            nome: itemsRes.data?.find((i: any) => i.iditem === c.iditem)?.nome ?? '—',
+            foto_url: fotosRes.data?.find((f: any) => f.iditem === c.iditem)?.url_foto,
+          },
+          locador_user: usersRes.data?.find((u: any) => u.id === c.idlocador) ?? null,
+          interessado_user: usersRes.data?.find((u: any) => u.id === c.idinteressado) ?? null,
+        }))
+      );
+
+      const solReais = sols.filter((s: any) => !s.eh_moderacao && s.status !== 'moderacao');
+      const merged: Solicitacao[] = solReais.map((s: any) => {
+        const itemInfo = itemsRes.data?.find((i: any) => i.iditem === s.iditem);
+        return {
+          ...s,
+          item: {
+            nome: itemInfo?.nome ?? '—',
+            foto_url: fotosRes.data?.find((f: any) => f.iditem === s.iditem)?.url_foto,
+            permite_parcelamento: Boolean(itemInfo?.permite_parcelamento),
+            max_parcelas: Number(itemInfo?.max_parcelas ?? 1),
+          },
+          locador_user: usersRes.data?.find((u: any) => u.id === s.idlocador) ?? null,
+          locatario_user: usersRes.data?.find((u: any) => u.id === s.idlocatario) ?? null,
+        };
+      });
+
+      // Resumo dos contratos e conta MP dos locadores em paralelo. Só pedidos
+      // feitos com contrato têm hash; os antigos seguem sem contrato. Se a
+      // leitura dos contratos falhar, vem vazia e o resto da tela carrega.
+      const agPagamento = merged.filter((s) => s.status === 'aguardando_pagamento');
+      const [resumosContratos, checks] = await Promise.all([
+        buscarResumosContratos(merged.filter((s) => s.hash_contrato_visto).map((s) => s.idsolicitacao)),
+        Promise.all(
+          agPagamento.map(async (s) => [s.idsolicitacao, await locadorSolicitacaoTemContaMP(s.idsolicitacao)] as const)
+        ),
+      ]);
+      if (!vigente()) return daMaisNova();
+      setContratos(resumosContratos);
+      // Checagem que falhou (null) não trava o "Pagar" com um motivo que pode ser
+      // falso: fica o que já se sabia e, sem nada, o servidor responde no "Pagar".
+      const conhecidos = checks.filter((c): c is readonly [number, boolean] => c[1] !== null);
+      if (conhecidos.length > 0) {
+        setLocadorMpPorSol((prev) => {
+          const next = { ...prev };
+          for (const [sid, ok] of conhecidos) next[sid] = ok;
+          return next;
+        });
+      }
+
+      const avaliadas = new Set<number>();
+      (avalsRes.data || []).forEach((a: any) => {
+        if (a.idsolicitacao) avaliadas.add(Number(a.idsolicitacao));
+      });
+      setAvaliadasSet(avaliadas);
+      setSolicitacoes(merged);
       setQueryError(null);
       listaCarregada.current = true;
       setLoading(false);
-      return;
-    }
+    };
 
-    const itemIds = Array.from(
-      new Set(
-        [...sols.map((s: any) => s.iditem), ...convData.map((c: any) => c.iditem)].filter(
-          (id: any) => id !== null && id !== undefined
-        )
-      )
-    );
-    const userIds = Array.from(
-      new Set([
-        ...sols.map((s: any) => s.idlocador),
-        ...sols.map((s: any) => s.idlocatario),
-        ...convData.map((c: any) => c.idlocador),
-        ...convData.map((c: any) => c.idinteressado),
-      ])
-    );
-    const convIds = convData.map((c: any) => c.idconversa);
-
-    let itemsRes: { data: any[] | null; error?: any } = itemIds.length > 0
-      ? await supabase.from('item').select('iditem, nome, permite_parcelamento, max_parcelas').in('iditem', itemIds)
-      : { data: [] };
-    if (itemsRes.error && itemIds.length > 0) {
-      itemsRes = await supabase.from('item').select('iditem, nome').in('iditem', itemIds);
-    }
-
-    const [usersRes, fotosRes, avalsRes, msgConvRes, tarifasCarregadas, contaMp] = await Promise.all([
-      supabase.from('perfil_publico').select('id, fullName, avatar_url').in('id', userIds),
-      itemIds.length > 0 ? supabase.from('fotoitem').select('iditem, url_foto').in('iditem', itemIds) : Promise.resolve({ data: [] }),
-      supabase.from('avaliacao').select('idsolicitacao').eq('idavaliador', profile.id),
-      convIds.length > 0
-        ? supabase.from('mensagem_conversa').select('idconversa').in('idconversa', convIds)
-        : Promise.resolve({ data: [] }),
-      buscarTarifasPagamento(),
-      buscarMinhaContaRecebedor('mercadopago'),
-    ]);
-    if (!vigente()) return;
-
-    // Só cresce: uma leitura que chegue atrasada não esconde a conversa que acabou de ganhar mensagem.
-    const idsComMensagem = (msgConvRes.data || []).map((m: any) => Number(m.idconversa));
-    setComMensagem((prev) =>
-      idsComMensagem.every((id) => prev.has(id)) ? prev : new Set([...Array.from(prev), ...idsComMensagem])
-    );
-    setTarifas(tarifasCarregadas);
-    // Consulta que falhou não vira "conta não conectada" (fica o que já se sabia).
-    if (!contaMp.erro) setMinhaContaMp(contaMp);
-    setConversas(
-      convData.map((c: any) => ({
-        ...c,
-        item: {
-          nome: itemsRes.data?.find((i: any) => i.iditem === c.iditem)?.nome ?? '—',
-          foto_url: fotosRes.data?.find((f: any) => f.iditem === c.iditem)?.url_foto,
-        },
-        locador_user: usersRes.data?.find((u: any) => u.id === c.idlocador) ?? null,
-        interessado_user: usersRes.data?.find((u: any) => u.id === c.idinteressado) ?? null,
-      }))
-    );
-
-    const solReais = sols.filter((s: any) => !s.eh_moderacao && s.status !== 'moderacao');
-    const merged: Solicitacao[] = solReais.map((s: any) => {
-      const itemInfo = itemsRes.data?.find((i: any) => i.iditem === s.iditem);
-      return {
-        ...s,
-        item: {
-          nome: itemInfo?.nome ?? '—',
-          foto_url: fotosRes.data?.find((f: any) => f.iditem === s.iditem)?.url_foto,
-          permite_parcelamento: Boolean(itemInfo?.permite_parcelamento),
-          max_parcelas: Number(itemInfo?.max_parcelas ?? 1),
-        },
-        locador_user: usersRes.data?.find((u: any) => u.id === s.idlocador) ?? null,
-        locatario_user: usersRes.data?.find((u: any) => u.id === s.idlocatario) ?? null,
-      };
-    });
-
-    // Resumo dos contratos e conta MP dos locadores em paralelo. Só pedidos
-    // feitos com contrato têm hash; os antigos seguem sem contrato. Se a
-    // leitura dos contratos falhar, vem vazia e o resto da tela carrega.
-    const agPagamento = merged.filter((s) => s.status === 'aguardando_pagamento');
-    const [resumosContratos, checks] = await Promise.all([
-      buscarResumosContratos(merged.filter((s) => s.hash_contrato_visto).map((s) => s.idsolicitacao)),
-      Promise.all(
-        agPagamento.map(async (s) => [s.idsolicitacao, await locadorSolicitacaoTemContaMP(s.idsolicitacao)] as const)
-      ),
-    ]);
-    if (!vigente()) return;
-    setContratos(resumosContratos);
-    // Checagem que falhou (null) não trava o "Pagar" com um motivo que pode ser
-    // falso: fica o que já se sabia e, sem nada, o servidor responde no "Pagar".
-    const conhecidos = checks.filter((c): c is readonly [number, boolean] => c[1] !== null);
-    if (conhecidos.length > 0) {
-      setLocadorMpPorSol((prev) => {
-        const next = { ...prev };
-        for (const [sid, ok] of conhecidos) next[sid] = ok;
-        return next;
-      });
-    }
-
-    const avaliadas = new Set<number>();
-    (avalsRes.data || []).forEach((a: any) => {
-      if (a.idsolicitacao) avaliadas.add(Number(a.idsolicitacao));
-    });
-    setAvaliadasSet(avaliadas);
-    setSolicitacoes(merged);
-    setQueryError(null);
-    listaCarregada.current = true;
-    setLoading(false);
+    const promessa = ler();
+    leituraMaisNova.current = promessa;
+    return promessa;
   }, [profile?.id, relerRestricao]);
 
   useEffect(() => {
     load();
   }, [load]);
+
+  // Checkout gerado sai da tela depois de LINK_RESERVA_VALE_MS (só o daquele
+  // link: um gerado depois, para o mesmo aluguel, tem o próprio prazo).
+  const esquecerCheckout = useCallback((id: number, url: string) => {
+    setCheckoutGerados((prev) => {
+      if (prev[id]?.url !== url) return prev;
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+  }, []);
+  useEffect(() => {
+    const prazos = prazosCheckout.current;
+    return () => Object.values(prazos).forEach((t) => window.clearTimeout(t));
+  }, []);
+  // O status do pedido mudou (ação na tela, Realtime ou lista relida): o link
+  // gerado antes não vale mais e sai.
+  useEffect(() => {
+    setCheckoutGerados((prev) => {
+      const vencidos = Object.keys(prev)
+        .map(Number)
+        .filter((id) => solicitacoes.find((s) => s.idsolicitacao === id)?.status !== prev[id].status);
+      if (vencidos.length === 0) return prev;
+      const next = { ...prev };
+      vencidos.forEach((id) => delete next[id]);
+      return next;
+    });
+  }, [solicitacoes]);
 
   // Realtime para mudanças de status/novas solicitações (M8)
   useEffect(() => {
@@ -748,6 +798,18 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
   // pessoa a lista começa vazia, e a resposta de uma conversa que já saiu da
   // tela não grava nada: com rede lenta, as mensagens de A não aparecem em B.
   const pessoaDasMensagens = useRef<string | null>(null);
+  // Texto de um envio que falhou depois que a pessoa saiu da conversa, por
+  // conversa (chaveConversa): volta para o campo quando ela abre a conversa de novo.
+  const textosNaoEnviados = useRef(new Map<string, string>());
+  const chaveAberta = chaveConversa(selectedConversa);
+  useEffect(() => {
+    if (!chaveAberta) return;
+    const texto = textosNaoEnviados.current.get(chaveAberta);
+    if (texto === undefined) return;
+    textosNaoEnviados.current.delete(chaveAberta);
+    setMsgInput((atual) => (atual.trim() ? `${texto} ${atual}` : texto));
+    setActionError(MENSAGEM_TEXTO_NAO_ENVIADO);
+  }, [chaveAberta]);
   useEffect(() => {
     const pessoa = chaveConversa(selectedConversa);
     if (pessoa !== pessoaDasMensagens.current) {
@@ -1155,38 +1217,16 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
     }
   };
 
-  // Último link de pagamento do aluguel: o da tela ou o guardado na sessão.
-  const linkDoAluguel = (id: number): LinkPagamento | null =>
-    checkoutLinks[id] ?? lerLinkPagamento(chaveLinkAluguel(id));
-
-  // Depois de abrir o checkout: no app, o aviso de volta automática; na web,
-  // com a aba bloqueada pelo navegador, o link vira o botão principal.
-  const depoisDeAbrirCheckout = (id: number, abriu: boolean, nativo: boolean) => {
-    setCheckoutBloqueado((prev) => ({ ...prev, [id]: !abriu }));
-    if (nativo) {
-      // No app o checkout abre no navegador do sistema e volta por deep link ao terminar.
-      setActionSuccess('Checkout aberto no navegador. Ao concluir o pagamento, você volta automaticamente para o AlugApp.');
-    }
-  };
-
   // "Pagar" (A14). Na web, a aba do checkout abre no próprio toque e só depois
   // vai para o link (o Safari do iPhone bloqueia em silêncio a aba aberta
-  // depois do await; lib/janelaExterna). Cada link gerado é uma preferência
-  // nova no Mercado Pago: o mesmo pedido com o mesmo meio reaproveita o último
-  // link (com o mesmo prazo), e outro só sai se a pessoa trocar de meio ou
-  // pedir ("Gerar outro link"). O botão fica travado enquanto o link é gerado.
-  const handlePagarMercadoPago = async (sol: Solicitacao, metodoEscolhido: string, gerarNovo = false) => {
+  // depois do await; lib/janelaExterna). Cada toque chama o servidor, que
+  // confere se o pedido ainda está aguardando pagamento e dentro do prazo. O
+  // botão fica travado enquanto o link é gerado.
+  const handlePagarMercadoPago = async (sol: Solicitacao, metodoEscolhido: string) => {
     if (pagandoRef.current || payingSolId !== null) return;
     const idsolicitacao = sol.idsolicitacao;
-    const validade = sol.pagamento_expira_em ?? null;
     const nativo = isNativeApp();
     setActionError(null);
-
-    const anterior = linkDoAluguel(idsolicitacao);
-    if (!gerarNovo && anterior && linkServe(anterior, metodoEscolhido, validade)) {
-      depoisDeAbrirCheckout(idsolicitacao, abrirNoToque(anterior.url), nativo);
-      return;
-    }
 
     // Antes de qualquer await (no app não reserva nada: lib/janelaExterna).
     const janela = reservarJanela('Abrindo o pagamento no Mercado Pago...');
@@ -1209,10 +1249,21 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
       return;
     }
 
-    const link: LinkPagamento = { url: data.checkout_url, metodo: metodoEscolhido, validade };
-    guardarLinkPagamento(chaveLinkAluguel(idsolicitacao), link);
-    setCheckoutLinks((prev) => ({ ...prev, [idsolicitacao]: link }));
-    depoisDeAbrirCheckout(idsolicitacao, janela.navegar(data.checkout_url), nativo);
+    const url = data.checkout_url;
+    const abriu = janela.navegar(url);
+    setCheckoutGerados((prev) => ({
+      ...prev,
+      [idsolicitacao]: { url, metodo: metodoEscolhido, status: sol.status, abriu },
+    }));
+    window.clearTimeout(prazosCheckout.current[idsolicitacao]);
+    prazosCheckout.current[idsolicitacao] = window.setTimeout(
+      () => esquecerCheckout(idsolicitacao, url),
+      LINK_RESERVA_VALE_MS
+    );
+    if (nativo) {
+      // No app o checkout abre no navegador do sistema e volta por deep link ao terminar.
+      setActionSuccess('Checkout aberto no navegador. Ao concluir o pagamento, você volta automaticamente para o AlugApp.');
+    }
     pagandoRef.current = false;
     setPayingSolId(null);
   };
@@ -1500,10 +1551,25 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
 
     // O envio é de uma conversa; a pessoa pode trocar de conversa no meio dele.
     const conversaDoEnvio = chaveConversa(selectedConversa);
+    const nomeDaConversa = selectedConversa.otherUser?.fullName || 'a outra pessoa';
     const aindaNaConversa = () => chaveConversa(conversaAtualRef.current) === conversaDoEnvio;
-    // Falhou: o texto volta para o campo, antes do que a pessoa já digitou depois.
-    const devolverTexto = () => {
-      if (aindaNaConversa()) setMsgInput((atual) => (atual.trim() ? `${texto} ${atual}` : texto));
+    // Falhou: o texto volta para o campo, antes do que a pessoa já digitou
+    // depois. Se ela já está em outra conversa (ou na lista), o texto fica
+    // guardado e volta quando ela abrir esta conversa de novo; o aviso diz de
+    // qual conversa é a mensagem.
+    const devolverTexto = (motivo: string) => {
+      if (aindaNaConversa()) {
+        setMsgInput((atual) => (atual.trim() ? `${texto} ${atual}` : texto));
+        setActionError(motivo);
+        return;
+      }
+      if (conversaDoEnvio) {
+        const guardado = textosNaoEnviados.current.get(conversaDoEnvio);
+        textosNaoEnviados.current.set(conversaDoEnvio, guardado ? `${guardado} ${texto}` : texto);
+      }
+      setActionError(
+        `A mensagem para ${nomeDaConversa} não foi enviada. O texto ficou guardado: abra a conversa com ${nomeDaConversa} para enviar de novo.`
+      );
     };
     // O campo não fica desabilitado durante o envio (no celular o teclado fecharia
     // a cada mensagem); se o foco saiu dele por causa do envio, volta.
@@ -1522,8 +1588,7 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
         ? await abrirConversaItem(doRascunho.iditem)
         : ({ ok: false, mensagem: 'Não foi possível abrir a conversa.' } as const);
       if (!aberta.ok) {
-        devolverTexto();
-        setActionError(aberta.mensagem);
+        devolverTexto(aberta.mensagem);
         setSendingMsg(false);
         devolverFoco();
         return;
@@ -1551,8 +1616,7 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
     }
 
     if (error) {
-      devolverTexto();
-      setActionError(`Erro ao enviar mensagem: ${error.message}`);
+      devolverTexto(`Erro ao enviar mensagem: ${error.message}`);
     } else if (novaMsg && aindaNaConversa()) {
       // Só na conversa do envio: a de outra pessoa aberta agora não ganha a mensagem.
       setMensagens((prev) => ordenarMensagensCronologicamente([...prev, novaMsg as Mensagem]));
@@ -1979,12 +2043,11 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
                         const opcaoAtiva =
                           opcoes.find((o) => o.metodo === metodoSelecionado) ?? opcoes[0];
                         const locadorPronto = locadorMpPorSol[sol.idsolicitacao] !== false;
-                        // Link já gerado para este meio (e este prazo): "Pagar" reabre o mesmo.
-                        const linkGuardado = linkDoAluguel(sol.idsolicitacao);
-                        const linkDoMeio = linkServe(linkGuardado, metodoSelecionado, sol.pagamento_expira_em ?? null)
-                          ? linkGuardado
-                          : null;
-                        const abaBloqueada = Boolean(linkDoMeio && checkoutBloqueado[sol.idsolicitacao]);
+                        // Checkout gerado agora há pouco para este meio, com o pedido no mesmo status.
+                        const gerado = checkoutGerados[sol.idsolicitacao];
+                        const linkDoMeio =
+                          gerado && gerado.status === sol.status && gerado.metodo === metodoSelecionado ? gerado : null;
+                        const abaBloqueada = Boolean(linkDoMeio && !linkDoMeio.abriu);
 
                         return (
                           <div className="space-y-2.5">
@@ -2088,25 +2151,16 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
                               </button>
                             )}
                             {linkDoMeio && !abaBloqueada && (
+                              // No PWA instalado a aba pode não chegar ao checkout sem dar sinal.
                               <a
                                 href={linkDoMeio.url}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="w-full py-2 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-xl transition flex items-center justify-center gap-1.5"
+                                className="w-full py-1.5 text-[11px] font-semibold text-blue-700 underline hover:text-blue-800 flex items-center justify-center gap-1"
                               >
-                                <ExternalLink className="w-3.5 h-3.5" />
-                                Abrir link do checkout novamente
+                                <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                                Se o pagamento não abriu, toque aqui
                               </a>
-                            )}
-                            {linkDoMeio && (
-                              <button
-                                type="button"
-                                onClick={() => handlePagarMercadoPago(sol, metodoSelecionado, true)}
-                                disabled={isPaying || isResponding || !locadorPronto}
-                                className="w-full py-1.5 text-[11px] font-semibold text-gray-500 underline hover:text-gray-700 disabled:opacity-50"
-                              >
-                                Gerar outro link de pagamento
-                              </button>
                             )}
                             <button
                               onClick={() => handleCancelar(sol)}

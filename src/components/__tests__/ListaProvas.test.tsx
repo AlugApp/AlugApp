@@ -1,6 +1,6 @@
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import ListaProvas from '../ListaProvas';
+import ListaProvas, { LINK_ARQUIVO_VALE_MS } from '../ListaProvas';
 import { listarProvas, TEXTO_O_QUE_AS_PROVAS_PROVAM, urlProva } from '../../lib/evidencias';
 
 // O Jest eleva o jest.mock para antes dos imports.
@@ -125,6 +125,40 @@ describe('Tela de verificação das provas (RF050)', () => {
     expect(link).toHaveAttribute('href', 'https://exemplo.invalid/outra');
     expect(link).toHaveAttribute('target', '_blank');
     expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+    abrirJanela.mockRestore();
+  });
+
+  test('[AUT-312] o link do arquivo bloqueado sai da tela antes de a URL assinada vencer (5 min); "Abrir" pede uma URL nova', async () => {
+    listar.mockResolvedValue([VIDEO_ENTREGA]);
+    url.mockResolvedValueOnce('https://exemplo.invalid/assinada-1').mockResolvedValueOnce('https://exemplo.invalid/assinada-2');
+    const abrirJanela = jest.spyOn(window, 'open').mockImplementation(() => null);
+    render(<ListaProvas idsolicitacao={9} onFechar={jest.fn()} />);
+    const botaoAbrir = await screen.findByRole('button', { name: 'Abrir Entrega · Vídeo' });
+    const link = () => screen.queryByRole('link', { name: /toque para abrir Entrega · Vídeo/ });
+
+    jest.useFakeTimers();
+    try {
+      fireEvent.click(botaoAbrir);
+      await act(async () => undefined);
+      expect(link()).toHaveAttribute('href', 'https://exemplo.invalid/assinada-1');
+      // A URL assinada vale 5 min: o link sai antes disso.
+      expect(LINK_ARQUIVO_VALE_MS).toBeLessThan(5 * 60 * 1000);
+      await act(async () => {
+        jest.advanceTimersByTime(LINK_ARQUIVO_VALE_MS - 1);
+      });
+      expect(link()).not.toBeNull();
+      await act(async () => {
+        jest.advanceTimersByTime(1);
+      });
+      expect(link()).toBeNull();
+    } finally {
+      jest.useRealTimers();
+    }
+
+    // "Abrir" continua na prova e pede outra URL ao servidor.
+    fireEvent.click(screen.getByRole('button', { name: 'Abrir Entrega · Vídeo' }));
+    await waitFor(() => expect(link()).toHaveAttribute('href', 'https://exemplo.invalid/assinada-2'));
+    expect(url).toHaveBeenCalledTimes(2);
     abrirJanela.mockRestore();
   });
 });

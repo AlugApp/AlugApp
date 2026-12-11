@@ -107,13 +107,16 @@ jest.mock('../../lib/supabaseClient', () => ({
       };
       return c;
     },
-    rpc: (nome: string) => {
+    rpc: (nome: string, args?: any) => {
       const chave = `rpc ${nome}`;
       mockChat.leituras[chave] = (mockChat.leituras[chave] ?? 0) + 1;
       const fila = mockChat.segurar[chave];
       if (fila && fila.length > 0) return fila.shift()!;
       if (mockChat.rpcComErro.has(nome)) return Promise.resolve({ data: null, error: { message: 'TypeError: Failed to fetch' } });
-      return Promise.resolve({ data: nome in mockChat.rpc ? mockChat.rpc[nome] : null, error: null });
+      // Resposta que é função: a RPC também mexe no banco falso (abrir_conversa_item).
+      const resposta = mockChat.rpc[nome];
+      const data = typeof resposta === 'function' ? resposta(args) : nome in mockChat.rpc ? resposta : null;
+      return Promise.resolve({ data, error: null });
     },
     auth: { getSession: () => Promise.resolve({ data: { session: { access_token: 'sessao' } } }) },
     functions: {
@@ -151,7 +154,9 @@ jest.mock('../../lib/deepLink', () => ({
 }));
 jest.mock('../../components/Cabecalho', () => () => null);
 
-import Chat, { MENSAGEM_ALUGUEL_MUDOU, MENSAGEM_ERRO_LISTA_CHAT } from '../Chat';
+import Chat, { MENSAGEM_ALUGUEL_MUDOU, MENSAGEM_ERRO_LISTA_CHAT, MENSAGEM_TEXTO_NAO_ENVIADO } from '../Chat';
+import { CHAVE_NOVA_CONVERSA } from '../../lib/conversas';
+import { LINK_RESERVA_VALE_MS } from '../../lib/janelaExterna';
 import ModeracaoChat from '../ModeracaoChat';
 import { buscarMinhaContaRecebedor, locadorSolicitacaoTemContaMP } from '../../lib/pagamentos';
 
@@ -260,11 +265,29 @@ async function chegaMensagem(msg: { idmensagem: number; idsolicitacao: number; i
   });
 }
 
+/** Leitura da lista segurada: solta com as linhas de agora da tabela (ou as dadas). */
+function segurarLeituraDosPedidos() {
+  let soltar: (linhas?: any[]) => void = () => undefined;
+  const p = new Promise<Resposta>((ok) => {
+    soltar = (linhas) =>
+      ok({ data: (linhas ?? mockChat.tabelas.solicitacao_aluguel).map((l) => ({ ...l })), error: null });
+  });
+  (mockChat.segurar.solicitacao_aluguel ??= []).push(p);
+  return (linhas?: any[]) => act(async () => soltar(linhas));
+}
+
+/** Dispara o primeiro ouvinte do Realtime da tabela (o Chat chama load(true)). */
+async function mudouNoBanco(tabela: string) {
+  await act(async () => {
+    mockChat.ouvintes.find((o) => o.filtro.table === tabela)!.ao({});
+  });
+}
+
 const ficarVisivel = () =>
   Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
 
 describe('Chat: pagamento, janelas e respostas fora de ordem (lote 2)', () => {
-  test('[AUT-264] "Pagar" abre a aba no toque (iPhone), trava enquanto gera, reaproveita o link do mesmo meio e, no app, abre o link no navegador do sistema', async () => {
+  test('[AUT-264] "Pagar" abre a aba no toque (iPhone), trava enquanto gera, chama o servidor a cada toque e, no app, abre o link no navegador do sistema', async () => {
     let entregar: (r: Resposta) => void = () => undefined;
     mockChat.respostaInvoke = () => new Promise((ok) => (entregar = ok));
     const aba = abaFalsa();
@@ -290,37 +313,32 @@ describe('Chat: pagamento, janelas e respostas fora de ordem (lote 2)', () => {
     await act(async () => entregar({ data: { checkout_url: 'https://mp.example/pix' }, error: null }));
     expect(aba.location.replace).toHaveBeenCalledWith('https://mp.example/pix');
 
-    // Mesmo meio: reabre o mesmo link, sem gerar outra preferência.
+    // Outro toque, mesmo meio: o servidor é chamado de novo (ele confere status,
+    // prazo e valor); nada de reabrir o link anterior.
     const aba2 = abaFalsa();
     abrir.mockImplementation(() => aba2);
     fireEvent.click(screen.getByRole('button', { name: 'Pagar R$ 10,10 (Pix)' }));
-    expect(aba2.location.replace).toHaveBeenCalledWith('https://mp.example/pix');
-    expect(mockChat.invocacoes).toHaveLength(1);
-    expect(screen.getByRole('link', { name: 'Abrir link do checkout novamente' })).toHaveAttribute(
-      'href',
-      'https://mp.example/pix'
-    );
-
-    // Outro meio: outro link.
-    fireEvent.click(screen.getByRole('button', { name: /Cartão de Crédito/ }));
-    expect(screen.queryByRole('link', { name: 'Abrir link do checkout novamente' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Pagar R$ 10,53 (Cartão de Crédito)' }));
+    expect(aba2.location.replace).not.toHaveBeenCalled();
     await waitFor(() => expect(mockChat.invocacoes).toHaveLength(2));
-    expect(mockChat.invocacoes[1].body.metodo_escolhido).toBe('cartao_credito');
-    await act(async () => entregar({ data: { checkout_url: 'https://mp.example/cartao' }, error: null }));
+    expect(mockChat.invocacoes[1].body).toEqual({ idsolicitacao: 42, metodo_escolhido: 'pix', origem: 'web' });
+    await act(async () => entregar({ data: { checkout_url: 'https://mp.example/pix-2' }, error: null }));
+    expect(aba2.location.replace).toHaveBeenCalledWith('https://mp.example/pix-2');
+    expect(screen.queryByRole('button', { name: 'Gerar outro link de pagamento' })).toBeNull();
 
-    // Pedido explícito: outro link do mesmo meio. Se a geração falha, a aba em branco fecha.
+    // Se a geração falha, a aba em branco fecha.
+    fireEvent.click(screen.getByRole('button', { name: /Cartão de Crédito/ }));
     const aba3 = abaFalsa();
     abrir.mockImplementation(() => aba3);
-    fireEvent.click(screen.getByRole('button', { name: 'Gerar outro link de pagamento' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Pagar R$ 10,53 (Cartão de Crédito)' }));
     await waitFor(() => expect(mockChat.invocacoes).toHaveLength(3));
+    expect(mockChat.invocacoes[2].body.metodo_escolhido).toBe('cartao_credito');
     await act(async () => entregar({ data: { error: 'O Mercado Pago não respondeu.' }, error: null }));
     expect(aba3.close).toHaveBeenCalled();
     expect(screen.getByText('O Mercado Pago não respondeu.')).toBeInTheDocument();
 
     // O navegador bloqueou a aba: o link gerado vira o botão principal.
     abrir.mockImplementation(() => null);
-    fireEvent.click(screen.getByRole('button', { name: 'Gerar outro link de pagamento' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Pagar R$ 10,53 (Cartão de Crédito)' }));
     await waitFor(() => expect(mockChat.invocacoes).toHaveLength(4));
     await act(async () => entregar({ data: { checkout_url: 'https://mp.example/cartao-2' }, error: null }));
     expect(
@@ -334,7 +352,6 @@ describe('Chat: pagamento, janelas e respostas fora de ordem (lote 2)', () => {
     cleanup();
 
     // No app Android: nada de aba em branco; o link vai para o navegador do sistema, como antes.
-    window.sessionStorage.clear();
     mockChat.nativo = true;
     abrir.mockClear();
     abrir.mockImplementation(() => null);
@@ -641,5 +658,145 @@ describe('Chat: pagamento, janelas e respostas fora de ordem (lote 2)', () => {
     expect(mockChat.updates).toHaveLength(0);
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+  test('[AUT-308] depois de gerar o checkout, "Se o pagamento não abriu, toque aqui" mostra o link (PWA instalado); ele sai em 5 minutos ou quando o status do pedido muda', async () => {
+    let entregar: (r: Resposta) => void = () => undefined;
+    mockChat.respostaInvoke = () => new Promise((ok) => (entregar = ok));
+    const abrir = jest.spyOn(window, 'open').mockImplementation(() => abaFalsa());
+    mostrarChat();
+    await abrirConversa('Carla Dias');
+    const reserva = () => screen.queryByRole('link', { name: 'Se o pagamento não abriu, toque aqui' });
+
+    jest.useFakeTimers();
+    try {
+      fireEvent.click(await screen.findByRole('button', { name: 'Pagar R$ 10,10 (Pix)' }));
+      await waitFor(() => expect(mockChat.invocacoes).toHaveLength(1));
+      await act(async () => entregar({ data: { checkout_url: 'https://mp.example/pix' }, error: null }));
+      expect(reserva()).toHaveAttribute('href', 'https://mp.example/pix');
+      expect(reserva()).toHaveAttribute('target', '_blank');
+      // Só para o meio do link: com outro meio escolhido, some.
+      fireEvent.click(screen.getByRole('button', { name: /Cartão de Crédito/ }));
+      expect(reserva()).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: /^Pix/ }));
+      expect(reserva()).not.toBeNull();
+      // Depois de 5 minutos, sai.
+      await act(async () => {
+        jest.advanceTimersByTime(LINK_RESERVA_VALE_MS);
+      });
+      expect(reserva()).toBeNull();
+    } finally {
+      jest.useRealTimers();
+    }
+
+    // O status do pedido mudou (lista relida): o link sai e não volta, mesmo
+    // que o pedido volte a aguardar pagamento.
+    fireEvent.click(screen.getByRole('button', { name: 'Pagar R$ 10,10 (Pix)' }));
+    await waitFor(() => expect(mockChat.invocacoes).toHaveLength(2));
+    await act(async () => entregar({ data: { checkout_url: 'https://mp.example/pix-2' }, error: null }));
+    expect(reserva()).toHaveAttribute('href', 'https://mp.example/pix-2');
+    mockChat.tabelas.solicitacao_aluguel[1].status = 'aprovado';
+    await mudouNoBanco('solicitacao_aluguel');
+    await waitFor(() => expect(screen.queryByRole('button', { name: /^Pagar/ })).toBeNull());
+    mockChat.tabelas.solicitacao_aluguel[1].status = 'aguardando_pagamento';
+    await mudouNoBanco('solicitacao_aluguel');
+    expect(await screen.findByRole('button', { name: 'Pagar R$ 10,10 (Pix)' })).toBeInTheDocument();
+    expect(reserva()).toBeNull();
+    abrir.mockRestore();
+  });
+
+  test('[AUT-310] depois de "Aceitar", os botões só voltam com a lista relida, mesmo que o Realtime peça outra leitura no meio', async () => {
+    mostrarChat();
+    await abrirConversa('Bruno Lima');
+    // Ao gravar, o banco passa o pedido para "aguardando pagamento".
+    mockChat.aoAtualizar = () => {
+      mockChat.tabelas.solicitacao_aluguel[0].status = 'aguardando_pagamento';
+    };
+    const soltarDaAcao = segurarLeituraDosPedidos();
+    const soltarDoRealtime = segurarLeituraDosPedidos();
+    fireEvent.click(await screen.findByRole('button', { name: 'Aceitar' }));
+    await waitFor(() => expect(mockChat.updates).toHaveLength(1));
+    await waitFor(() => expect(mockChat.segurar.solicitacao_aluguel).toHaveLength(1));
+    // O Realtime avisa da gravação e pede outra leitura antes de a primeira voltar.
+    await mudouNoBanco('solicitacao_aluguel');
+    expect(mockChat.segurar.solicitacao_aluguel).toHaveLength(0);
+
+    // A leitura da ação volta primeiro (já velha): a tela não libera os botões com o cartão ainda "Pendente".
+    await soltarDaAcao(mockChat.tabelas.solicitacao_aluguel.map((l, i) => (i === 0 ? { ...l, status: 'pendente' } : l)));
+    expect(screen.queryByRole('button', { name: 'Aceitar' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Rejeitar' })).toBeNull();
+
+    // A leitura mais nova chega: o cartão mostra o status novo, sem "Aceitar".
+    await soltarDoRealtime();
+    await waitFor(() => expect(screen.getAllByText('Ag. Pagamento').length).toBeGreaterThan(0));
+    expect(screen.queryByRole('button', { name: 'Aceitar' })).toBeNull();
+    expect(screen.queryByText(MENSAGEM_ALUGUEL_MUDOU)).toBeNull();
+  });
+
+  test('[AUT-311] mensagem que falha depois que a pessoa trocou de conversa não se perde: o aviso diz de qual conversa é e o texto volta quando ela abre a conversa de novo', async () => {
+    let soltarEnvio: (r: Resposta) => void = () => undefined;
+    mockChat.respostaInsert = () => new Promise((ok) => (soltarEnvio = ok));
+    mostrarChat();
+    await abrirConversa('Carla Dias');
+    fireEvent.change(screen.getByPlaceholderText('Digite uma mensagem...'), { target: { value: 'Oi Carla' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Enviar mensagem' }));
+    await waitFor(() => expect(mockChat.inserts).toHaveLength(1));
+
+    // Ana vai para a conversa com o Bruno antes de o envio falhar.
+    voltarParaLista();
+    await abrirConversa('Bruno Lima');
+    await act(async () => soltarEnvio({ data: null, error: { message: 'Failed to fetch' } }));
+    expect(
+      await screen.findByText(
+        'A mensagem para Carla Dias não foi enviada. O texto ficou guardado: abra a conversa com Carla Dias para enviar de novo.'
+      )
+    ).toBeInTheDocument();
+    expect(screen.getByPlaceholderText('Digite uma mensagem...')).toHaveValue('');
+
+    // De volta à conversa com a Carla: o texto está no campo, com o aviso.
+    voltarParaLista();
+    await abrirConversa('Carla Dias');
+    await waitFor(() => expect(screen.getByPlaceholderText('Digite uma mensagem...')).toHaveValue('Oi Carla'));
+    expect(screen.getByText(MENSAGEM_TEXTO_NAO_ENVIADO)).toBeInTheDocument();
+    // Só uma vez: sair e voltar não repete o texto.
+    voltarParaLista();
+    await abrirConversa('Carla Dias');
+    expect(screen.getByPlaceholderText('Digite uma mensagem...')).toHaveValue('');
+  });
+
+  test('[AUT-314] a primeira mensagem de uma conversa nova não some quando o Realtime pede outra leitura enquanto a conversa real é buscada', async () => {
+    // Ana abre pelo "Conversar" a Barraca do Bruno (item 20): a conversa só nasce na primeira mensagem.
+    mockChat.tabelas.item.push({ iditem: 20, nome: 'Barraca do Bruno' });
+    mockChat.rpc.abrir_conversa_item = (args: any) => {
+      mockChat.tabelas.conversa_item.push({
+        idconversa: 77, iditem: args.p_iditem, idinteressado: 2, idlocador: 5,
+        criado_em: '2026-12-11T12:00:00Z', encerrada_em: null,
+      });
+      return 77;
+    };
+    window.sessionStorage.setItem(
+      CHAVE_NOVA_CONVERSA,
+      JSON.stringify({ iditem: 20, idlocador: 5, nomeItem: 'Barraca do Bruno', nomeLocador: 'Bruno Lima' })
+    );
+    mostrarChat();
+    const campo = await screen.findByPlaceholderText('Digite uma mensagem...');
+    const soltarDoEnvio = segurarLeituraDosPedidos();
+    const soltarDoRealtime = segurarLeituraDosPedidos();
+    fireEvent.change(campo, { target: { value: 'Ainda está disponível?' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Enviar mensagem' }));
+    expect(await screen.findByText('Ainda está disponível?')).toBeInTheDocument();
+    await waitFor(() => expect(mockChat.segurar.solicitacao_aluguel).toHaveLength(1));
+    // A conversa nova chega pelo Realtime e pede outra leitura.
+    await mudouNoBanco('conversa_item');
+
+    // A leitura do envio volta primeiro (já velha): a mensagem continua na tela e o campo, ativo.
+    await soltarDoEnvio();
+    expect(screen.getByText('Ainda está disponível?')).toBeInTheDocument();
+    expect(screen.getByPlaceholderText('Digite uma mensagem...')).toBeEnabled();
+
+    // Com a leitura mais nova, a conversa real toma o lugar do rascunho.
+    await soltarDoRealtime();
+    await waitFor(() => expect(mockChat.inserts[0].campos).toMatchObject({ idconversa: 77 }));
+    expect(screen.getByText('Ainda está disponível?')).toBeInTheDocument();
+    expect(screen.getByPlaceholderText('Digite uma mensagem...')).toBeEnabled();
   });
 });

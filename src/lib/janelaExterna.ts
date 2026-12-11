@@ -79,47 +79,10 @@ export function reservarJanela(textoEspera = 'Abrindo...'): JanelaReservada {
   };
 }
 
-/** Abre um endereço já conhecido no próprio toque. false se o navegador bloqueou. */
-export function abrirNoToque(url: string): boolean {
-  return reservarJanela().navegar(url);
-}
-
 /**
- * Último link de pagamento gerado (preferência do Mercado Pago), para o mesmo
- * pedido e o mesmo meio reaproveitarem o link em vez de criar outra
- * preferência a cada toque. Fica na sessionStorage: sobrevive a sair do Chat
- * e à aba recarregada pelo Safari, e some ao fechar a aba.
+ * Por quanto tempo o link de um pagamento recém-gerado fica à mostra ("Se o
+ * pagamento não abriu, toque aqui", ou o botão principal quando o navegador
+ * bloqueou a aba). Fica só na memória da tela: um novo "Pagar" chama o servidor
+ * de novo, que confere status, prazo e valor antes de gerar outro checkout.
  */
-export interface LinkPagamento {
-  url: string;
-  metodo: string;
-  /** Prazo da preferência (o mesmo do pedido); outro prazo, outro link. */
-  validade: string | null;
-}
-
-const PREFIXO_LINK = 'alugapp:link-pagamento:';
-
-export function lerLinkPagamento(chave: string): LinkPagamento | null {
-  try {
-    const bruto = window.sessionStorage.getItem(PREFIXO_LINK + chave);
-    if (!bruto) return null;
-    const link = JSON.parse(bruto) as Partial<LinkPagamento>;
-    if (typeof link.url !== 'string' || !link.url.startsWith('https://') || typeof link.metodo !== 'string') return null;
-    return { url: link.url, metodo: link.metodo, validade: typeof link.validade === 'string' ? link.validade : null };
-  } catch {
-    return null;
-  }
-}
-
-export function guardarLinkPagamento(chave: string, link: LinkPagamento): void {
-  try {
-    window.sessionStorage.setItem(PREFIXO_LINK + chave, JSON.stringify(link));
-  } catch {
-    // sem sessionStorage (modo privado antigo): o link fica só na tela
-  }
-}
-
-/** O link guardado serve para este meio e este prazo? */
-export function linkServe(link: LinkPagamento | null | undefined, metodo: string, validade: string | null): boolean {
-  return Boolean(link && link.metodo === metodo && link.validade === (validade ?? null));
-}
+export const LINK_RESERVA_VALE_MS = 5 * 60 * 1000;
