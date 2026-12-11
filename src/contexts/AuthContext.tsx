@@ -45,6 +45,30 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
+/**
+ * Apaga a sessão guardada no aparelho sem depender da rede. Sem internet, o
+ * supabase.auth.signOut() devolve erro e deixa a sessão guardada, até com
+ * scope 'local' (ele também chama o servidor antes de apagar; conferido no
+ * auth-js 2.103.3). Usa a chave e o armazenamento do próprio cliente, os mesmos
+ * que ele lê a cada getSession; as chaves são as que o signOut apagaria.
+ */
+async function apagarSessaoGuardada() {
+  const auth = supabase.auth as unknown as {
+    storageKey?: string;
+    storage?: { removeItem?: (chave: string) => unknown };
+  };
+  const chave = auth.storageKey;
+  const armazenamento = auth.storage;
+  if (!chave || typeof armazenamento?.removeItem !== 'function') return;
+  for (const sufixo of ['', '-code-verifier', '-user']) {
+    try {
+      await armazenamento.removeItem(chave + sufixo);
+    } catch {
+      /* armazenamento indisponível: segue limpando o resto */
+    }
+  }
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
   const [user, setUser] = useState<User | null>(null);
@@ -63,6 +87,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   // Perfil da última renderização, lido depois dos awaits.
   const perfilRef = useRef<UserProfile | null>(null);
   perfilRef.current = profile;
+  // A pessoa saiu e o servidor ainda não confirmou (sem internet): a sessão de
+  // quem saiu não pode reabrir sozinha numa renovação do token ou na volta à aba.
+  const saidaPendenteRef = useRef(false);
+  // Token da sessão encerrada, para reconhecê-la se ela reaparecer.
+  const tokenSaindoRef = useRef<string | null>(null);
 
   // Admin promovido pelo painel fica registrado no banco (tabela admins);
   // a RLS usa a mesma função is_admin(), então carregamos junto do perfil para evitar race condition no reload.
@@ -82,6 +111,41 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setSession(s);
     setUser(s?.user ?? null);
     authIdRef.current = s?.user?.id ?? null;
+  };
+
+  /**
+   * Encerra a sessão no servidor. Sem resposta (sem internet), apaga ao menos a
+   * cópia do aparelho e deixa a saída marcada como pendente: senão a sessão de
+   * quem saiu reabriria na renovação do token, na volta à aba ou ao abrir o app
+   * de novo (num aparelho compartilhado, a conta de outra pessoa).
+   * @param token token da sessão encerrada (null = manter o já marcado).
+   */
+  const encerrarSessao = async (token: string | null) => {
+    saidaPendenteRef.current = true;
+    if (token) tokenSaindoRef.current = token;
+    let encerrou = false;
+    try {
+      const { error } = await supabase.auth.signOut();
+      encerrou = !error;
+    } catch {
+      encerrou = false;
+    }
+    if (encerrou) {
+      saidaPendenteRef.current = false;
+      tokenSaindoRef.current = null;
+      return;
+    }
+    await apagarSessaoGuardada();
+  };
+
+  /** Sessão de quem saiu reapareceu (a rede voltou): encerra de novo, sem reabrir a conta. */
+  const tentarEncerrarDeNovo = (token: string | null) => {
+    if (token) tokenSaindoRef.current = token;
+    // Fora do ouvinte do onAuthStateChange: chamar o Supabase lá dentro pode
+    // travar (aviso da própria biblioteca).
+    setTimeout(() => {
+      if (saidaPendenteRef.current && !authIdRef.current) void encerrarSessao(null);
+    }, 0);
   };
 
   const fetchProfile = async (authId: string) => {
@@ -118,6 +182,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (data) {
       // O CPF é cifrado no banco; só o próprio dono o recebe aberto, por meu_cpf().
       const { data: cpf } = await supabase.rpc('meu_cpf');
+      // De novo depois do await: se outra conta entrou enquanto o meu_cpf
+      // corria, este perfil não pode ir para a sessão dela.
+      if (authIdRef.current !== authId) return;
       if (cpf) data.cpf = maskCPF(cpf);
       else if (data.cpf?.startsWith('enc:')) data.cpf = '***.***.***-**';
       // Verificação de banimento exclusivamente no banco (users.is_banned)
@@ -128,7 +195,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           mensagem: 'Sua conta foi suspensa por decisão da moderação do AlugApp.',
           tom: 'erro',
         });
-        await supabase.auth.signOut();
+        await encerrarSessao(null);
+        hasSessionRef.current = false;
         definirSessao(null);
         perfilLidoDeRef.current = null;
         setErroPerfil(false);
@@ -153,6 +221,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
    * Carrega a conta como num login: spinner de tela cheia até o perfil chegar.
    */
   const carregarConta = (s: Session) => {
+    // Login de verdade: uma saída que ficou pendente não vale mais.
+    saidaPendenteRef.current = false;
+    tokenSaindoRef.current = null;
     definirSessao(s);
     cleanOAuthUrl();
     hasSessionRef.current = true;
@@ -164,7 +235,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const signOut = async () => {
-    await supabase.auth.signOut();
+    await encerrarSessao(session?.access_token ?? null);
+    // Sem internet o SIGNED_OUT não chega: sem isto, o próximo login seria
+    // tomado por um SIGNED_IN repetido e ignorado ("Redirecionando..." parado).
+    hasSessionRef.current = false;
     // Tela e ids abertos da sessão (#205): quem entrar depois no mesmo aparelho
     // não reabre a conversa ou o aluguel da pessoa anterior.
     try { sessionStorage.clear(); } catch { /* navegador sem sessionStorage */ }
@@ -204,6 +278,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // Eventos de inicialização — já tratados pelo getSession acima, ignorar
       if (event === 'INITIAL_SESSION') return;
 
+      // A pessoa saiu sem internet e a sessão dela reapareceu: renovação do token
+      // quando a rede voltou, ou o mesmo SIGNED_IN repetido na volta à aba. Não
+      // reabre a conta de quem saiu; encerra de novo, agora com rede. Um login
+      // novo tem outro token e segue para o ramo de login abaixo.
+      if (saidaPendenteRef.current && !authIdRef.current) {
+        const token = s?.access_token ?? null;
+        if (event === 'TOKEN_REFRESHED' || (event === 'SIGNED_IN' && token && token === tokenSaindoRef.current)) {
+          tentarEncerrarDeNovo(token);
+          return;
+        }
+      }
+
       if (event === 'TOKEN_REFRESHED') {
         // Conta sem perfil lido depois da abertura: app aberto sem rede (o
         // getSession não devolveu sessão) e a rede voltou, ou a leitura do perfil
@@ -225,6 +311,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // Usuário deslogou — limpa tudo
       if (event === 'SIGNED_OUT') {
         initializedRef.current = false;
+        // O servidor confirmou a saída (ou a sessão acabou): nada mais pendente.
+        saidaPendenteRef.current = false;
+        tokenSaindoRef.current = null;
         definirSessao(null);
         perfilLidoDeRef.current = null;
         setErroPerfil(false);
