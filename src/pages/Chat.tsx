@@ -44,6 +44,16 @@ import {
 } from '../lib/pagamentos';
 import { isNativeApp } from '../lib/deepLink';
 import {
+  abrirNoToque,
+  guardarLinkPagamento,
+  lerLinkPagamento,
+  LinkPagamento,
+  linkServe,
+  reservarJanela,
+} from '../lib/janelaExterna';
+import JanelaSobreposta from '../components/JanelaSobreposta';
+import { ErroCarregar } from '../components/HistoricoPecas';
+import {
   agruparMensagensPorDia,
   chaveMensagem,
   formatarDataHoraCompleta,
@@ -214,6 +224,27 @@ const TRANSICAO_DO_MOMENTO: Record<MomentoObrigatorio, { de: string; para: strin
 const STATUS_PROVA_EXTRA = new Set(['aprovado', 'aguardando_entrega', 'em_andamento', 'aguardando_devolucao']);
 /** Antes do pagamento ainda não há provas. */
 const STATUS_SEM_PROVAS = new Set(['pendente', 'aguardando_pagamento', 'rejeitado']);
+/** Foto do estado do item (pedido sem contrato ou com contrato v1): a etapa de cada modo. */
+const TRANSICAO_DA_FOTO = {
+  antes: { de: 'aprovado', para: 'aguardando_entrega', campo: 'foto_antes_url', erro: 'Erro ao registrar foto' },
+  recebimento: { de: 'aguardando_entrega', para: 'em_andamento', campo: 'foto_recebimento_url', erro: 'Erro ao confirmar recebimento' },
+  devolucao: { de: 'em_andamento', para: 'aguardando_devolucao', campo: 'foto_devolucao_url', erro: 'Erro ao registrar devolução' },
+} as const;
+
+/** Falha ao ler a lista do Chat (o texto cru do navegador, "Failed to fetch", não vai para a tela). */
+export const MENSAGEM_ERRO_LISTA_CHAT = 'Não foi possível carregar suas conversas. Confira a conexão e tente de novo.';
+/** A mudança de status não pegou: o aluguel já estava em outra etapa. */
+export const MENSAGEM_ALUGUEL_MUDOU =
+  'Este aluguel mudou enquanto você estava na tela. A situação foi atualizada; confira antes de continuar.';
+/** Intervalo mínimo entre duas releituras ao voltar para a aba ou o app. */
+const INTERVALO_RELEITURA_AO_VOLTAR_MS = 5000;
+/** Distância do fim da conversa (px) em que a mensagem nova ainda rola a tela. */
+const PERTO_DO_FIM_PX = 120;
+
+/** Chave do último link de pagamento de um aluguel (lib/janelaExterna). */
+const chaveLinkAluguel = (id: number) => `aluguel:${id}`;
+/** A pessoa de uma conversa aberta (o mesmo outro, no mesmo papel). */
+const chaveConversa = (c: { myRole: string; otherId: number } | null) => (c ? `${c.myRole}:${c.otherId}` : null);
 
 const fmtBRL = (v: number) =>
   new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(v);
@@ -259,7 +290,13 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
   const [selectedConversa, setSelectedConversa] = useState<ConversaAberta | null>(null);
   const [responding, setResponding] = useState<number | null>(null);
   const [payingSolId, setPayingSolId] = useState<number | null>(null);
-  const [checkoutLinks, setCheckoutLinks] = useState<Record<number, string>>({});
+  // Trava síncrona do "Pagar": dois toques seguidos não geram duas preferências.
+  const pagandoRef = useRef(false);
+  // Último link de pagamento de cada aluguel (também na sessionStorage): o mesmo
+  // meio reaproveita o link em vez de criar outra preferência no Mercado Pago.
+  const [checkoutLinks, setCheckoutLinks] = useState<Record<number, LinkPagamento>>({});
+  // Aluguéis em que o navegador bloqueou a aba do checkout: o link vira o botão principal.
+  const [checkoutBloqueado, setCheckoutBloqueado] = useState<Record<number, boolean>>({});
   const [tarifas, setTarifas] = useState<TarifaPagamentoConfig[]>([...TARIFAS_FALLBACK_PADRAO]);
   const [selectedMetodos, setSelectedMetodos] = useState<Record<number, string>>({});
   const [minhaContaMp, setMinhaContaMp] = useState<ContaRecebedorResumo | null>(null);
@@ -281,6 +318,11 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
   const [msgInput, setMsgInput] = useState('');
   const [sendingMsg, setSendingMsg] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const campoMensagemRef = useRef<HTMLInputElement>(null);
+  const botaoEnviarRef = useRef<HTMLButtonElement>(null);
+  // Rolagem da conversa (M51): a mensagem nova só leva ao fim quem já está perto dele.
+  const pertoDoFimRef = useRef(true);
+  const ultimaMensagemRef = useRef<string | null>(null);
 
   const [showFotoModal, setShowFotoModal] = useState(false);
   const [fotoModalMode, setFotoModalMode] = useState<'antes' | 'recebimento' | 'devolucao' | null>(null);
@@ -289,6 +331,8 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
   const [uploadingFoto, setUploadingFoto] = useState(false);
   const [fotoError, setFotoError] = useState<string | null>(null);
   const [activeSolForFoto, setActiveSolForFoto] = useState<number | null>(null);
+  // "Informar Devolução sem Foto" em andamento (da confirmação até a resposta do banco).
+  const [informandoSemFoto, setInformandoSemFoto] = useState(false);
 
   // Provas (RF050, contrato v2 ou maior): registro de um momento e tela de verificação.
   const [provasAbertas, setProvasAbertas] = useState<{
@@ -366,8 +410,29 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
   );
 
   // ── Carregar todas as solicitações ─────────────────────────────────────────
+  // Cada leitura ganha um número e só a mais recente grava na tela: com rede
+  // lenta, a resposta atrasada de uma leitura antiga não volta um cartão para
+  // "Pendente" depois de uma leitura mais nova. Sair do Chat invalida todas.
+  const leituraLista = useRef(0);
+  // Já houve leitura boa: uma leitura em segundo plano que falha não troca a
+  // lista mostrada pelo erro.
+  const listaCarregada = useRef(false);
+  useEffect(
+    () => () => {
+      leituraLista.current += 1;
+    },
+    []
+  );
+
   const load = useCallback(async (silent = false) => {
     if (!profile?.id) return;
+    const esta = ++leituraLista.current;
+    const vigente = () => esta === leituraLista.current;
+    const falhou = () => {
+      if (!vigente()) return;
+      if (!silent || !listaCarregada.current) setQueryError(MENSAGEM_ERRO_LISTA_CHAT);
+      setLoading(false);
+    };
     if (!silent) setLoading(true);
     // Em paralelo e sem segurar a tela.
     relerRestricao();
@@ -384,11 +449,11 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
         .or(`idinteressado.eq.${profile.id},idlocador.eq.${profile.id}`)
         .order('idconversa', { ascending: false }),
     ]);
+    if (!vigente()) return;
 
     const { data: solData, error } = solRes;
     if (error) {
-      setQueryError(error.message);
-      setLoading(false);
+      falhou();
       return;
     }
     // Sem a migration 20261205 a tabela não existe: o Chat segue só com os aluguéis.
@@ -397,6 +462,8 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
     if (sols.length === 0 && convData.length === 0) {
       setSolicitacoes([]);
       setConversas([]);
+      setQueryError(null);
+      listaCarregada.current = true;
       setLoading(false);
       return;
     }
@@ -435,6 +502,7 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
       buscarTarifasPagamento(),
       buscarMinhaContaRecebedor('mercadopago'),
     ]);
+    if (!vigente()) return;
 
     // Só cresce: uma leitura que chegue atrasada não esconde a conversa que acabou de ganhar mensagem.
     const idsComMensagem = (msgConvRes.data || []).map((m: any) => Number(m.idconversa));
@@ -442,7 +510,8 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
       idsComMensagem.every((id) => prev.has(id)) ? prev : new Set([...Array.from(prev), ...idsComMensagem])
     );
     setTarifas(tarifasCarregadas);
-    setMinhaContaMp(contaMp);
+    // Consulta que falhou não vira "conta não conectada" (fica o que já se sabia).
+    if (!contaMp.erro) setMinhaContaMp(contaMp);
     setConversas(
       convData.map((c: any) => ({
         ...c,
@@ -481,11 +550,15 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
         agPagamento.map(async (s) => [s.idsolicitacao, await locadorSolicitacaoTemContaMP(s.idsolicitacao)] as const)
       ),
     ]);
+    if (!vigente()) return;
     setContratos(resumosContratos);
-    if (checks.length > 0) {
+    // Checagem que falhou (null) não trava o "Pagar" com um motivo que pode ser
+    // falso: fica o que já se sabia e, sem nada, o servidor responde no "Pagar".
+    const conhecidos = checks.filter((c): c is readonly [number, boolean] => c[1] !== null);
+    if (conhecidos.length > 0) {
       setLocadorMpPorSol((prev) => {
         const next = { ...prev };
-        for (const [sid, ok] of checks) next[sid] = ok;
+        for (const [sid, ok] of conhecidos) next[sid] = ok;
         return next;
       });
     }
@@ -496,6 +569,8 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
     });
     setAvaliadasSet(avaliadas);
     setSolicitacoes(merged);
+    setQueryError(null);
+    listaCarregada.current = true;
     setLoading(false);
   }, [profile?.id, relerRestricao]);
 
@@ -529,8 +604,14 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
   // Avisos que não mudam o status do aluguel (RF051, RF052). Aviso de um
   // aluguel (por exemplo, o estorno da desistência que falhou, avisado ao
   // locador quando quem alugou desiste) relê as reclamações e os estornos dele;
-  // aviso de restrição aplicada ou removida relê a restrição. Ao voltar para o
-  // app, a restrição também é relida (as reclamações já se releem sozinhas).
+  // aviso de restrição aplicada ou removida relê a restrição. Ao voltar para a
+  // aba ou o app, os aluguéis são relidos (load relê a restrição junto; as
+  // reclamações já se releem sozinhas): quem pagou o Pix e voltou não fica
+  // com "Ag. Pagamento" e o "Pagar" ativo, porque o Realtime pode ter perdido
+  // a mudança enquanto a tela estava em segundo plano. Voltas seguidas viram
+  // uma releitura a cada INTERVALO_RELEITURA_AO_VOLTAR_MS, e a última volta
+  // sempre relê (a releitura fica agendada para o fim do intervalo).
+  const ultimaReleituraAoVoltar = useRef(0);
   useEffect(() => {
     if (!profile?.id) return;
     const meuId = profile.id;
@@ -548,16 +629,26 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
       )
       .subscribe();
 
+    let releituraAgendada: number | null = null;
+    const reler = () => {
+      releituraAgendada = null;
+      ultimaReleituraAoVoltar.current = Date.now();
+      load(true);
+    };
     const aoVoltar = () => {
-      if (document.visibilityState === 'visible') relerRestricao();
+      if (document.visibilityState !== 'visible') return;
+      const espera = ultimaReleituraAoVoltar.current + INTERVALO_RELEITURA_AO_VOLTAR_MS - Date.now();
+      if (espera <= 0) reler();
+      else if (releituraAgendada === null) releituraAgendada = window.setTimeout(reler, espera);
     };
     document.addEventListener('visibilitychange', aoVoltar);
 
     return () => {
       supabase.removeChannel(avisosChannel);
       document.removeEventListener('visibilitychange', aoVoltar);
+      if (releituraAgendada !== null) window.clearTimeout(releituraAgendada);
     };
-  }, [profile?.id, relerRestricao, relerReclamacoes]);
+  }, [profile?.id, relerRestricao, relerReclamacoes, load]);
 
   // Preferências das conversas (#199). A conversa apagada reaparece quando o
   // banco desliga "oculta" (mensagem, pedido ou conversa nova).
@@ -643,14 +734,27 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
   // Pelos ids: quando o rascunho vira a conversa real, a quantidade não muda.
   const idsConversasDaTela = selectedConversa?.conversas.map((c) => c.idconversa).join(',');
 
+  // A conversa aberta agora. Depois de um await, a pessoa pode ter trocado de
+  // conversa: janela (contrato, conexão do Mercado Pago, provas) de um pedido
+  // que não está mais na tela não abre por cima da outra conversa.
+  const conversaAtualRef = useRef(selectedConversa);
+  conversaAtualRef.current = selectedConversa;
+  const pedidoNaTela = (id: number) =>
+    Boolean(conversaAtualRef.current?.solicitacoes.some((s) => s.idsolicitacao === id));
+
   // ── Mensagens + Realtime ao abrir conversa ─────────────────────────────────
   // Junta as mensagens dos aluguéis (mensagem) e das conversas antes do aluguel
-  // (mensagem_conversa) com a mesma pessoa, em ordem de envio.
+  // (mensagem_conversa) com a mesma pessoa, em ordem de envio. Ao trocar de
+  // pessoa a lista começa vazia, e a resposta de uma conversa que já saiu da
+  // tela não grava nada: com rede lenta, as mensagens de A não aparecem em B.
+  const pessoaDasMensagens = useRef<string | null>(null);
   useEffect(() => {
-    if (!selectedConversa) {
+    const pessoa = chaveConversa(selectedConversa);
+    if (pessoa !== pessoaDasMensagens.current) {
+      pessoaDasMensagens.current = pessoa;
       setMensagens([]);
-      return;
     }
+    if (!selectedConversa) return;
     const solIds = selectedConversa.solicitacoes.map((s) => s.idsolicitacao);
     // O rascunho ainda não existe no banco: não tem mensagem para buscar.
     const convIds = selectedConversa.conversas.map((c) => c.idconversa).filter((id) => !ehRascunho(id));
@@ -659,6 +763,7 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
       return;
     }
 
+    let ativo = true;
     Promise.all([
       solIds.length > 0
         ? supabase
@@ -672,16 +777,21 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
             .select('idmensagem, idconversa, idremetente, conteudo, criado_em')
             .in('idconversa', convIds)
         : Promise.resolve({ data: [] as Mensagem[] }),
-    ]).then(([doAluguel, daConversa]) =>
-      setMensagens(
+    ]).then(([doAluguel, daConversa]) => {
+      if (!ativo) return;
+      // Junta com o que já está na tela da mesma pessoa (a mensagem recém-enviada
+      // e as que chegaram pelo Realtime durante a leitura); a ordenação tira as repetidas.
+      setMensagens((prev) =>
         ordenarMensagensCronologicamente([
+          ...prev,
           ...((doAluguel.data as Mensagem[]) || []),
           ...((daConversa.data as Mensagem[]) || []),
         ])
-      )
-    );
+      );
+    });
 
     const adicionar = (payload: { new: unknown }) => {
+      if (!ativo) return;
       const nova = payload.new as Mensagem;
       setMensagens((prev) => ordenarMensagensCronologicamente([...prev, nova]));
     };
@@ -709,6 +819,7 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
     ];
 
     return () => {
+      ativo = false;
       channels.forEach((ch) => supabase.removeChannel(ch));
     };
   }, [
@@ -718,9 +829,24 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
     idsConversasDaTela,
   ]);
 
+  // Mensagem nova leva ao fim da conversa só quando a pessoa já está perto
+  // dele ou quando a mensagem é dela: quem está lá em cima, no cartão do
+  // aluguel, digitando uma contraproposta, não perde o lugar. Ao abrir a
+  // conversa (primeira leitura), vai para as mais recentes, como antes.
+  const aoRolarConversa = (e: React.UIEvent<HTMLDivElement>) => {
+    const el = e.currentTarget;
+    pertoDoFimRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= PERTO_DO_FIM_PX;
+  };
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [mensagens]);
+    const ultima = mensagens[mensagens.length - 1];
+    const chave = ultima ? chaveMensagem(ultima) : null;
+    const anterior = ultimaMensagemRef.current;
+    ultimaMensagemRef.current = chave;
+    if (!ultima || chave === anterior) return;
+    if (anterior === null || ultima.idremetente === profile?.id || pertoDoFimRef.current) {
+      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [mensagens, profile?.id]);
 
   // ── Agrupamentos por aba ────────────────────────────────────────────────────
   // Nas duas abas só entram conversas com mensagem (#210); em Minhas
@@ -858,6 +984,33 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
     );
   };
 
+  // Muda o status só se ele ainda for o esperado (de). O .select() devolve as
+  // linhas alteradas: sem nenhuma, o aluguel já estava em outra etapa (a outra
+  // parte agiu, o pagamento caiu, abriram uma reclamação) e a tela não pode
+  // mostrar um status que o banco não gravou.
+  const mudarStatus = async (
+    id: number,
+    de: string,
+    campos: Record<string, unknown>
+  ): Promise<'ok' | 'mudou' | { erro: string }> => {
+    const { data, error } = await supabase
+      .from('solicitacao_aluguel')
+      .update(campos)
+      .eq('idsolicitacao', id)
+      .eq('status', de)
+      .select('idsolicitacao');
+    if (error) return { erro: error.message };
+    if (!Array.isArray(data) || data.length === 0) return 'mudou';
+    return 'ok';
+  };
+
+  // Relê os aluguéis e avisa que a etapa mudou antes de a ação pegar.
+  const avisarAluguelMudou = async () => {
+    setActionSuccess(null);
+    setActionError(MENSAGEM_ALUGUEL_MUDOU);
+    await load(true);
+  };
+
   const handleConectarMercadoPago = async (idsolicitacao?: number) => {
     if (oauthLoading) return;
     setOauthLoading(true);
@@ -891,6 +1044,19 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
   const handleResponder = async (sol: Solicitacao, novoStatus: 'aguardando_pagamento' | 'rejeitado') => {
     if (responding !== null) return;
     const id = sol.idsolicitacao;
+
+    // "Rejeitar" fica ao lado de "Aceitar" e encerra o pedido de vez: pergunta antes.
+    if (novoStatus === 'rejeitado') {
+      const rejeitar = await confirmar({
+        titulo: 'Rejeitar este pedido?',
+        mensagem: 'O pedido de aluguel é encerrado e não pode ser reaberto.',
+        textoConfirmar: 'Rejeitar pedido',
+        textoCancelar: 'Voltar',
+        tom: 'perigo',
+      });
+      if (!rejeitar) return;
+    }
+
     setResponding(id);
     setActionError(null);
 
@@ -909,11 +1075,16 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
         return;
       }
       const contaAtual = await buscarMinhaContaRecebedor('mercadopago');
-      setMinhaContaMp(contaAtual);
-      if (!contaAtual.conectada) {
-        setOauthPromptSolId(id);
-        setResponding(null);
-        return;
+      // Consulta que falhou (rede) não é "não conectada": não pede para
+      // conectar quem já está conectado; segue e o servidor recusa o aceite
+      // se faltar a conta (aí a janela de conexão abre, em atualizarStatusPedido).
+      if (!contaAtual.erro) {
+        setMinhaContaMp(contaAtual);
+        if (!contaAtual.conectada) {
+          if (pedidoNaTela(id)) setOauthPromptSolId(id);
+          setResponding(null);
+          return;
+        }
       }
       // Pedido com contrato (RF049, tem hash): o locador lê e aceita antes de
       // aceitar o pedido. Pedido antigo, sem hash, segue direto como antes.
@@ -924,8 +1095,10 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
           return;
         }
         if (!contrato.aceite_locador_em) {
-          setErroContrato(null);
-          setContratoAberto({ idsolicitacao: id, contrato, modo: 'aceitar' });
+          if (pedidoNaTela(id)) {
+            setErroContrato(null);
+            setContratoAberto({ idsolicitacao: id, contrato, modo: 'aceitar' });
+          }
           setResponding(null);
           return;
         }
@@ -961,55 +1134,86 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
     setActionError(null);
     const contrato = await lerContrato(id);
     setAbrindoContrato(null);
-    if (!contrato) return;
+    if (!contrato || !pedidoNaTela(id)) return;
     setErroContrato(null);
     setContratoAberto({ idsolicitacao: id, contrato, modo: 'ver' });
   };
 
   const atualizarStatusPedido = async (id: number, novoStatus: 'aguardando_pagamento' | 'rejeitado') => {
-    const { error } = await supabase
-      .from('solicitacao_aluguel')
-      .update({ status: novoStatus })
-      .eq('idsolicitacao', id)
-      .eq('status', 'pendente');
+    const r = await mudarStatus(id, 'pendente', { status: novoStatus });
 
-    if (error) {
-      if (error.message.toLowerCase().includes('conecte sua conta mercado pago')) {
-        setOauthPromptSolId(id);
+    if (r === 'mudou') {
+      await avisarAluguelMudou();
+    } else if (r !== 'ok') {
+      if (r.erro.toLowerCase().includes('conecte sua conta mercado pago')) {
+        if (pedidoNaTela(id)) setOauthPromptSolId(id);
       } else {
-        setActionError(`Não foi possível atualizar a solicitação: ${error.message}`);
+        setActionError(`Não foi possível atualizar a solicitação: ${r.erro}`);
       }
     } else {
       await load(true);
     }
   };
 
-  const handlePagarMercadoPago = async (idsolicitacao: number, metodoEscolhido: string) => {
-    if (payingSolId !== null) return;
-    setPayingSolId(idsolicitacao);
+  // Último link de pagamento do aluguel: o da tela ou o guardado na sessão.
+  const linkDoAluguel = (id: number): LinkPagamento | null =>
+    checkoutLinks[id] ?? lerLinkPagamento(chaveLinkAluguel(id));
+
+  // Depois de abrir o checkout: no app, o aviso de volta automática; na web,
+  // com a aba bloqueada pelo navegador, o link vira o botão principal.
+  const depoisDeAbrirCheckout = (id: number, abriu: boolean, nativo: boolean) => {
+    setCheckoutBloqueado((prev) => ({ ...prev, [id]: !abriu }));
+    if (nativo) {
+      // No app o checkout abre no navegador do sistema e volta por deep link ao terminar.
+      setActionSuccess('Checkout aberto no navegador. Ao concluir o pagamento, você volta automaticamente para o AlugApp.');
+    }
+  };
+
+  // "Pagar" (A14). Na web, a aba do checkout abre no próprio toque e só depois
+  // vai para o link (o Safari do iPhone bloqueia em silêncio a aba aberta
+  // depois do await; lib/janelaExterna). Cada link gerado é uma preferência
+  // nova no Mercado Pago: o mesmo pedido com o mesmo meio reaproveita o último
+  // link (com o mesmo prazo), e outro só sai se a pessoa trocar de meio ou
+  // pedir ("Gerar outro link"). O botão fica travado enquanto o link é gerado.
+  const handlePagarMercadoPago = async (sol: Solicitacao, metodoEscolhido: string, gerarNovo = false) => {
+    if (pagandoRef.current || payingSolId !== null) return;
+    const idsolicitacao = sol.idsolicitacao;
+    const validade = sol.pagamento_expira_em ?? null;
+    const nativo = isNativeApp();
     setActionError(null);
 
-    const nativo = isNativeApp();
+    const anterior = linkDoAluguel(idsolicitacao);
+    if (!gerarNovo && anterior && linkServe(anterior, metodoEscolhido, validade)) {
+      depoisDeAbrirCheckout(idsolicitacao, abrirNoToque(anterior.url), nativo);
+      return;
+    }
+
+    // Antes de qualquer await (no app não reserva nada: lib/janelaExterna).
+    const janela = reservarJanela('Abrindo o pagamento no Mercado Pago...');
+    pagandoRef.current = true;
+    setPayingSolId(idsolicitacao);
+
     const { data, error, codigo } = await iniciarPagamentoMercadoPago(
       idsolicitacao,
       metodoEscolhido,
       nativo ? 'app' : 'web'
     );
     if (error || !data?.checkout_url) {
+      janela.fechar();
       setActionError(error || 'Não foi possível gerar o link de pagamento.');
       if (codigo === 'locador_sem_mp') {
         setLocadorMpPorSol((prev) => ({ ...prev, [idsolicitacao]: false }));
       }
+      pagandoRef.current = false;
       setPayingSolId(null);
       return;
     }
 
-    setCheckoutLinks((prev) => ({ ...prev, [idsolicitacao]: data.checkout_url }));
-    if (nativo) {
-      // No app o checkout abre no navegador do sistema e volta por deep link ao terminar.
-      setActionSuccess('Checkout aberto no navegador. Ao concluir o pagamento, você volta automaticamente para o AlugApp.');
-    }
-    window.open(data.checkout_url, '_blank', 'noopener,noreferrer');
+    const link: LinkPagamento = { url: data.checkout_url, metodo: metodoEscolhido, validade };
+    guardarLinkPagamento(chaveLinkAluguel(idsolicitacao), link);
+    setCheckoutLinks((prev) => ({ ...prev, [idsolicitacao]: link }));
+    depoisDeAbrirCheckout(idsolicitacao, janela.navegar(data.checkout_url), nativo);
+    pagandoRef.current = false;
     setPayingSolId(null);
   };
 
@@ -1062,38 +1266,52 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
       }
     }
 
-    const { error } = await supabase
-      .from('solicitacao_aluguel')
-      .update({ status: 'cancelado' })
-      .eq('idsolicitacao', sol.idsolicitacao)
-      .eq('status', sol.status);
+    const r = await mudarStatus(sol.idsolicitacao, sol.status, { status: 'cancelado' });
 
-    if (error) {
-      setActionError(`Erro ao cancelar solicitação: ${error.message}`);
-    } else {
+    if (r === 'ok') {
       applyStatus(sol.idsolicitacao, 'cancelado');
+    } else if (r === 'mudou') {
+      await avisarAluguelMudou();
+    } else {
+      setActionError(`Erro ao cancelar solicitação: ${r.erro}`);
     }
     setResponding(null);
   };
 
+  // Sem foto, quem alugou fica sem comprovante do estado em que devolveu: pergunta
+  // antes. Da confirmação até a resposta do banco, a janela não fecha.
   const handleInformarDevolucaoSemFoto = async (id: number) => {
-    if (responding !== null) return;
+    if (responding !== null || informandoSemFoto) return;
+    setInformandoSemFoto(true);
+    const semFoto = await confirmar({
+      titulo: 'Informar a devolução sem foto?',
+      mensagem:
+        'Sem a foto, você fica sem comprovante do estado em que devolveu o item. Confirme só se já entregou o item de volta ao locador.',
+      textoConfirmar: 'Informar sem foto',
+      textoCancelar: 'Voltar',
+    });
+    if (!semFoto) {
+      setInformandoSemFoto(false);
+      return;
+    }
     setResponding(id);
+    setFotoError(null);
     setActionError(null);
 
-    const { error } = await supabase
-      .from('solicitacao_aluguel')
-      .update({ status: 'aguardando_devolucao' })
-      .eq('idsolicitacao', id)
-      .eq('status', 'em_andamento');
+    const r = await mudarStatus(id, 'em_andamento', { status: 'aguardando_devolucao' });
 
-    if (error) {
-      setActionError(`Erro ao informar devolução: ${error.message}`);
-    } else {
+    if (r === 'ok') {
       applyStatus(id, 'aguardando_devolucao');
       closeFotoModal();
+    } else if (r === 'mudou') {
+      closeFotoModal();
+      await avisarAluguelMudou();
+    } else {
+      // Na janela, onde a pessoa está (o aviso da conversa fica atrás dela).
+      setFotoError(`Erro ao informar devolução: ${r.erro}`);
     }
     setResponding(null);
+    setInformandoSemFoto(false);
   };
 
   const handleConfirmarDevolucao = async (id: number) => {
@@ -1107,16 +1325,14 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
     setResponding(id);
     setActionError(null);
 
-    const { error } = await supabase
-      .from('solicitacao_aluguel')
-      .update({ status: 'concluido' })
-      .eq('idsolicitacao', id)
-      .eq('status', 'aguardando_devolucao');
+    const r = await mudarStatus(id, 'aguardando_devolucao', { status: 'concluido' });
 
-    if (error) {
-      setActionError(`Erro ao concluir devolução: ${error.message}`);
-    } else {
+    if (r === 'ok') {
       applyStatus(id, 'concluido');
+    } else if (r === 'mudou') {
+      await avisarAluguelMudou();
+    } else {
+      setActionError(`Erro ao concluir devolução: ${r.erro}`);
     }
     setResponding(null);
   };
@@ -1152,7 +1368,7 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
       setActionError(null);
       const contrato = await lerContrato(id);
       setAbrindoProvas(null);
-      if (!contrato) return;
+      if (!contrato || !pedidoNaTela(id)) return;
       if (!usaProvasNovas(contrato)) {
         openFotoModal(mode, id);
         return;
@@ -1172,15 +1388,13 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
     if (!transicao) return;
     setResponding(id);
     setActionError(null);
-    const { error } = await supabase
-      .from('solicitacao_aluguel')
-      .update({ status: transicao.para })
-      .eq('idsolicitacao', id)
-      .eq('status', transicao.de);
-    if (error) {
-      setActionError(`${transicao.erro}: ${error.message}`);
-    } else {
+    const r = await mudarStatus(id, transicao.de, { status: transicao.para });
+    if (r === 'ok') {
       applyStatus(id, transicao.para);
+    } else if (r === 'mudou') {
+      await avisarAluguelMudou();
+    } else {
+      setActionError(`${transicao.erro}: ${r.erro}`);
     }
     setResponding(null);
   };
@@ -1225,42 +1439,16 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
       data: { publicUrl },
     } = supabase.storage.from('items').getPublicUrl(fileName);
 
-    if (fotoModalMode === 'antes') {
-      const { error } = await supabase
-        .from('solicitacao_aluguel')
-        .update({ foto_antes_url: publicUrl, status: 'aguardando_entrega' })
-        .eq('idsolicitacao', activeSolForFoto)
-        .eq('status', 'aprovado');
-      if (!error) {
-        applyStatus(activeSolForFoto, 'aguardando_entrega', { foto_antes_url: publicUrl });
-        closeFotoModal();
-      } else {
-        setFotoError(`Erro ao registrar foto: ${error.message}`);
-      }
-    } else if (fotoModalMode === 'recebimento') {
-      const { error } = await supabase
-        .from('solicitacao_aluguel')
-        .update({ foto_recebimento_url: publicUrl, status: 'em_andamento' })
-        .eq('idsolicitacao', activeSolForFoto)
-        .eq('status', 'aguardando_entrega');
-      if (!error) {
-        applyStatus(activeSolForFoto, 'em_andamento', { foto_recebimento_url: publicUrl });
-        closeFotoModal();
-      } else {
-        setFotoError(`Erro ao confirmar recebimento: ${error.message}`);
-      }
+    const t = TRANSICAO_DA_FOTO[fotoModalMode];
+    const r = await mudarStatus(activeSolForFoto, t.de, { [t.campo]: publicUrl, status: t.para });
+    if (r === 'ok') {
+      applyStatus(activeSolForFoto, t.para, { [t.campo]: publicUrl });
+      closeFotoModal();
+    } else if (r === 'mudou') {
+      closeFotoModal();
+      await avisarAluguelMudou();
     } else {
-      const { error } = await supabase
-        .from('solicitacao_aluguel')
-        .update({ foto_devolucao_url: publicUrl, status: 'aguardando_devolucao' })
-        .eq('idsolicitacao', activeSolForFoto)
-        .eq('status', 'em_andamento');
-      if (!error) {
-        applyStatus(activeSolForFoto, 'aguardando_devolucao', { foto_devolucao_url: publicUrl });
-        closeFotoModal();
-      } else {
-        setFotoError(`Erro ao registrar devolução: ${error.message}`);
-      }
+      setFotoError(`${t.erro}: ${r.erro}`);
     }
     setUploadingFoto(false);
   };
@@ -1310,6 +1498,21 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
     setActionSuccess(null);
     setMsgInput('');
 
+    // O envio é de uma conversa; a pessoa pode trocar de conversa no meio dele.
+    const conversaDoEnvio = chaveConversa(selectedConversa);
+    const aindaNaConversa = () => chaveConversa(conversaAtualRef.current) === conversaDoEnvio;
+    // Falhou: o texto volta para o campo, antes do que a pessoa já digitou depois.
+    const devolverTexto = () => {
+      if (aindaNaConversa()) setMsgInput((atual) => (atual.trim() ? `${texto} ${atual}` : texto));
+    };
+    // O campo não fica desabilitado durante o envio (no celular o teclado fecharia
+    // a cada mensagem); se o foco saiu dele por causa do envio, volta.
+    const devolverFoco = () => {
+      if (!aindaNaConversa()) return;
+      const focado = document.activeElement;
+      if (!focado || focado === document.body || focado === botaoEnviarRef.current) campoMensagemRef.current?.focus();
+    };
+
     // Primeira mensagem de uma conversa nova: só agora ela é criada no banco (#210).
     let criouConversa = false;
     if (destino.tipo === 'conversa' && ehRascunho(destino.idconversa)) {
@@ -1319,9 +1522,10 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
         ? await abrirConversaItem(doRascunho.iditem)
         : ({ ok: false, mensagem: 'Não foi possível abrir a conversa.' } as const);
       if (!aberta.ok) {
-        setMsgInput(texto);
+        devolverTexto();
         setActionError(aberta.mensagem);
         setSendingMsg(false);
+        devolverFoco();
         return;
       }
       destino = { tipo: 'conversa', idconversa: aberta.idconversa };
@@ -1347,9 +1551,10 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
     }
 
     if (error) {
-      setMsgInput(texto);
+      devolverTexto();
       setActionError(`Erro ao enviar mensagem: ${error.message}`);
-    } else if (novaMsg) {
+    } else if (novaMsg && aindaNaConversa()) {
+      // Só na conversa do envio: a de outra pessoa aberta agora não ganha a mensagem.
       setMensagens((prev) => ordenarMensagensCronologicamente([...prev, novaMsg as Mensagem]));
     }
     if (!error && criouConversa) {
@@ -1358,6 +1563,7 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
       setRascunho(null);
     }
     setSendingMsg(false);
+    devolverFoco();
   };
 
   /* ══════════════════════════════════════════════════════════════════════════
@@ -1502,7 +1708,7 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
         )}
 
         {/* Área de scroll */}
-        <div className="flex-1 overflow-y-auto">
+        <div className="flex-1 overflow-y-auto" onScroll={aoRolarConversa}>
           {/* Cards das conversas antes do aluguel e de cada solicitação (mais antigos no topo) */}
           <div className="p-4 space-y-3">
             {convConversas.map((c) => {
@@ -1557,7 +1763,6 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
                 bg: 'bg-gray-100',
               };
               const isTerminal = STATUS_TERMINAIS.has(sol.status);
-              const checkoutUrl = checkoutLinks[sol.idsolicitacao];
               const resumoContrato = contratos[sol.idsolicitacao];
               const provasNovas = usaProvasNovas(resumoContrato);
               const comVideo = provasNovas && Boolean(resumoContrato?.exige_video);
@@ -1774,6 +1979,12 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
                         const opcaoAtiva =
                           opcoes.find((o) => o.metodo === metodoSelecionado) ?? opcoes[0];
                         const locadorPronto = locadorMpPorSol[sol.idsolicitacao] !== false;
+                        // Link já gerado para este meio (e este prazo): "Pagar" reabre o mesmo.
+                        const linkGuardado = linkDoAluguel(sol.idsolicitacao);
+                        const linkDoMeio = linkServe(linkGuardado, metodoSelecionado, sol.pagamento_expira_em ?? null)
+                          ? linkGuardado
+                          : null;
+                        const abaBloqueada = Boolean(linkDoMeio && checkoutBloqueado[sol.idsolicitacao]);
 
                         return (
                           <div className="space-y-2.5">
@@ -1804,7 +2015,9 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
                                           [sol.idsolicitacao]: op.metodo,
                                         }))
                                       }
-                                      className={`w-full text-left border rounded-xl p-2.5 transition flex items-center justify-between gap-2 ${
+                                      // Enquanto o link é gerado, o meio não muda (o link é do meio escolhido no toque).
+                                      disabled={isPaying}
+                                      className={`w-full text-left border rounded-xl p-2.5 transition flex items-center justify-between gap-2 disabled:opacity-60 ${
                                         ativo
                                           ? 'border-blue-600 bg-blue-50/70'
                                           : 'border-gray-200 bg-white hover:border-gray-300'
@@ -1843,21 +2056,40 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
                               </div>
                             )}
 
-                            <button
-                              onClick={() => handlePagarMercadoPago(sol.idsolicitacao, metodoSelecionado)}
-                              disabled={isPaying || isResponding || !locadorPronto}
-                              className="w-full py-2.5 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-xl transition flex items-center justify-center gap-2 disabled:opacity-50"
-                            >
-                              <CreditCard className="w-4 h-4" />
-                              {isPaying
-                                ? 'Gerando checkout...'
-                                : opcaoAtiva
-                                  ? `Pagar ${formatarCentavosBRL(opcaoAtiva.valorTotalCentavos)} (${opcaoAtiva.rotulo})`
-                                  : 'Pagar com Mercado Pago'}
-                            </button>
-                            {checkoutUrl && (
+                            {abaBloqueada && linkDoMeio ? (
+                              // O navegador bloqueou a aba aberta pelo app: o link gerado vira o
+                              // botão principal (o toque no link abre direto, sem bloqueio).
+                              <>
+                                <p role="status" className="text-xs text-blue-800 bg-blue-50 border border-blue-200 rounded-lg px-3 py-2">
+                                  O navegador não abriu o pagamento sozinho. Toque no botão abaixo para abrir.
+                                </p>
+                                <a
+                                  href={linkDoMeio.url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="w-full py-2.5 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-xl transition flex items-center justify-center gap-2"
+                                >
+                                  <ExternalLink className="w-4 h-4" aria-hidden="true" />
+                                  {opcaoAtiva ? `Abrir o pagamento (${opcaoAtiva.rotulo})` : 'Abrir o pagamento'}
+                                </a>
+                              </>
+                            ) : (
+                              <button
+                                onClick={() => handlePagarMercadoPago(sol, metodoSelecionado)}
+                                disabled={isPaying || isResponding || !locadorPronto}
+                                className="w-full py-2.5 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-xl transition flex items-center justify-center gap-2 disabled:opacity-50"
+                              >
+                                <CreditCard className="w-4 h-4" />
+                                {isPaying
+                                  ? 'Gerando checkout...'
+                                  : opcaoAtiva
+                                    ? `Pagar ${formatarCentavosBRL(opcaoAtiva.valorTotalCentavos)} (${opcaoAtiva.rotulo})`
+                                    : 'Pagar com Mercado Pago'}
+                              </button>
+                            )}
+                            {linkDoMeio && !abaBloqueada && (
                               <a
-                                href={checkoutUrl}
+                                href={linkDoMeio.url}
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 className="w-full py-2 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-xl transition flex items-center justify-center gap-1.5"
@@ -1865,6 +2097,16 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
                                 <ExternalLink className="w-3.5 h-3.5" />
                                 Abrir link do checkout novamente
                               </a>
+                            )}
+                            {linkDoMeio && (
+                              <button
+                                type="button"
+                                onClick={() => handlePagarMercadoPago(sol, metodoSelecionado, true)}
+                                disabled={isPaying || isResponding || !locadorPronto}
+                                className="w-full py-1.5 text-[11px] font-semibold text-gray-500 underline hover:text-gray-700 disabled:opacity-50"
+                              >
+                                Gerar outro link de pagamento
+                              </button>
                             )}
                             <button
                               onClick={() => handleCancelar(sol)}
@@ -2225,7 +2467,9 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
 
         {/* Barra de input */}
         <div className="flex-shrink-0 bg-white border-t border-gray-200 px-3 py-2.5 flex gap-2 items-center">
+          {/* Durante o envio só o botão trava: o campo desabilitado perderia o foco e o teclado do celular fecharia. */}
           <input maxLength={LIMITES_TEXTO.mensagemChat}
+            ref={campoMensagemRef}
             type="text"
             placeholder={
               canChat
@@ -2234,7 +2478,7 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
                 ? 'Conversa encerrada'
                 : 'Sem aluguel ativo'
             }
-            disabled={!canChat || sendingMsg}
+            disabled={!canChat}
             value={msgInput}
             onChange={(e) => setMsgInput(e.target.value)}
             onKeyDown={(e) => {
@@ -2246,7 +2490,10 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
             className="flex-1 bg-gray-100 rounded-full px-4 py-2 text-sm focus:outline-none disabled:opacity-40 focus:ring-2 focus:ring-blue-400"
           />
           <button
+            ref={botaoEnviarRef}
             onClick={handleSend}
+            // Tocar no botão não tira o foco do campo (o teclado continua aberto).
+            onMouseDown={(e) => e.preventDefault()}
             aria-label="Enviar mensagem"
             disabled={!canChat || !msgInput.trim() || sendingMsg}
             className="w-10 h-10 bg-blue-600 rounded-full flex items-center justify-center text-white disabled:opacity-40 transition hover:bg-blue-700 flex-shrink-0"
@@ -2256,16 +2503,53 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
         </div>
 
         {/* Modal de upload de foto */}
-        {showFotoModal && (
-          <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
-            <div className="bg-white w-full max-w-md rounded-3xl p-6 shadow-2xl">
-              <h3 className="font-bold text-lg text-gray-900 mb-1">
-                {fotoModalMode === 'antes'
+        {showFotoModal && (() => {
+          // Enviando a foto ou informando sem foto: nada fecha a janela até a resposta.
+          const fotoOcupada = uploadingFoto || informandoSemFoto;
+          return (
+            <JanelaSobreposta
+              titulo={
+                fotoModalMode === 'antes'
                   ? 'Estado do Item'
                   : fotoModalMode === 'recebimento'
                   ? 'Confirmar Recebimento'
-                  : 'Registrar Devolução'}
-              </h3>
+                  : 'Registrar Devolução'
+              }
+              aoFechar={closeFotoModal}
+              podeFechar={!fotoOcupada}
+              rodape={
+                <div className="flex flex-col gap-2">
+                  <div className="flex gap-3">
+                    <button
+                      type="button"
+                      onClick={closeFotoModal}
+                      disabled={fotoOcupada}
+                      className="flex-1 py-3 border border-gray-200 rounded-xl text-gray-700 font-medium disabled:opacity-50"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleFotoSubmit}
+                      disabled={!fotoFile || fotoOcupada}
+                      className="flex-1 py-3 bg-blue-600 text-white rounded-xl font-semibold disabled:opacity-50 transition"
+                    >
+                      {uploadingFoto ? 'Enviando...' : 'Confirmar com Foto'}
+                    </button>
+                  </div>
+                  {fotoModalMode === 'devolucao' && activeSolForFoto !== null && !fotoFile && (
+                    <button
+                      type="button"
+                      onClick={() => handleInformarDevolucaoSemFoto(activeSolForFoto)}
+                      disabled={responding !== null || fotoOcupada}
+                      className="w-full py-2.5 text-xs font-semibold text-gray-600 bg-gray-100 hover:bg-gray-200 rounded-xl transition disabled:opacity-50"
+                    >
+                      {informandoSemFoto && responding !== null ? 'Informando...' : 'Informar Devolução sem Foto'}
+                    </button>
+                  )}
+                </div>
+              }
+            >
               <p className="text-sm text-gray-500 mb-4">
                 {fotoModalMode === 'antes'
                   ? 'Fotografe o item para registrar seu estado antes da entrega.'
@@ -2274,20 +2558,23 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
                   : 'Envie uma foto do item devolvido (recomendado como comprovante) ou informe a devolução diretamente.'}
               </p>
               {fotoPreview ? (
-                <div className="relative mb-4">
+                <div className="relative mb-2">
                   <img src={fotoPreview} alt="Preview" className="w-full h-52 object-cover rounded-xl" />
                   <button
+                    type="button"
                     onClick={() => {
                       setFotoFile(null);
                       setFotoPreview(null);
                     }}
-                    className="absolute top-2 right-2 bg-red-500 text-white rounded-full w-7 h-7 flex items-center justify-center text-sm font-bold shadow"
+                    disabled={fotoOcupada}
+                    aria-label="Remover a foto"
+                    className="absolute top-2 right-2 bg-red-500 text-white rounded-full w-9 h-9 flex items-center justify-center text-sm font-bold shadow disabled:opacity-50"
                   >
                     ✕
                   </button>
                 </div>
               ) : (
-                <label className="flex w-full h-44 border-2 border-dashed border-gray-200 rounded-xl flex-col items-center justify-center cursor-pointer hover:border-blue-400 mb-4 transition">
+                <label className="flex w-full h-44 border-2 border-dashed border-gray-200 rounded-xl flex-col items-center justify-center cursor-pointer hover:border-blue-400 mb-2 transition">
                   <input
                     type="file"
                     accept="image/*"
@@ -2299,44 +2586,43 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
                   <span className="text-sm text-gray-400">Toque para tirar ou escolher foto</span>
                 </label>
               )}
-              {fotoError && <p className="text-xs text-red-600 mb-3 text-center">{fotoError}</p>}
-              <div className="flex flex-col gap-2">
-                <div className="flex gap-3">
-                  <button
-                    onClick={closeFotoModal}
-                    disabled={uploadingFoto}
-                    className="flex-1 py-3 border border-gray-200 rounded-xl text-gray-700 font-medium"
-                  >
-                    Cancelar
-                  </button>
-                  <button
-                    onClick={handleFotoSubmit}
-                    disabled={!fotoFile || uploadingFoto}
-                    className="flex-1 py-3 bg-blue-600 text-white rounded-xl font-semibold disabled:opacity-50 transition"
-                  >
-                    {uploadingFoto ? 'Enviando...' : 'Confirmar com Foto'}
-                  </button>
-                </div>
-                {fotoModalMode === 'devolucao' && activeSolForFoto !== null && !fotoFile && (
-                  <button
-                    type="button"
-                    onClick={() => handleInformarDevolucaoSemFoto(activeSolForFoto)}
-                    disabled={responding !== null || uploadingFoto}
-                    className="w-full py-2.5 text-xs font-semibold text-gray-600 bg-gray-100 hover:bg-gray-200 rounded-xl transition"
-                  >
-                    Informar Devolução sem Foto
-                  </button>
-                )}
-              </div>
-            </div>
-          </div>
-        )}
+              {fotoError && (
+                <p role="alert" className="text-xs text-red-600 mt-2 text-center">
+                  {fotoError}
+                </p>
+              )}
+            </JanelaSobreposta>
+          );
+        })()}
 
         {/* Modal de Avaliação pós-aluguel (M11) */}
         {reviewSol && (
-          <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
-            <form onSubmit={handleEnviarAvaliacao} className="bg-white w-full max-w-md rounded-3xl p-6 shadow-2xl space-y-4">
-              <h3 className="font-bold text-lg text-gray-900">Avaliar Experiência</h3>
+          <JanelaSobreposta
+            titulo="Avaliar Experiência"
+            aoFechar={() => setReviewSol(null)}
+            podeFechar={!reviewSending}
+            rodape={
+              <div className="flex gap-3">
+                <button
+                  type="button"
+                  onClick={() => setReviewSol(null)}
+                  disabled={reviewSending}
+                  className="flex-1 py-2.5 border border-gray-200 rounded-xl text-gray-700 font-medium text-sm disabled:opacity-50"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  form="chat-form-avaliacao"
+                  disabled={reviewSending}
+                  className="flex-1 py-2.5 bg-blue-600 text-white rounded-xl font-semibold text-sm hover:bg-blue-700 transition disabled:opacity-50"
+                >
+                  {reviewSending ? 'Enviando...' : 'Enviar Avaliação'}
+                </button>
+              </div>
+            }
+          >
+            <form id="chat-form-avaliacao" onSubmit={handleEnviarAvaliacao} className="space-y-4">
               <p className="text-xs text-gray-500">
                 Item: <strong>{reviewSol.item?.nome}</strong>
               </p>
@@ -2347,6 +2633,8 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
                     key={n}
                     type="button"
                     onClick={() => setReviewNota(n)}
+                    aria-label={`Nota ${n} de 5`}
+                    aria-pressed={n === reviewNota}
                     className="p-1 transition transform hover:scale-110"
                   >
                     <Star
@@ -2359,10 +2647,11 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
               </div>
 
               <div>
-                <label className="text-xs font-semibold text-gray-600 block mb-1">
+                <label htmlFor="chat-avaliacao-comentario" className="text-xs font-semibold text-gray-600 block mb-1">
                   Comentário (opcional)
                 </label>
                 <textarea
+                  id="chat-avaliacao-comentario"
                   value={reviewComentario}
                   onChange={(e) => setReviewComentario(e.target.value)}
                   placeholder="Conte como foi o atendimento e o estado do item..."
@@ -2371,56 +2660,29 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
                 />
               </div>
 
-              {reviewError && <p className="text-xs text-red-600 text-center">{reviewError}</p>}
-
-              <div className="flex gap-3">
-                <button
-                  type="button"
-                  onClick={() => setReviewSol(null)}
-                  disabled={reviewSending}
-                  className="flex-1 py-2.5 border border-gray-200 rounded-xl text-gray-700 font-medium text-sm"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={reviewSending}
-                  className="flex-1 py-2.5 bg-blue-600 text-white rounded-xl font-semibold text-sm hover:bg-blue-700 transition disabled:opacity-50"
-                >
-                  {reviewSending ? 'Enviando...' : 'Enviar Avaliação'}
-                </button>
-              </div>
-            </form>
-          </div>
-        )}
-
-        {/* Modal OAuth Mercado Pago Marketplace ao aceitar aluguel */}
-        {oauthPromptSolId !== null && (
-          <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
-            <div className="bg-white w-full max-w-md rounded-3xl p-6 shadow-2xl space-y-4">
-              <div className="flex items-center gap-2.5">
-                <div className="w-10 h-10 rounded-full bg-blue-100 flex items-center justify-center flex-shrink-0">
-                  <CreditCard className="w-5 h-5 text-blue-600" />
-                </div>
-                <div>
-                  <h3 className="font-bold text-base text-gray-900">Conecte seu Mercado Pago</h3>
-                  <p className="text-xs text-gray-500">Receba direto na sua conta sem bitributação</p>
-                </div>
-              </div>
-              <p className="text-xs text-gray-600 leading-relaxed">
-                No AlugApp, o pagamento do aluguel cai <strong>direto na sua conta do Mercado Pago</strong>. Quem aluga paga o valor do anúncio mais a tarifa do Pix ou do cartão. {textoTaxaAlugappLocador(undefined, taxaAlugappDasTarifas(tarifas))} Conecte sua conta uma única vez para aceitar esta solicitação.
-              </p>
-              {actionError && (
-                <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl px-3 py-2">
-                  {actionError}
+              {reviewError && (
+                <p role="alert" className="text-xs text-red-600 text-center">
+                  {reviewError}
                 </p>
               )}
+            </form>
+          </JanelaSobreposta>
+        )}
+
+        {/* Janela da conexão com o Mercado Pago ao aceitar aluguel */}
+        {oauthPromptSolId !== null && (
+          <JanelaSobreposta
+            titulo="Conecte seu Mercado Pago"
+            icone={<CreditCard className="w-5 h-5 text-blue-600 flex-shrink-0" aria-hidden="true" />}
+            aoFechar={() => setOauthPromptSolId(null)}
+            podeFechar={!oauthLoading}
+            rodape={
               <div className="flex gap-3">
                 <button
                   type="button"
                   onClick={() => setOauthPromptSolId(null)}
                   disabled={oauthLoading}
-                  className="flex-1 py-2.5 border border-gray-200 rounded-xl text-gray-700 font-medium text-sm"
+                  className="flex-1 py-2.5 border border-gray-200 rounded-xl text-gray-700 font-medium text-sm disabled:opacity-50"
                 >
                   Agora não
                 </button>
@@ -2433,8 +2695,20 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
                   {oauthLoading ? 'Abrindo...' : 'Conectar Mercado Pago'}
                 </button>
               </div>
+            }
+          >
+            <div className="space-y-3">
+              <p className="text-xs text-gray-500">Receba direto na sua conta sem bitributação</p>
+              <p className="text-xs text-gray-600 leading-relaxed">
+                No AlugApp, o pagamento do aluguel cai <strong>direto na sua conta do Mercado Pago</strong>. Quem aluga paga o valor do anúncio mais a tarifa do Pix ou do cartão. {textoTaxaAlugappLocador(undefined, taxaAlugappDasTarifas(tarifas))} Conecte sua conta uma única vez para aceitar esta solicitação.
+              </p>
+              {actionError && (
+                <p role="alert" className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl px-3 py-2">
+                  {actionError}
+                </p>
+              )}
             </div>
-          </div>
+          </JanelaSobreposta>
         )}
         {perfilAberto !== null && (
           <PerfilPublico idUsuario={perfilAberto} onFechar={() => setPerfilAberto(null)} onOpenItem={onOpenItem} />
@@ -2578,9 +2852,8 @@ export default function Chat({ onGoBack, onGoToPerfil, onGoToMyAnnouncements, on
           ))}
         </div>
       ) : queryError ? (
-        <div className="m-4 p-4 bg-red-50 border border-red-200 rounded-xl">
-          <p className="text-xs font-bold text-red-700 mb-1">Erro ao carregar:</p>
-          <p className="text-xs font-mono text-red-600 break-all">{queryError}</p>
+        <div className="m-4">
+          <ErroCarregar texto={queryError} onTentar={() => load()} />
         </div>
       ) : currentList.length === 0 ? (
         <div className="p-8 text-center text-gray-500">

@@ -116,11 +116,27 @@ const botao = (nome: string) => screen.queryByRole('button', { name: nome });
 /** Espera a leitura das tarifas (assíncrona) de quem paga pelo app. */
 const assentar = () => act(async () => undefined);
 
+/** Aba aberta pelo window.open('', '_blank') no toque (lib/janelaExterna). */
+function abaFalsa() {
+  const aba: any = {
+    opener: window,
+    closed: false,
+    document: { title: '', body: { textContent: '' } },
+    location: { replace: jest.fn() },
+    close: jest.fn(() => {
+      aba.closed = true;
+    }),
+  };
+  return aba;
+}
+
 // RF051 — Reclamação dos dois lados (acordo entre as partes)
 describe('Cartão da reclamação no Chat (RF051)', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockDialogos.length = 0;
+    // O último link de pagamento fica na sessionStorage: cada teste começa sem nenhum.
+    window.sessionStorage.clear();
     (responderProposta as jest.Mock).mockResolvedValue({ ok: true });
   });
 
@@ -169,7 +185,8 @@ describe('Cartão da reclamação no Chat (RF051)', () => {
   });
 
   test('[AUT-220] acordo em que o locatário paga mostra "Pagar R$ X" só para o locatário, com o prazo', async () => {
-    const abrir = jest.spyOn(window, 'open').mockImplementation(() => null);
+    const aba = abaFalsa();
+    const abrir = jest.spyOn(window, 'open').mockImplementation(() => aba);
     (pagarIndenizacao as jest.Mock).mockResolvedValue({ ok: true, checkoutUrl: 'https://mp.example/checkout/11' });
     const r = reclamacao({ status: 'aguardando_pagamento', valor_acordado_centavos: 60000, prazo_pagamento_em: PRAZO });
 
@@ -184,13 +201,77 @@ describe('Cartão da reclamação no Chat (RF051)', () => {
     fireEvent.click(screen.getByRole('radio', { name: /Pix/ }));
     fireEvent.click(botao('Pagar R$ 606,00 (Pix)')!);
     await waitFor(() => expect(pagarIndenizacao).toHaveBeenCalledWith(11, 'pix'));
-    expect(abrir).toHaveBeenCalledWith('https://mp.example/checkout/11', '_blank', 'noopener,noreferrer');
+    // A aba abre no toque e vai para o checkout depois (lib/janelaExterna).
+    expect(abrir).toHaveBeenCalledWith('', '_blank');
+    await waitFor(() => expect(aba.location.replace).toHaveBeenCalledWith('https://mp.example/checkout/11'));
     cleanup();
 
     mostrar('locador', r, [proposta({ resposta: 'aceita' })]);
     expect(screen.queryByRole('button', { name: /^Pagar/ })).toBeNull();
     expect(screen.queryByRole('radio')).toBeNull();
     expect(screen.getByText('Prazo: até 17/01/2027 às 10:00')).toBeInTheDocument();
+    abrir.mockRestore();
+  });
+
+  test('[AUT-265] "Pagar" a indenização abre a aba no toque (iPhone), trava enquanto gera, reaproveita o link do mesmo meio e mostra o link se o navegador bloquear', async () => {
+    let entregar: (r: unknown) => void = () => undefined;
+    (pagarIndenizacao as jest.Mock).mockImplementation(() => new Promise((ok) => (entregar = ok)));
+    const aba = abaFalsa();
+    const abrir = jest.spyOn(window, 'open').mockImplementation(() => aba);
+    const r = reclamacao({ status: 'aguardando_pagamento', valor_acordado_centavos: 60000, prazo_pagamento_em: PRAZO });
+    mostrar('locatario', r, [proposta({ resposta: 'aceita' })]);
+    await assentar();
+
+    // A aba abre no próprio toque, antes da resposta, sem acesso ao AlugApp.
+    fireEvent.click(botao('Pagar R$ 606,00 (Pix)')!);
+    expect(abrir).toHaveBeenCalledTimes(1);
+    expect(abrir).toHaveBeenCalledWith('', '_blank');
+    expect(aba.opener).toBeNull();
+    // Enquanto gera, o botão trava: o segundo toque não cria outro pagamento.
+    const gerando = botao('Gerando o pagamento...')!;
+    expect(gerando).toBeDisabled();
+    fireEvent.click(gerando);
+    expect(pagarIndenizacao).toHaveBeenCalledTimes(1);
+    await act(async () => entregar({ ok: true, checkoutUrl: 'https://mp.example/checkout/pix' }));
+    expect(aba.location.replace).toHaveBeenCalledWith('https://mp.example/checkout/pix');
+
+    // Mesmo meio: reabre o mesmo link, sem gerar outro pagamento.
+    const aba2 = abaFalsa();
+    abrir.mockImplementation(() => aba2);
+    fireEvent.click(botao('Pagar R$ 606,00 (Pix)')!);
+    expect(aba2.location.replace).toHaveBeenCalledWith('https://mp.example/checkout/pix');
+    expect(pagarIndenizacao).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('link', { name: 'Abrir o pagamento de novo' })).toHaveAttribute(
+      'href',
+      'https://mp.example/checkout/pix'
+    );
+
+    // Outro meio: outro link.
+    fireEvent.click(screen.getByRole('radio', { name: /Cartão de Crédito/ }));
+    expect(screen.queryByRole('link', { name: 'Abrir o pagamento de novo' })).toBeNull();
+    fireEvent.click(botao('Pagar R$ 631,45 (Cartão de Crédito)')!);
+    expect(pagarIndenizacao).toHaveBeenLastCalledWith(11, 'cartao_credito');
+    await act(async () => entregar({ ok: true, checkoutUrl: 'https://mp.example/checkout/cartao' }));
+
+    // Pedido explícito: gera outro link do mesmo meio. Se a geração falha, a aba em branco fecha.
+    const aba3 = abaFalsa();
+    abrir.mockImplementation(() => aba3);
+    fireEvent.click(botao('Gerar outro link de pagamento')!);
+    expect(pagarIndenizacao).toHaveBeenCalledTimes(3);
+    await act(async () => entregar({ ok: false, erro: 'Não foi possível gerar o pagamento.' }));
+    expect(aba3.close).toHaveBeenCalled();
+    expect(screen.getByText('Não foi possível gerar o pagamento.')).toBeInTheDocument();
+
+    // O navegador bloqueou a aba: o link gerado vira o botão principal.
+    abrir.mockImplementation(() => null);
+    fireEvent.click(botao('Gerar outro link de pagamento')!);
+    await act(async () => entregar({ ok: true, checkoutUrl: 'https://mp.example/checkout/cartao-2' }));
+    expect(screen.getByText('O navegador não abriu o pagamento sozinho. Toque no botão abaixo para abrir.')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Abrir o pagamento' })).toHaveAttribute(
+      'href',
+      'https://mp.example/checkout/cartao-2'
+    );
+    expect(screen.queryByRole('button', { name: /^Pagar/ })).toBeNull();
     abrir.mockRestore();
   });
 

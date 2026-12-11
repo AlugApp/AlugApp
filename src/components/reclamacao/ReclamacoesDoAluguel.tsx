@@ -99,6 +99,10 @@ export default function ReclamacoesDoAluguel({
   const avisarRecarga = useRef(onRecarregar);
   avisarRecarga.current = onRecarregar;
 
+  // Aluguel cujos valores do contrato já foram lidos: eles não mudam (ficam
+  // congelados no contrato), então uma releitura que falha depois não precisa de aviso.
+  const valoresLidosDe = useRef<number | null>(null);
+
   const carregar = useCallback(async () => {
     setAgora(new Date());
     if (carregaDados) avisarRecarga.current?.();
@@ -106,9 +110,15 @@ export default function ReclamacoesDoAluguel({
       carregaValores ? buscarValoresContrato(idsolicitacao) : Promise.resolve(null),
       carregaDados ? listarReclamacoes(idsolicitacao) : Promise.resolve(null),
     ]);
-    if (v.status === 'fulfilled') setValores(v.value);
+    if (v.status === 'fulfilled') {
+      setValores(v.value);
+      if (carregaValores) valoresLidosDe.current = idsolicitacao;
+    }
     if (d.status === 'fulfilled') setDados(d.value);
-    setErro(d.status === 'rejected');
+    // Sem os valores do contrato, os botões "Recebi com problema", "Não
+    // recebi" e "Não foi devolvido" não aparecem: a falha só nessa leitura
+    // também é erro, com "Tentar de novo" (a janela para reclamar tem prazo).
+    setErro(d.status === 'rejected' || (v.status === 'rejected' && valoresLidosDe.current !== idsolicitacao));
   }, [idsolicitacao, carregaValores, carregaDados]);
 
   useEffect(() => {
