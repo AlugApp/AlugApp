@@ -142,3 +142,38 @@ export async function renovarAnuncio(iditem: number, idlocador: string): Promise
   if (!data || data.length === 0) return { ok: false, mensagem: 'Você não tem permissão para renovar este anúncio.' };
   return { ok: true, expiraEm: String(data[0].expira_em) };
 }
+
+// ── Fotos do anúncio ──────────────────────────────────────────────────────────
+
+export type FotoEnviada = { idfoto: number; url: string };
+
+/**
+ * Sobe uma foto do anúncio e grava em fotoitem na posição `ordem`. Devolve
+ * null se o envio ou o registro falhar, para a tela contar e avisar quais
+ * fotos não subiram (A6 da varredura). O nome do arquivo começa pelo id do
+ * anúncio porque o Storage só aceita foto de anúncio do próprio dono
+ * (20261213_varredura_seguranca.sql): por isso o anúncio é criado antes.
+ */
+export async function enviarFotoAnuncio(iditem: number, arquivo: File, ordem: number): Promise<FotoEnviada | null> {
+  try {
+    const nome = `${iditem}-${Date.now()}-${ordem}`;
+    const { error: erroEnvio } = await supabase.storage.from('items').upload(nome, arquivo);
+    if (erroEnvio) return null;
+    const url = `https://${String(process.env.REACT_APP_SUPABASE_URL).replace('https://', '')}/storage/v1/object/public/items/${nome}`;
+    const { data, error } = await supabase
+      .from('fotoitem')
+      .insert([{ iditem, url_foto: url, ordem_exibicao: ordem }])
+      .select('idfoto')
+      .single();
+    if (error || !data) return null;
+    return { idfoto: Number((data as { idfoto: number }).idfoto), url };
+  } catch {
+    return null;
+  }
+}
+
+/** Posições das fotos na tela, para a mensagem: "foto 2", "fotos 1 e 3", "fotos 1, 2 e 4". */
+export function descreverFotos(posicoes: number[]): string {
+  if (posicoes.length <= 1) return `foto ${posicoes[0] ?? ''}`.trim();
+  return `fotos ${posicoes.slice(0, -1).join(', ')} e ${posicoes[posicoes.length - 1]}`;
+}

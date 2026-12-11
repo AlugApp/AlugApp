@@ -24,6 +24,7 @@ import {
   Trash2,
 } from "lucide-react";
 import Cabecalho from "../components/Cabecalho";
+import { ErroCarregar } from "../components/HistoricoPecas";
 import { contarFavoritosMeusItens } from "../lib/favoritos";
 
 interface MeusAnunciosProps {
@@ -71,6 +72,8 @@ export default function MeusAnuncios({ onGoBack, onGoToPerfil, onGoToAnnounce, o
   const { user } = useAuth();
   const [items, setItems] = useState<Item[]>([]);
   const [loading, setLoading] = useState(true);
+  // Falha de rede: mostra o erro com "Tentar novamente", nunca "Você ainda não anunciou nada" (A13).
+  const [erroCarregar, setErroCarregar] = useState(false);
   // Favoritos (#191): quantas pessoas salvaram cada anúncio (só o número).
   const [salvos, setSalvos] = useState<Map<number, number>>(new Map());
   const [renovando, setRenovando] = useState<number | null>(null);
@@ -78,6 +81,7 @@ export default function MeusAnuncios({ onGoBack, onGoToPerfil, onGoToAnnounce, o
   const loadMyItems = async () => {
     if (!user?.id) return;
     setLoading(true);
+    setErroCarregar(false);
 
     const { data: itemsData, error } = await supabase
       .from("item")
@@ -87,6 +91,7 @@ export default function MeusAnuncios({ onGoBack, onGoToPerfil, onGoToAnnounce, o
       .order("created_at", { ascending: false });
 
     if (error || !itemsData) {
+      setErroCarregar(true);
       setLoading(false);
       return;
     }
@@ -187,6 +192,11 @@ export default function MeusAnuncios({ onGoBack, onGoToPerfil, onGoToAnnounce, o
               <div key={i} className="h-80 bg-gray-200 animate-pulse rounded-2xl" />
             ))}
           </div>
+        ) : erroCarregar ? (
+          <ErroCarregar
+            texto="Não foi possível carregar os seus anúncios. Verifique a conexão e tente de novo."
+            onTentar={() => loadMyItems()}
+          />
         ) : items.length === 0 ? (
           <div className="text-center py-20 bg-white rounded-2xl border border-gray-200">
             <Package className="w-14 h-14 text-gray-300 mx-auto mb-3" />

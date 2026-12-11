@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { supabase } from "../lib/supabaseClient";
 import { useAuth } from "../contexts/AuthContext";
 import { useGeolocation } from "../hooks/useGeolocation";
@@ -15,12 +15,24 @@ import {
   LIMITES_TEXTO, lerDesconto, lerValor, validarDiariaAtraso, validarTamanho, validarValorDiaria, validarValorReposicao,
   valorParaCampo, verificarIndisponibilidade,
 } from "../lib/limites";
-import { anuncioExpirado, formatarDataBR, ultimoDiaAnuncio } from "../lib/anuncios";
+import {
+  FotoEnviada, anuncioExpirado, descreverFotos, enviarFotoAnuncio, formatarDataBR, ultimoDiaAnuncio,
+} from "../lib/anuncios";
 import { validarImagem } from "../lib/validacoes";
+import { ErroCarregar } from "../components/HistoricoPecas";
 
+/**
+ * Foto na tela. O X só marca `remover`: a foto sai do banco quando a pessoa
+ * salva, e "Cancelar" não apaga nada (A5). `chave` identifica a foto mesmo
+ * quando a lista muda de ordem. `falhou`: foto nova que não subiu no último envio.
+ */
 type FotoDisplay =
-  | { kind: "existing"; id: number; url: string }
-  | { kind: "new"; file: File; preview: string };
+  | { kind: "existing"; chave: string; id: number; url: string; remover?: boolean }
+  | { kind: "new"; chave: string; file: File; preview: string; remover?: boolean; falhou?: boolean };
+
+/** "a, b e c". */
+const juntarPartes = (partes: string[]) =>
+  partes.length <= 1 ? partes.join("") : `${partes.slice(0, -1).join(", ")} e ${partes[partes.length - 1]}`;
 
 interface Categoria {
   idcategoria: number;
@@ -54,9 +66,22 @@ export default function EditarItem({ id, onGoBack }: EditarItemProps) {
   const taxaAlugapp = useTaxaAlugapp();
   const [categorias, setCategorias] = useState<Categoria[]>([]);
   const [loading, setLoading] = useState(true);
+  // Falha de rede ao abrir: erro com "Tentar novamente", em vez de voltar sem explicar (A13).
+  const [erroCarregar, setErroCarregar] = useState(false);
+  const [naoEncontrado, setNaoEncontrado] = useState(false);
+  const [tentativa, setTentativa] = useState(0);
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
-  const [msg, setMsg] = useState<{ type: "success" | "error"; text: string } | null>(null);
+  // `tentarFotos`: alterações salvas, mas alguma foto não subiu ou não saiu; a
+  // mensagem traz "Tentar de novo", que refaz só as fotos (A6).
+  const [msg, setMsg] = useState<{ type: "success" | "error"; text: string; tentarFotos?: boolean } | null>(null);
+  // Salvo com sucesso: o botão fica travado até voltar (M1).
+  const [concluido, setConcluido] = useState(false);
+  // Trava contra dois envios no mesmo instante (toque duplo, Enter repetido).
+  const enviandoRef = useRef(false);
+  // Mensagem no topo: rola até ela, senão quem está no fim do formulário não vê (M2).
+  const avisoRef = useRef<HTMLDivElement>(null);
+  const proximaChaveRef = useRef(0);
   const [outraCategoria, setOutraCategoria] = useState("");
   const [adicionaisSelecionados, setAdicionaisSelecionados] = useState<string[]>([]);
   const [datasIndisponiveis, setDatasIndisponiveis] = useState<string[]>([]);
@@ -91,16 +116,37 @@ export default function EditarItem({ id, onGoBack }: EditarItemProps) {
   }, []);
 
   useEffect(() => {
+    if (msg) avisoRef.current?.scrollIntoView?.({ behavior: "smooth", block: "center" });
+  }, [msg]);
+
+  useEffect(() => {
+    let ativo = true;
     const load = async () => {
       setLoading(true);
-      const { data: cats } = await supabase.from("categoria").select("*");
+      setErroCarregar(false);
+      setNaoEncontrado(false);
+      const { data: cats, error: erroCategorias } = await supabase.from("categoria").select("*");
+
+      // maybeSingle: anúncio inexistente volta sem erro (data null); erro é só falha de verdade.
+      const { data: item, error } = await supabase.from("item").select("*").eq("iditem", id).maybeSingle();
+      // Sem as fotos lidas, salvar poderia deixar o anúncio sem foto ou com posições trocadas.
+      const { data: fotosData, error: erroFotos } = item
+        ? await supabase.from("fotoitem").select("*").eq("iditem", id).order("ordem_exibicao")
+        : { data: null, error: null };
+      if (!ativo) return;
+      if (erroCategorias || error || erroFotos) {
+        setErroCarregar(true);
+        setLoading(false);
+        return;
+      }
+      if (!item) {
+        setNaoEncontrado(true);
+        setLoading(false);
+        return;
+      }
+
       if (cats) setCategorias(cats);
-
-      const { data: item, error } = await supabase.from("item").select("*").eq("iditem", id).single();
-      if (error || !item) { onGoBack(); return; }
-
-      const { data: fotosData } = await supabase.from("fotoitem").select("*").eq("iditem", id).order("ordem_exibicao");
-      setFotos((fotosData || []).map((f: any) => ({ kind: "existing" as const, id: f.idfoto, url: f.url_foto })));
+      setFotos((fotosData || []).map((f: any) => ({ kind: "existing" as const, chave: `e${f.idfoto}`, id: f.idfoto, url: f.url_foto })));
 
       const descricaoRaw = item.descricao || "";
       const match = descricaoRaw.match(/^\[(.+?)\]\s*([\s\S]*)/);
@@ -139,8 +185,11 @@ export default function EditarItem({ id, onGoBack }: EditarItemProps) {
       setLoading(false);
     };
     load();
+    return () => {
+      ativo = false;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id]);
+  }, [id, tentativa]);
 
   const categoriaSelecionada = categorias.find((c) => String(c.idcategoria) === formData.idcategoria);
   const isOutros = categoriaSelecionada?.nome_categoria?.toLowerCase() === "outros";
@@ -165,19 +214,18 @@ export default function EditarItem({ id, onGoBack }: EditarItemProps) {
     const files = Array.from(e.target.files || []);
     const erro = files.map(validarImagem).find(Boolean);
     const validas = files.filter((file) => !validarImagem(file));
-    const novas: FotoDisplay[] = validas.map(file => ({ kind: "new", file, preview: URL.createObjectURL(file) }));
+    const novas: FotoDisplay[] = validas.map(file => ({
+      kind: "new", chave: `n${proximaChaveRef.current++}`, file, preview: URL.createObjectURL(file),
+    }));
     setFotos(prev => [...prev, ...novas]);
     setMsg(erro ? { type: "error", text: erro } : null);
     e.target.value = "";
   };
 
-  const removerFoto = async (index: number) => {
-    const foto = fotos[index];
-    if (foto.kind === "existing") {
-      await supabase.from("fotoitem").delete().eq("idfoto", foto.id);
-    }
-    setFotos(prev => prev.filter((_, i) => i !== index));
-  };
+  // O X só marca: a foto sai do banco quando a pessoa salva (A5). Marca pela
+  // chave e o quadro não muda de lugar, então um toque duplo não tira duas fotos.
+  const marcarRemocao = (chave: string, remover: boolean) =>
+    setFotos(prev => prev.map(f => (f.chave === chave ? { ...f, remover } : f)));
 
   const handleDragStart = (index: number) => setDragIndex(index);
   const handleDrop = (index: number) => {
@@ -195,8 +243,111 @@ export default function EditarItem({ id, onGoBack }: EditarItemProps) {
     );
   };
 
+  /**
+   * Leva as fotos da tela para o banco: sobe as novas, põe cada uma na sua
+   * posição e só então apaga as marcadas, e nunca a ponto de o anúncio ficar
+   * sem foto no banco. Conta o que falhou para avisar e deixar tentar de novo (A5, A6).
+   */
+  const salvarFotos = async (lista: FotoDisplay[]) => {
+    setUploading(true);
+    const mantidas = lista.filter((f) => !f.remover);
+    let erroOrdem = false;
+
+    // 1. Tira do caminho as que já estão no banco (a posição é única por anúncio).
+    //    O deslocamento usa o id da foto, para não colidir mesmo numa nova tentativa.
+    for (const f of lista) {
+      if (f.kind !== "existing") continue;
+      const { error } = await supabase.from("fotoitem").update({ ordem_exibicao: 1000 + f.id }).eq("idfoto", f.id);
+      if (error) erroOrdem = true;
+    }
+
+    // 2. Posição final das que ficam; as novas sobem agora.
+    const enviadas = new Map<string, FotoEnviada>();
+    for (let i = 0; i < mantidas.length; i++) {
+      const f = mantidas[i];
+      if (f.kind === "existing") {
+        const { error } = await supabase.from("fotoitem").update({ ordem_exibicao: i + 1 }).eq("idfoto", f.id);
+        if (error) erroOrdem = true;
+      } else {
+        const enviada = await enviarFotoAnuncio(id, f.file, i + 1);
+        if (enviada) enviadas.set(f.chave, enviada);
+      }
+    }
+
+    // 3. Apaga as marcadas, se sobrar pelo menos uma foto no banco.
+    const fotosNoBanco = mantidas.filter((f) => f.kind === "existing").length + enviadas.size;
+    const apagadas = new Set<string>();
+    if (fotosNoBanco > 0) {
+      for (const f of lista) {
+        if (f.kind !== "existing" || !f.remover) continue;
+        const { error } = await supabase.from("fotoitem").delete().eq("idfoto", f.id);
+        if (!error) apagadas.add(f.chave);
+      }
+    }
+
+    // A nova que subiu vira foto do banco (não sobe de novo numa nova tentativa);
+    // saem as apagadas e as novas descartadas.
+    const atualizada: FotoDisplay[] = [];
+    for (const f of lista) {
+      if (f.remover && (f.kind === "new" || apagadas.has(f.chave))) continue;
+      if (f.kind === "new") {
+        const enviada = enviadas.get(f.chave);
+        atualizada.push(enviada
+          ? { kind: "existing", chave: f.chave, id: enviada.idfoto, url: enviada.url }
+          : { ...f, falhou: true });
+      } else {
+        atualizada.push(f);
+      }
+    }
+    setFotos(atualizada);
+    setUploading(false);
+
+    const naoEnviadas = atualizada.flatMap((f, i) => (f.kind === "new" ? [i + 1] : []));
+    const naoRemovidas = atualizada.flatMap((f, i) => (f.kind === "existing" && f.remover ? [i + 1] : []));
+    const partes: string[] = [];
+    if (naoEnviadas.length > 0) {
+      partes.push(naoEnviadas.length === 1
+        ? `a ${descreverFotos(naoEnviadas)} não subiu`
+        : `as ${descreverFotos(naoEnviadas)} não subiram`);
+    }
+    if (naoRemovidas.length > 0) {
+      partes.push((naoRemovidas.length === 1
+        ? `a ${descreverFotos(naoRemovidas)} não foi removida`
+        : `as ${descreverFotos(naoRemovidas)} não foram removidas`)
+        + (fotosNoBanco === 0 ? " (o anúncio ficaria sem foto)" : ""));
+    }
+    if (erroOrdem) partes.push("a nova ordem das fotos pode não ter sido salva");
+
+    if (partes.length === 0) {
+      setConcluido(true);
+      setMsg({ type: "success", text: "Anúncio atualizado com sucesso!" });
+      setTimeout(() => onGoBack(), 1500);
+      return;
+    }
+    setMsg({
+      type: "error",
+      text: `As alterações do anúncio foram salvas, mas ${juntarPartes(partes)}. Verifique a conexão e toque em "Tentar de novo".`,
+      tentarFotos: true,
+    });
+  };
+
+  const semFotoMantida = () => {
+    if (fotos.some((f) => !f.remover)) return false;
+    setMsg({ type: "error", text: "O anúncio precisa de pelo menos uma foto." });
+    return true;
+  };
+
+  /** "Tentar de novo": refaz só as fotos, com as alterações do anúncio já salvas. */
+  const tentarFotosDeNovo = async () => {
+    if (enviandoRef.current || concluido || semFotoMantida()) return;
+    enviandoRef.current = true;
+    await salvarFotos(fotos);
+    enviandoRef.current = false;
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (enviandoRef.current || concluido) return;
     if (!formData.estado || !formData.descricao.trim()) {
       setMsg({ type: "error", text: "Preencha todos os campos obrigatórios." });
       return;
@@ -218,6 +369,9 @@ export default function EditarItem({ id, onGoBack }: EditarItemProps) {
       setMsg({ type: "error", text: "Confirme que entendeu que o AlugApp não cobra caução nem garante o item." });
       return;
     }
+    // Como no Criar Anúncio: pelo menos uma foto que fica.
+    if (semFotoMantida()) return;
+    enviandoRef.current = true;
     setSaving(true);
     setMsg(null);
 
@@ -270,37 +424,13 @@ export default function EditarItem({ id, onGoBack }: EditarItemProps) {
     if (updateError || !data || data.length === 0) {
       setMsg({ type: "error", text: updateError?.message || "Sem permissão para editar este item." });
       setSaving(false);
+      enviandoRef.current = false;
       return;
     }
 
-    setUploading(true);
-
-    // Mover fotos existentes para offset alto para evitar conflito de unique constraint
-    for (let i = 0; i < fotos.length; i++) {
-      if (fotos[i].kind === "existing") {
-        await supabase.from("fotoitem").update({ ordem_exibicao: 1000 + i }).eq("idfoto", (fotos[i] as any).id);
-      }
-    }
-
-    // Definir ordem final e fazer upload de novas fotos
-    for (let i = 0; i < fotos.length; i++) {
-      const foto = fotos[i];
-      if (foto.kind === "existing") {
-        await supabase.from("fotoitem").update({ ordem_exibicao: i + 1 }).eq("idfoto", foto.id);
-      } else {
-        const fileName = `${id}-${Date.now()}-${i}`;
-        const { error: uploadError } = await supabase.storage.from("items").upload(fileName, foto.file);
-        if (!uploadError) {
-          const fotoUrl = `https://${process.env.REACT_APP_SUPABASE_URL!.replace("https://", "")}/storage/v1/object/public/items/${fileName}`;
-          await supabase.from("fotoitem").insert([{ iditem: id, url_foto: fotoUrl, ordem_exibicao: i + 1 }]);
-        }
-      }
-    }
-    setUploading(false);
-
-    setMsg({ type: "success", text: "Anúncio atualizado com sucesso!" });
-    setTimeout(() => onGoBack(), 1500);
+    await salvarFotos(fotos);
     setSaving(false);
+    enviandoRef.current = false;
   };
 
   if (loading) {
@@ -311,28 +441,78 @@ export default function EditarItem({ id, onGoBack }: EditarItemProps) {
     );
   }
 
+  const ocupado = saving || uploading || concluido;
+  const indicePrincipal = fotos.findIndex((f) => !f.remover);
+  const totalMarcadas = fotos.filter((f) => f.remover).length;
+
+  const cabecalhoPagina = (
+    <header className="bg-white shadow-sm flex items-center gap-3 px-6 py-4 flex-shrink-0">
+      <button onClick={onGoBack} aria-label="Voltar" className="w-9 h-9 rounded-full bg-gray-100 flex items-center justify-center hover:bg-gray-200 transition">
+        <ArrowLeft className="w-5 h-5 text-gray-700" />
+      </button>
+      <h1 className="text-lg font-bold text-gray-900">Editar Anúncio</h1>
+      <div className="ml-auto flex items-center gap-1.5 text-xs">
+        {gpsLoading && <><span className="w-1.5 h-1.5 rounded-full bg-yellow-400 animate-pulse" /><span className="text-gray-400">Capturando localização...</span></>}
+        {!gpsLoading && gpsLat != null && <><span className="w-1.5 h-1.5 rounded-full bg-green-500" /><MapPin className="w-3 h-3 text-green-500" /><span className="text-green-600 font-medium">Localização capturada</span></>}
+        {!gpsLoading && gpsLat == null && gpsError && <><span className="w-1.5 h-1.5 rounded-full bg-orange-400" /><span className="text-orange-500">Sem localização</span></>}
+      </div>
+    </header>
+  );
+
+  if (erroCarregar || naoEncontrado) {
+    return (
+      <div className="min-h-screen bg-gray-100 flex flex-col">
+        <Cabecalho />
+        {cabecalhoPagina}
+        <div className="max-w-2xl w-full mx-auto py-6 px-4">
+          {erroCarregar ? (
+            <ErroCarregar
+              texto="Não foi possível carregar o anúncio. Verifique a conexão e tente de novo."
+              onTentar={() => setTentativa((t) => t + 1)}
+            />
+          ) : (
+            <div role="alert" className="bg-white rounded-2xl border border-gray-200 p-6 text-center space-y-3">
+              <p className="text-sm text-gray-700">Este anúncio não foi encontrado. Ele pode ter sido excluído.</p>
+              <button type="button" onClick={onGoBack} className="text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 px-4 py-2 rounded-lg">
+                Voltar
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-gray-100 flex flex-col">
       <Cabecalho />
 
-      <header className="bg-white shadow-sm flex items-center gap-3 px-6 py-4 flex-shrink-0">
-        <button onClick={onGoBack} className="w-9 h-9 rounded-full bg-gray-100 flex items-center justify-center hover:bg-gray-200 transition">
-          <ArrowLeft className="w-5 h-5 text-gray-700" />
-        </button>
-        <h1 className="text-lg font-bold text-gray-900">Editar Anúncio</h1>
-        <div className="ml-auto flex items-center gap-1.5 text-xs">
-          {gpsLoading && <><span className="w-1.5 h-1.5 rounded-full bg-yellow-400 animate-pulse" /><span className="text-gray-400">Capturando localização...</span></>}
-          {!gpsLoading && gpsLat != null && <><span className="w-1.5 h-1.5 rounded-full bg-green-500" /><MapPin className="w-3 h-3 text-green-500" /><span className="text-green-600 font-medium">Localização capturada</span></>}
-          {!gpsLoading && gpsLat == null && gpsError && <><span className="w-1.5 h-1.5 rounded-full bg-orange-400" /><span className="text-orange-500">Sem localização</span></>}
-        </div>
-      </header>
+      {cabecalhoPagina}
 
       <div className="flex-1 overflow-y-auto py-6 px-4">
         <div className="max-w-2xl mx-auto space-y-4">
 
           {msg && (
-            <div className={`p-4 rounded-xl text-sm font-medium text-center ${msg.type === "success" ? "bg-green-50 text-green-700" : "bg-red-50 text-red-600"}`}>
+            <div ref={avisoRef} role={msg.type === "error" ? "alert" : "status"} className={`p-4 rounded-xl text-sm font-medium text-center ${msg.type === "success" ? "bg-green-50 text-green-700" : "bg-red-50 text-red-600"}`}>
               {msg.text}
+              {msg.tentarFotos && !ocupado && (
+                <div className="mt-3 flex flex-col sm:flex-row gap-2 justify-center">
+                  <button
+                    type="button"
+                    onClick={tentarFotosDeNovo}
+                    className="px-4 py-2 rounded-lg bg-red-600 text-white font-semibold hover:bg-red-700 transition"
+                  >
+                    Tentar de novo
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onGoBack}
+                    className="px-4 py-2 rounded-lg border border-red-200 bg-white text-red-700 font-semibold hover:bg-red-50 transition"
+                  >
+                    Sair assim mesmo
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
@@ -352,37 +532,61 @@ export default function EditarItem({ id, onGoBack }: EditarItemProps) {
 
             {/* FOTOS */}
             <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-5">
-              <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-3">Fotos do item</p>
+              <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-3">Fotos do item <span className="text-red-500">*</span></p>
               <div className="flex gap-3 flex-wrap">
                 {fotos.map((f, i) => {
                   const src = f.kind === "existing" ? f.url : f.preview;
+                  const falhou = f.kind === "new" && f.falhou && !f.remover;
                   return (
                     <div
-                      key={i}
-                      draggable
+                      key={f.chave}
+                      draggable={!ocupado}
                       onDragStart={() => handleDragStart(i)}
                       onDragOver={(e) => e.preventDefault()}
                       onDrop={() => handleDrop(i)}
-                      className={`relative w-24 h-24 rounded-xl overflow-hidden flex-shrink-0 cursor-grab active:cursor-grabbing transition-opacity ${dragIndex === i ? "opacity-40" : "opacity-100"}`}
+                      className={`relative w-24 h-24 rounded-xl overflow-hidden flex-shrink-0 cursor-grab active:cursor-grabbing transition-opacity ${dragIndex === i ? "opacity-40" : "opacity-100"} ${falhou ? "ring-2 ring-red-500" : ""}`}
                     >
-                      <img src={src} className="w-full h-full object-cover pointer-events-none" alt={`foto ${i + 1}`} />
-                      <button type="button" onClick={() => removerFoto(i)}
-                        className="absolute top-1 right-1 w-5 h-5 bg-red-500 rounded-full flex items-center justify-center">
-                        <X className="w-3 h-3 text-white" />
-                      </button>
-                      {i === 0 && <span className="absolute bottom-1 left-1 bg-blue-600 text-white text-[10px] font-bold px-1.5 rounded">Principal</span>}
+                      <img src={src} className={`w-full h-full object-cover pointer-events-none ${f.remover ? "opacity-30 grayscale" : ""}`} alt={`foto ${i + 1}`} />
+                      {f.remover ? (
+                        // "Desfazer" fica embaixo, longe do X: o segundo toque de um toque duplo não desfaz.
+                        <div className="absolute inset-x-0 bottom-0 bg-white/90 py-1 flex flex-col items-center">
+                          <span className="text-[10px] font-semibold text-red-700">Será removida</span>
+                          <button type="button" onClick={() => marcarRemocao(f.chave, false)} disabled={ocupado}
+                            aria-label={`Desfazer a remoção da foto ${i + 1}`}
+                            className="text-[11px] font-semibold text-blue-700 underline disabled:opacity-50">
+                            Desfazer
+                          </button>
+                        </div>
+                      ) : (
+                        <button type="button" onClick={() => marcarRemocao(f.chave, true)} disabled={ocupado}
+                          aria-label={`Remover foto ${i + 1}`}
+                          className="absolute top-1 right-1 w-5 h-5 bg-red-500 rounded-full flex items-center justify-center disabled:opacity-50">
+                          <X className="w-3 h-3 text-white" />
+                        </button>
+                      )}
+                      {falhou && <span className="absolute top-1 left-1 bg-red-600 text-white text-[10px] font-bold px-1.5 rounded">Não enviada</span>}
+                      {i === indicePrincipal && <span className="absolute bottom-1 left-1 bg-blue-600 text-white text-[10px] font-bold px-1.5 rounded">Principal</span>}
                     </div>
                   );
                 })}
-                <label className="cursor-pointer w-24 h-24 rounded-xl border-2 border-dashed border-gray-200 bg-gray-50 flex flex-col items-center justify-center gap-1 hover:border-blue-400 hover:bg-blue-50 transition flex-shrink-0">
-                  <input type="file" accept="image/*" multiple className="hidden" onChange={handleImageUpload} />
-                  <Plus className="w-6 h-6 text-gray-400" />
-                  <span className="text-xs text-gray-400">Adicionar</span>
-                </label>
+                {!ocupado && (
+                  <label className="cursor-pointer w-24 h-24 rounded-xl border-2 border-dashed border-gray-200 bg-gray-50 flex flex-col items-center justify-center gap-1 hover:border-blue-400 hover:bg-blue-50 transition flex-shrink-0">
+                    <input type="file" accept="image/*" multiple className="hidden" onChange={handleImageUpload} />
+                    <Plus className="w-6 h-6 text-gray-400" />
+                    <span className="text-xs text-gray-400">Adicionar</span>
+                  </label>
+                )}
               </div>
               <p className="text-xs text-gray-400 mt-2">
                 {fotos.length === 0 ? "A primeira foto adicionada será a principal." : "Arraste as fotos para reordenar. A primeira será a principal."}
               </p>
+              {totalMarcadas > 0 && (
+                <p className="text-xs text-red-600 mt-1" aria-live="polite">
+                  {totalMarcadas === 1
+                    ? "1 foto marcada para remover: ela sai do anúncio quando você salvar."
+                    : `${totalMarcadas} fotos marcadas para remover: elas saem do anúncio quando você salvar.`}
+                </p>
+              )}
             </div>
 
             {/* INFORMAÇÕES */}
@@ -527,10 +731,11 @@ export default function EditarItem({ id, onGoBack }: EditarItemProps) {
                 className="flex-1 h-12 border border-gray-200 rounded-xl text-gray-700 font-semibold text-sm hover:bg-gray-50 transition">
                 Cancelar
               </button>
-              <button type="submit" disabled={saving || uploading}
+              {/* Depois do sucesso o botão fica travado até voltar: um toque a mais reenviaria as fotos (M1). */}
+              <button type="submit" disabled={ocupado}
                 className="flex-1 h-12 bg-blue-600 text-white rounded-xl font-semibold text-sm hover:bg-blue-700 transition disabled:opacity-60 flex items-center justify-center gap-2">
                 {saving || uploading ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
-                {saving || uploading ? "Salvando..." : "Salvar Alterações"}
+                {saving || uploading ? "Salvando..." : concluido ? "Alterações salvas" : "Salvar Alterações"}
               </button>
             </div>
 

@@ -42,6 +42,7 @@ import {
 import { formatarReais } from "../lib/historico";
 import ModalContrato from "../components/ModalContrato";
 import DescricaoAnuncio from "../components/DescricaoAnuncio";
+import { ErroCarregar } from "../components/HistoricoPecas";
 import { MENSAGEM_ANUNCIO_SEM_PEDIDOS, anuncioAceitaPedidos } from "../lib/restricao";
 
 interface DetalhesProps {
@@ -220,6 +221,10 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat, onOpenItem }: D
   // Dono restrito por acordo descumprido (RF052): o anúncio fica no ar, sem receber pedidos.
   const [aceitaPedidos, setAceitaPedidos] = useState(true);
   const [loading, setLoading] = useState(true);
+  // Falha de rede ao ler o anúncio ou as fotos: erro com "Tentar novamente", e
+  // "Item não encontrado" só quando a leitura deu certo e o anúncio não existe (A13).
+  const [erroCarregar, setErroCarregar] = useState(false);
+  const [tentativa, setTentativa] = useState(0);
   const [tab, setTab] = useState<"info" | "indisponibilidade" | "regras">("info");
   const [showAluguel, setShowAluguel] = useState(false);
   const [aluguel, setAluguel] = useState({ inicio: "", fim: "", observacoes: "" });
@@ -273,18 +278,26 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat, onOpenItem }: D
   useEffect(() => {
     const load = async () => {
       setLoading(true);
+      setErroCarregar(false);
 
-      const { data: itemResult } = await supabase
+      // maybeSingle: anúncio inexistente volta sem erro (data null); erro é só falha de verdade.
+      const { data: itemResult, error: erroItem } = await supabase
         .from("item")
         .select("*, categoria(nome_categoria)")
         .eq("iditem", id)
-        .single();
+        .maybeSingle();
 
-      const { data: fotosResult } = await supabase
+      const { data: fotosResult, error: erroFotos } = await supabase
         .from("fotoitem")
         .select("url_foto")
         .eq("iditem", id)
         .order("ordem_exibicao");
+
+      if (erroItem || erroFotos) {
+        setErroCarregar(true);
+        setLoading(false);
+        return;
+      }
 
       setItem(itemResult);
       setFotos((fotosResult || []).map((f: any) => f.url_foto));
@@ -324,7 +337,7 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat, onOpenItem }: D
       setLoading(false);
     };
     load();
-  }, [id]);
+  }, [id, tentativa]);
 
   const hojeLocal = formatarDataLocal();
   const datasIndisponiveis: string[] = Array.isArray(item?.datas_indisponiveis) ? item.datas_indisponiveis : [];
@@ -509,6 +522,22 @@ export default function DetalhesItem({ id, onGoBack, onGoToChat, onOpenItem }: D
             <div className="h-4 bg-gray-200 rounded w-1/3" />
             <div className="h-5 bg-gray-200 rounded w-1/4" />
           </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (erroCarregar) {
+    return (
+      <div className="min-h-screen bg-gray-50 flex flex-col items-center justify-center px-4">
+        <div className="w-full max-w-sm space-y-4">
+          <ErroCarregar
+            texto="Não foi possível carregar o anúncio. Verifique a conexão e tente de novo."
+            onTentar={() => setTentativa((t) => t + 1)}
+          />
+          <button onClick={onGoBack} className="w-full px-6 py-2 rounded-xl bg-white border border-gray-200 text-gray-700 font-semibold">
+            Voltar
+          </button>
         </div>
       </div>
     );
