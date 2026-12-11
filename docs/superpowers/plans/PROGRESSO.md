@@ -250,8 +250,42 @@ Suíte do app: 83 suítes, 293 testes passando; `tsc` limpo. O próximo AUT livr
 
 **Lote 1 publicado em 11/12/2026:** merge do AlugApp/AlugApp#68 (`c74d47a`), autorizado pelo dono; CI e Vercel com sucesso. Conferido no site: o cabeçalho `Permissions-Policy` já traz `camera=(self), microphone=(self)`, e o JavaScript publicado (`main.2e15f44d.js`) tem a conversa em `z-[60]`, o "Ver mais / Ver menos", a confirmação das tarifas e não tem mais o campo Biografia. Falta o dono conferir no site, com um aluguel real, as provas da entrega (a câmera abre e "Tirar foto" fica acima da barra inferior) e os avisos de mensagem depois de 1 hora com o site aberto.
 
-Lotes ainda não autorizados:
-- **Lote 2:** verificação em duas etapas que libera o acesso quando a checagem falha; X que apaga a foto do anúncio na hora; anúncio "publicado com sucesso" sem as fotos; "2.000" que vira R$ 2,00; erro de rede que manda para "Complete seu perfil"; modais do Perfil, do Admin e do Chat sem rolagem e sob a barra inferior; erro de rede mostrado como lista vazia; "Pagar" que não abre no iPhone e cria outro checkout a cada toque; e os médios do Chat.
+### Varredura do front-end, lote 2 (11/12/2026)
+
+Autorizado pelo dono em 11/12/2026, na branch `fix/lote2-varredura`. Feito em 4 frentes (Admin, conta, anúncios, Chat e pagamento), cada uma revisada por um revisor independente; os achados das revisões foram corrigidos antes do PR. Base comum: `JanelaSobreposta` (janela com cabeçalho e rodapé fixos, só o meio rola, `max-h` em `dvh`, acima da barra inferior; Esc e X travados durante uma ação; clique fora não fecha), AUT-263.
+
+**Conta e login em duas etapas:**
+- **A2 (parte da tela):** a conta só aparece depois da checagem das duas etapas. Se a checagem falha, aparece "Não foi possível abrir sua conta" com "Tentar novamente" e "Sair", e o acesso não é liberado. A checagem vem antes do "Complete seu perfil" e dos Termos. Depois do código certo, o perfil é relido já em aal2. A política aal2 no banco continua fora (AUT-286, AUT-287).
+- **M20:** a tela do código tem "Sair", cria um desafio novo a cada tentativa e separa as mensagens (código incorreto, vencido, sem conexão, muitas tentativas).
+- **A10:** erro de rede ao ler o perfil mostra a tela de erro, nunca o "Complete seu perfil"; uma releitura que falha depois de salvar mantém o perfil na tela (AUT-288, AUT-293).
+- **M15:** `USER_UPDATED` e `MFA_CHALLENGE_VERIFIED` não remontam a tela (AUT-289, AUT-290).
+- **"Sair" sem internet** (achado da revisão): a sessão é apagada do aparelho mesmo sem resposta do servidor; a conta de quem saiu não reabre na renovação do token nem na volta à aba, e o próximo login entra (AUT-300). Resposta atrasada de outra conta não grava o perfil na sessão nova (AUT-301).
+- **A12 (Perfil e sino):** Deletar Conta, Alterar Senha e Ativar Duas Etapas usam `JanelaSobreposta`; fechar a janela na mensagem de sucesso não apaga mais o fator recém-ativado. O menu do sino termina acima da barra inferior e só a lista rola (AUT-291, AUT-292).
+
+**Anúncios, fotos e valores:**
+- **A7:** `sanitizarValor` e `lerValor` com a mesma regra: vírgula é decimal; ponto seguido de 3 dígitos é milhar ("2.000" = R$ 2.000,00); "25.5" e "2.00" são decimais. Um dígito além do limite entra para a validação mostrar o erro de máximo, em vez de virar outro valor válido. Abaixo da diária, da reposição e da diária de atraso aparece "Valor entendido: R$ …"; o filtro de preço do Início mostra "de R$ X a R$ Y" e aceita até R$ 1.000.000 (AUT-276 a AUT-279, AUT-302, AUT-303; AUT-106 e AUT-153 ajustados).
+- **A5:** no Editar, o X só marca a foto ("Será removida" / "Desfazer"); a remoção acontece ao salvar, depois de reordenar e subir as novas, e só se sobrar ao menos uma foto. O Editar exige uma foto, como o Criar (AUT-280, AUT-281).
+- **A6:** foto que falha é marcada "Não enviada", o aviso diz qual foto, e "Tentar de novo" reenvia só as que faltam no mesmo anúncio. Se nenhuma foto sobe, a tela não diz "publicado com sucesso" (o anúncio fica sem foto, corrigível pelo Editar). Uma foto cuja resposta se perdeu é procurada antes de gravar de novo, sem duplicar (AUT-282, AUT-283, AUT-305).
+- **M1 e M2:** botões ficam "Anúncio publicado" / "Alterações salvas"; a mensagem do topo rola para a vista com `role="alert"`. No Criar, do "Publicar" em diante os campos e as fotos ficam travados (ajustes pelo Editar); no Editar, os campos travam enquanto salva e "Tentar de novo" grava tudo (AUT-304).
+- **A13 (anúncios):** Início, Meus Anúncios, Detalhe e Editar mostram `ErroCarregar` com "Tentar novamente"; "não encontrado" só quando a leitura deu certo. No Início, só a busca mais recente grava itens e erro (AUT-284, AUT-285, AUT-306).
+
+**Chat, provas, reclamação e pagamento:**
+- **A14:** "Pagar" (aluguel e indenização) e "Abrir" das provas abrem a aba no próprio toque (`window.open('', '_blank')`, `opener` zerado) e navegam depois; se a geração falha, a aba fecha; se o navegador bloqueia, o link vira o botão principal. Trava síncrona contra toque duplo. Cada toque chama o servidor (o reaproveitamento do link guardado foi retirado na revisão: pularia as conferências do servidor, poderia reabrir checkout vencido e cobrar total diferente do botão). Depois de abrir, aparece por 5 minutos "Se o pagamento não abriu, toque aqui", retirado quando o status muda. No app nativo, o mesmo `window.open(url)` de antes (AUT-264 a AUT-266, AUT-308, AUT-309, AUT-312; AUT-198 e AUT-220 ajustados).
+- **A12 e M37:** foto do estado, avaliação e conexão do Mercado Pago usam `JanelaSobreposta`; "Informar Devolução sem Foto" e "Rejeitar" (M50) pedem confirmação.
+- **M43 a M49, M51 a M53:** conversa conferida depois de cada espera; releitura ao voltar para a aba (no máximo uma a cada 5 s); mudança de status com `.select()` e aviso "Este aluguel mudou…" quando nada mudou; campo de mensagem não trava durante o envio e o texto que falha é guardado por conversa; erros da câmera por tipo; falha ao consultar a conta do Mercado Pago não vira "não conectada"; só a leitura mais recente grava a lista, e `await load(true)` espera a mais recente; rolagem só perto do fim; local do aluguel também em reclamação; erro na leitura do contrato da reclamação (AUT-267 a AUT-275, AUT-310, AUT-311, AUT-314; AUT-194 ajustado).
+- **Teclado:** `useDialogoAcessivel` não trata Tab/Esc quando o foco está em outra janela modal por cima (a confirmação), e o Tab roda dentro dela (AUT-313).
+
+**Admin:**
+- **A12 e M29:** as 6 janelas usam `JanelaSobreposta`; os erros de preços, excluir anúncio e excluir conta aparecem dentro da janela.
+- **A13 (Admin):** `listarAdminsServidor`, `listarTarifasPagamento`, `listarCategoriasVideo` e `listarLogsAuditoriaAdmin` devolvem `null` no erro; cada seção mostra o aviso e "Tentar novamente". Sem a lista de admins, Banir, excluir conta e mudar quem é admin ficam escondidos e recusados; "Desbanir" continua (quem está banido não é admin) (AUT-294 a AUT-299, AUT-307).
+
+Mudanças que o dono vai notar: quem tem duas etapas digita o código antes do "Complete seu perfil" e dos Termos; janelas novas fecham com Esc e não fecham com clique fora; "1.000.00" no campo de valor é lido como R$ 100.000,00 (milhar incompleto) e o "Valor entendido" mostra isso.
+
+Suíte do app: 97 suítes, 352 testes passando; `tsc` limpo. O próximo AUT livre é o 315.
+
+A conferir em aparelho depois de publicar: "Pagar" no iPhone (Safari e app instalado na tela inicial) e no Android pelo navegador.
+
+Lote ainda não autorizado:
 - **Lote 3 (Android):** botão voltar do Android, "Baixar dossiê" no app e área segura no Android 15+.
 
 ### Antes de aplicar (dono)
