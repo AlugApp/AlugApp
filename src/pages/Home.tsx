@@ -78,6 +78,10 @@ export default function Home({ onGoToAnnounce, onGoToPerfil, onGoToMyAnnouncemen
   // Falha de rede na busca: mostra o erro com "Tentar novamente", nunca "Nenhum item encontrado" (A13).
   const [erroCarregar, setErroCarregar] = useState(false);
   const scrollRestoredRef = useRef(false);
+  // A busca roda a cada letra e as respostas podem chegar fora de ordem: só a
+  // mais recente grava itens, erro e carregamento, senão a falha de "fu"
+  // chegando depois de "furadeira" cobria os resultados novos com o erro.
+  const buscaAtualRef = useRef(0);
 
   const { latitude: userLat, longitude: userLon, loading: locLoading, error: locError, requestLocation, clearLocation } = useGeolocation();
 
@@ -102,6 +106,8 @@ export default function Home({ onGoToAnnounce, onGoToPerfil, onGoToMyAnnouncemen
   };
 
   const loadItems = async () => {
+    const busca = ++buscaAtualRef.current;
+    const antiga = () => busca !== buscaAtualRef.current;
     setLoading(true);
     setErroCarregar(false);
 
@@ -140,7 +146,11 @@ export default function Home({ onGoToAnnounce, onGoToPerfil, onGoToMyAnnouncemen
     };
 
     let { data: itemsData, error } = await montarConsulta(true);
-    if (ehErroColunaAusente(error)) ({ data: itemsData, error } = await montarConsulta(false));
+    if (antiga()) return;
+    if (ehErroColunaAusente(error)) {
+      ({ data: itemsData, error } = await montarConsulta(false));
+      if (antiga()) return;
+    }
     if (error || !itemsData) {
       setErroCarregar(true);
       setLoading(false);
@@ -149,6 +159,7 @@ export default function Home({ onGoToAnnounce, onGoToPerfil, onGoToMyAnnouncemen
 
     const { data: fotos } = await supabase
       .from("fotoitem").select("*").order("ordem_exibicao", { ascending: true });
+    if (antiga()) return;
 
     const itemsWithPhotos = itemsData.map((item: any) => {
       const foto = fotos?.find((f) => f.iditem === item.iditem);
@@ -160,6 +171,7 @@ export default function Home({ onGoToAnnounce, onGoToPerfil, onGoToMyAnnouncemen
     });
 
     setItems(itemsWithPhotos);
+    setErroCarregar(false);
     setLoading(false);
   };
 
@@ -356,9 +368,11 @@ export default function Home({ onGoToAnnounce, onGoToPerfil, onGoToMyAnnouncemen
               <div className="flex gap-3 items-center">
                 <div className="relative flex-1">
                   <span className="absolute left-3 top-2.5 text-gray-400 text-xs">R$</span>
+                  {/* 7 dígitos: o filtro vai até R$ 1.000.000 (validarFaixaPreco); com 6, quem digitava
+                      "10.000.000" ficava com um milhão sem aviso. */}
                   <input type="text" inputMode="decimal" aria-label="Preço mínimo" placeholder="Mín" value={precoMin}
                     aria-describedby="faixa-preco-entendida"
-                    onChange={(e) => setPrecoMin(sanitizarValor(e.target.value))}
+                    onChange={(e) => setPrecoMin(sanitizarValor(e.target.value, 7))}
                     className="w-full pl-8 pr-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
                 </div>
                 <span className="text-gray-400">—</span>
@@ -366,7 +380,7 @@ export default function Home({ onGoToAnnounce, onGoToPerfil, onGoToMyAnnouncemen
                   <span className="absolute left-3 top-2.5 text-gray-400 text-xs">R$</span>
                   <input type="text" inputMode="decimal" aria-label="Preço máximo" placeholder="Máx" value={precoMax}
                     aria-describedby="faixa-preco-entendida"
-                    onChange={(e) => setPrecoMax(sanitizarValor(e.target.value))}
+                    onChange={(e) => setPrecoMax(sanitizarValor(e.target.value, 7))}
                     className="w-full pl-8 pr-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
                 </div>
               </div>
@@ -378,7 +392,7 @@ export default function Home({ onGoToAnnounce, onGoToPerfil, onGoToMyAnnouncemen
               {validarFaixaPreco(precoMin, precoMax) ? (
                 <p role="alert" className="text-xs text-red-500 mt-1.5">{validarFaixaPreco(precoMin, precoMax)}</p>
               ) : (
-                <p className="text-[11px] text-gray-400 mt-1.5">De R$ 0 a R$ 999.999,99.</p>
+                <p className="text-[11px] text-gray-400 mt-1.5">De R$ 0 a R$ 1.000.000.</p>
               )}
             </div>
 

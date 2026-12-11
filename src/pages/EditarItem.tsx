@@ -16,7 +16,8 @@ import {
   valorParaCampo, verificarIndisponibilidade,
 } from "../lib/limites";
 import {
-  FotoEnviada, anuncioExpirado, descreverFotos, enviarFotoAnuncio, formatarDataBR, ultimoDiaAnuncio,
+  EnvioFoto, anuncioExpirado, buscarFotoRegistrada, descreverFotos, enviarFotoAnuncio, formatarDataBR,
+  registrarFotoAnuncio, ultimoDiaAnuncio,
 } from "../lib/anuncios";
 import { validarImagem } from "../lib/validacoes";
 import { ErroCarregar } from "../components/HistoricoPecas";
@@ -25,10 +26,12 @@ import { ErroCarregar } from "../components/HistoricoPecas";
  * Foto na tela. O X só marca `remover`: a foto sai do banco quando a pessoa
  * salva, e "Cancelar" não apaga nada (A5). `chave` identifica a foto mesmo
  * quando a lista muda de ordem. `falhou`: foto nova que não subiu no último envio.
+ * `url` da foto nova: o arquivo já está no Storage, mas a linha em fotoitem
+ * não foi confirmada; a nova tentativa procura a linha antes de gravar outra.
  */
 type FotoDisplay =
   | { kind: "existing"; chave: string; id: number; url: string; remover?: boolean }
-  | { kind: "new"; chave: string; file: File; preview: string; remover?: boolean; falhou?: boolean };
+  | { kind: "new"; chave: string; file: File; preview: string; url?: string; remover?: boolean; falhou?: boolean };
 
 /** "a, b e c". */
 const juntarPartes = (partes: string[]) =>
@@ -73,7 +76,10 @@ export default function EditarItem({ id, onGoBack }: EditarItemProps) {
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
   // `tentarFotos`: alterações salvas, mas alguma foto não subiu ou não saiu; a
-  // mensagem traz "Tentar de novo", que refaz só as fotos (A6).
+  // mensagem traz "Tentar de novo" (A6). Ele salva tudo de novo, como o botão de
+  // baixo: os campos seguem editáveis e uma correção feita depois do aviso não
+  // pode ficar de fora com "atualizado com sucesso" na tela. As fotos que já
+  // subiram não sobem de novo.
   const [msg, setMsg] = useState<{ type: "success" | "error"; text: string; tentarFotos?: boolean } | null>(null);
   // Salvo com sucesso: o botão fica travado até voltar (M1).
   const [concluido, setConcluido] = useState(false);
@@ -248,9 +254,28 @@ export default function EditarItem({ id, onGoBack }: EditarItemProps) {
    * posição e só então apaga as marcadas, e nunca a ponto de o anúncio ficar
    * sem foto no banco. Conta o que falhou para avisar e deixar tentar de novo (A5, A6).
    */
-  const salvarFotos = async (lista: FotoDisplay[]) => {
+  const salvarFotos = async (listaNaTela: FotoDisplay[]) => {
     setUploading(true);
-    const mantidas = lista.filter((f) => !f.remover);
+
+    // 0. Foto nova cujo arquivo subiu numa tentativa anterior sem a linha
+    //    confirmada: a linha pode ter sido gravada com a resposta perdida.
+    //    Achada, vira foto do banco e entra no deslocamento e na ordem como as
+    //    outras; se a procura não responde, fica de fora desta vez, para não
+    //    gravar outra linha nem colidir com a posição da que talvez exista.
+    const incertas = new Set<string>();
+    const lista: FotoDisplay[] = [];
+    for (const f of listaNaTela) {
+      if (f.kind === "new" && f.url) {
+        const idfoto = await buscarFotoRegistrada(id, f.url);
+        if (idfoto === undefined) incertas.add(f.chave);
+        else if (idfoto !== null) {
+          lista.push({ kind: "existing", chave: f.chave, id: idfoto, url: f.url, remover: f.remover });
+          continue;
+        }
+      }
+      lista.push(f);
+    }
+    const mantidas = lista.filter((f) => !f.remover && !incertas.has(f.chave));
     let erroOrdem = false;
 
     // 1. Tira do caminho as que já estão no banco (a posição é única por anúncio).
@@ -261,21 +286,22 @@ export default function EditarItem({ id, onGoBack }: EditarItemProps) {
       if (error) erroOrdem = true;
     }
 
-    // 2. Posição final das que ficam; as novas sobem agora.
-    const enviadas = new Map<string, FotoEnviada>();
+    // 2. Posição final das que ficam; as novas sobem agora (a que já tem o
+    //    arquivo no Storage, e cuja linha não foi achada, só grava a linha).
+    const envios = new Map<string, EnvioFoto>();
     for (let i = 0; i < mantidas.length; i++) {
       const f = mantidas[i];
       if (f.kind === "existing") {
         const { error } = await supabase.from("fotoitem").update({ ordem_exibicao: i + 1 }).eq("idfoto", f.id);
         if (error) erroOrdem = true;
       } else {
-        const enviada = await enviarFotoAnuncio(id, f.file, i + 1);
-        if (enviada) enviadas.set(f.chave, enviada);
+        envios.set(f.chave, f.url ? await registrarFotoAnuncio(id, f.url, i + 1) : await enviarFotoAnuncio(id, f.file, i + 1));
       }
     }
+    const enviadas = Array.from(envios.values()).filter((e) => e.idfoto).length;
 
     // 3. Apaga as marcadas, se sobrar pelo menos uma foto no banco.
-    const fotosNoBanco = mantidas.filter((f) => f.kind === "existing").length + enviadas.size;
+    const fotosNoBanco = mantidas.filter((f) => f.kind === "existing").length + enviadas;
     const apagadas = new Set<string>();
     if (fotosNoBanco > 0) {
       for (const f of lista) {
@@ -286,15 +312,20 @@ export default function EditarItem({ id, onGoBack }: EditarItemProps) {
     }
 
     // A nova que subiu vira foto do banco (não sobe de novo numa nova tentativa);
-    // saem as apagadas e as novas descartadas.
+    // a que não subiu guarda a url do arquivo, se ele chegou ao Storage; saem as
+    // apagadas e as novas descartadas. A incerta fica como está, para procurar de novo.
     const atualizada: FotoDisplay[] = [];
     for (const f of lista) {
+      if (f.kind === "new" && incertas.has(f.chave)) {
+        atualizada.push({ ...f, falhou: true });
+        continue;
+      }
       if (f.remover && (f.kind === "new" || apagadas.has(f.chave))) continue;
       if (f.kind === "new") {
-        const enviada = enviadas.get(f.chave);
-        atualizada.push(enviada
-          ? { kind: "existing", chave: f.chave, id: enviada.idfoto, url: enviada.url }
-          : { ...f, falhou: true });
+        const envio = envios.get(f.chave);
+        atualizada.push(envio?.idfoto && envio.url
+          ? { kind: "existing", chave: f.chave, id: envio.idfoto, url: envio.url }
+          : { ...f, url: envio?.url ?? f.url, falhou: true });
       } else {
         atualizada.push(f);
       }
@@ -302,8 +333,8 @@ export default function EditarItem({ id, onGoBack }: EditarItemProps) {
     setFotos(atualizada);
     setUploading(false);
 
-    const naoEnviadas = atualizada.flatMap((f, i) => (f.kind === "new" ? [i + 1] : []));
-    const naoRemovidas = atualizada.flatMap((f, i) => (f.kind === "existing" && f.remover ? [i + 1] : []));
+    const naoEnviadas = atualizada.flatMap((f, i) => (f.kind === "new" && !f.remover ? [i + 1] : []));
+    const naoRemovidas = atualizada.flatMap((f, i) => (f.remover ? [i + 1] : []));
     const partes: string[] = [];
     if (naoEnviadas.length > 0) {
       partes.push(naoEnviadas.length === 1
@@ -335,14 +366,6 @@ export default function EditarItem({ id, onGoBack }: EditarItemProps) {
     if (fotos.some((f) => !f.remover)) return false;
     setMsg({ type: "error", text: "O anúncio precisa de pelo menos uma foto." });
     return true;
-  };
-
-  /** "Tentar de novo": refaz só as fotos, com as alterações do anúncio já salvas. */
-  const tentarFotosDeNovo = async () => {
-    if (enviandoRef.current || concluido || semFotoMantida()) return;
-    enviandoRef.current = true;
-    await salvarFotos(fotos);
-    enviandoRef.current = false;
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -498,8 +521,8 @@ export default function EditarItem({ id, onGoBack }: EditarItemProps) {
               {msg.tentarFotos && !ocupado && (
                 <div className="mt-3 flex flex-col sm:flex-row gap-2 justify-center">
                   <button
-                    type="button"
-                    onClick={tentarFotosDeNovo}
+                    type="submit"
+                    form="form-editar-anuncio"
                     className="px-4 py-2 rounded-lg bg-red-600 text-white font-semibold hover:bg-red-700 transition"
                   >
                     Tentar de novo
@@ -528,7 +551,10 @@ export default function EditarItem({ id, onGoBack }: EditarItemProps) {
             </div>
           )}
 
-          <form onSubmit={handleSubmit} className="space-y-4">
+          <form id="form-editar-anuncio" onSubmit={handleSubmit} className="space-y-4">
+            {/* Campos e fotos travados enquanto salva: o que mudasse no meio não iria
+                para o anúncio, e a tela ainda diria "atualizado com sucesso". */}
+            <fieldset disabled={ocupado} className="space-y-4 min-w-0">
 
             {/* FOTOS */}
             <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-5">
@@ -724,6 +750,8 @@ export default function EditarItem({ id, onGoBack }: EditarItemProps) {
                 })}
               </div>
             </div>
+
+            </fieldset>
 
             {/* BOTÕES */}
             <div className="flex gap-3 pb-16">
