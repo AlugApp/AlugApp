@@ -2,6 +2,7 @@ import React from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import CartaoReclamacao from '../reclamacao/CartaoReclamacao';
 import CartaoEstornoAutomatico from '../reclamacao/CartaoEstornoAutomatico';
+import { LINK_RESERVA_VALE_MS } from '../../lib/janelaExterna';
 import {
   AVISO_NAO_RECEBI_ACORDO,
   AVISO_NAO_RECEBI_DESCUMPRIDO,
@@ -135,8 +136,6 @@ describe('Cartão da reclamação no Chat (RF051)', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockDialogos.length = 0;
-    // O último link de pagamento fica na sessionStorage: cada teste começa sem nenhum.
-    window.sessionStorage.clear();
     (responderProposta as jest.Mock).mockResolvedValue({ ok: true });
   });
 
@@ -204,6 +203,10 @@ describe('Cartão da reclamação no Chat (RF051)', () => {
     // A aba abre no toque e vai para o checkout depois (lib/janelaExterna).
     expect(abrir).toHaveBeenCalledWith('', '_blank');
     await waitFor(() => expect(aba.location.replace).toHaveBeenCalledWith('https://mp.example/checkout/11'));
+    expect(screen.getByRole('link', { name: 'Se o pagamento não abriu, toque aqui' })).toHaveAttribute(
+      'href',
+      'https://mp.example/checkout/11'
+    );
     cleanup();
 
     mostrar('locador', r, [proposta({ resposta: 'aceita' })]);
@@ -213,7 +216,7 @@ describe('Cartão da reclamação no Chat (RF051)', () => {
     abrir.mockRestore();
   });
 
-  test('[AUT-265] "Pagar" a indenização abre a aba no toque (iPhone), trava enquanto gera, reaproveita o link do mesmo meio e mostra o link se o navegador bloquear', async () => {
+  test('[AUT-265] "Pagar" a indenização abre a aba no toque (iPhone), trava enquanto gera, chama o servidor a cada toque e mostra o link se o navegador bloquear', async () => {
     let entregar: (r: unknown) => void = () => undefined;
     (pagarIndenizacao as jest.Mock).mockImplementation(() => new Promise((ok) => (entregar = ok)));
     const aba = abaFalsa();
@@ -235,36 +238,31 @@ describe('Cartão da reclamação no Chat (RF051)', () => {
     await act(async () => entregar({ ok: true, checkoutUrl: 'https://mp.example/checkout/pix' }));
     expect(aba.location.replace).toHaveBeenCalledWith('https://mp.example/checkout/pix');
 
-    // Mesmo meio: reabre o mesmo link, sem gerar outro pagamento.
+    // Outro toque, mesmo meio: o servidor é chamado de novo (ele confere prazo,
+    // "por fora" informado e valor); nada de reabrir o link anterior.
     const aba2 = abaFalsa();
     abrir.mockImplementation(() => aba2);
     fireEvent.click(botao('Pagar R$ 606,00 (Pix)')!);
-    expect(aba2.location.replace).toHaveBeenCalledWith('https://mp.example/checkout/pix');
-    expect(pagarIndenizacao).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole('link', { name: 'Abrir o pagamento de novo' })).toHaveAttribute(
-      'href',
-      'https://mp.example/checkout/pix'
-    );
+    expect(aba2.location.replace).not.toHaveBeenCalled();
+    expect(pagarIndenizacao).toHaveBeenCalledTimes(2);
+    expect(pagarIndenizacao).toHaveBeenLastCalledWith(11, 'pix');
+    await act(async () => entregar({ ok: true, checkoutUrl: 'https://mp.example/checkout/pix-2' }));
+    expect(aba2.location.replace).toHaveBeenCalledWith('https://mp.example/checkout/pix-2');
+    expect(botao('Gerar outro link de pagamento')).toBeNull();
 
-    // Outro meio: outro link.
+    // Se a geração falha, a aba em branco fecha.
     fireEvent.click(screen.getByRole('radio', { name: /Cartão de Crédito/ }));
-    expect(screen.queryByRole('link', { name: 'Abrir o pagamento de novo' })).toBeNull();
-    fireEvent.click(botao('Pagar R$ 631,45 (Cartão de Crédito)')!);
-    expect(pagarIndenizacao).toHaveBeenLastCalledWith(11, 'cartao_credito');
-    await act(async () => entregar({ ok: true, checkoutUrl: 'https://mp.example/checkout/cartao' }));
-
-    // Pedido explícito: gera outro link do mesmo meio. Se a geração falha, a aba em branco fecha.
     const aba3 = abaFalsa();
     abrir.mockImplementation(() => aba3);
-    fireEvent.click(botao('Gerar outro link de pagamento')!);
-    expect(pagarIndenizacao).toHaveBeenCalledTimes(3);
+    fireEvent.click(botao('Pagar R$ 631,45 (Cartão de Crédito)')!);
+    expect(pagarIndenizacao).toHaveBeenLastCalledWith(11, 'cartao_credito');
     await act(async () => entregar({ ok: false, erro: 'Não foi possível gerar o pagamento.' }));
     expect(aba3.close).toHaveBeenCalled();
     expect(screen.getByText('Não foi possível gerar o pagamento.')).toBeInTheDocument();
 
     // O navegador bloqueou a aba: o link gerado vira o botão principal.
     abrir.mockImplementation(() => null);
-    fireEvent.click(botao('Gerar outro link de pagamento')!);
+    fireEvent.click(botao('Pagar R$ 631,45 (Cartão de Crédito)')!);
     await act(async () => entregar({ ok: true, checkoutUrl: 'https://mp.example/checkout/cartao-2' }));
     expect(screen.getByText('O navegador não abriu o pagamento sozinho. Toque no botão abaixo para abrir.')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Abrir o pagamento' })).toHaveAttribute(
@@ -272,6 +270,58 @@ describe('Cartão da reclamação no Chat (RF051)', () => {
       'https://mp.example/checkout/cartao-2'
     );
     expect(screen.queryByRole('button', { name: /^Pagar/ })).toBeNull();
+    abrir.mockRestore();
+  });
+
+  test('[AUT-309] depois de gerar o pagamento da indenização, "Se o pagamento não abriu, toque aqui" mostra o link; ele sai em 5 minutos ou quando o acordo muda, e não volta', async () => {
+    (pagarIndenizacao as jest.Mock).mockResolvedValue({ ok: true, checkoutUrl: 'https://mp.example/checkout/pix' });
+    const abrir = jest.spyOn(window, 'open').mockImplementation(() => abaFalsa());
+    const r = reclamacao({ status: 'aguardando_pagamento', valor_acordado_centavos: 60000, prazo_pagamento_em: PRAZO });
+    const cartao = (rec: Reclamacao) => (
+      <CartaoReclamacao
+        reclamacao={rec}
+        propostas={[proposta({ resposta: 'aceita' })]}
+        papel="locatario"
+        meuId={5}
+        tetoCentavos={60000}
+        exigeVideo={false}
+        agora={AGORA}
+        onAtualizar={jest.fn()}
+      />
+    );
+    const { rerender } = render(cartao(r));
+    await assentar();
+    const reserva = () => screen.queryByRole('link', { name: 'Se o pagamento não abriu, toque aqui' });
+    // Antes de pagar, nada de link.
+    expect(reserva()).toBeNull();
+
+    jest.useFakeTimers();
+    try {
+      fireEvent.click(botao('Pagar R$ 606,00 (Pix)')!);
+      await act(async () => undefined);
+      expect(reserva()).toHaveAttribute('href', 'https://mp.example/checkout/pix');
+      expect(reserva()).toHaveAttribute('target', '_blank');
+      // Só para o meio do link.
+      fireEvent.click(screen.getByRole('radio', { name: /Cartão de Crédito/ }));
+      expect(reserva()).toBeNull();
+      fireEvent.click(screen.getByRole('radio', { name: /Pix/ }));
+      expect(reserva()).not.toBeNull();
+      await act(async () => {
+        jest.advanceTimersByTime(LINK_RESERVA_VALE_MS);
+      });
+      expect(reserva()).toBeNull();
+    } finally {
+      jest.useRealTimers();
+    }
+
+    // O acordo mudou (outro prazo): o link sai e não volta com o prazo antigo.
+    fireEvent.click(botao('Pagar R$ 606,00 (Pix)')!);
+    await waitFor(() => expect(reserva()).not.toBeNull());
+    rerender(cartao({ ...r, prazo_pagamento_em: '2027-01-20T13:00:00Z' }));
+    expect(reserva()).toBeNull();
+    rerender(cartao(r));
+    expect(reserva()).toBeNull();
+    expect(pagarIndenizacao).toHaveBeenCalledTimes(2);
     abrir.mockRestore();
   });
 
@@ -359,6 +409,8 @@ describe('Cartão da reclamação no Chat (RF051)', () => {
   test('[AUT-224] acordo descumprido mostra "Quitar agora" a quem deve; estorno automático que falhou mostra "Tentar de novo" e "Paguei por fora" ao locador', async () => {
     (pagarIndenizacao as jest.Mock).mockResolvedValue({ ok: false, porFora: false, erro: 'Falhou.' });
     (tentarEstornoDeNovo as jest.Mock).mockResolvedValue({ ok: true });
+    // O jsdom não abre abas: o window.open do toque devolve null (aba bloqueada).
+    const abrir = jest.spyOn(window, 'open').mockImplementation(() => null);
 
     // Locador abriu: quem deve é o locatário (indenização pelo Mercado Pago).
     const doLocador = reclamacao({ status: 'acordo_descumprido', valor_acordado_centavos: 60000 });
@@ -409,6 +461,7 @@ describe('Cartão da reclamação no Chat (RF051)', () => {
     render(<CartaoEstornoAutomatico estorno={estorno} papel="locatario" onAtualizar={onAtualizar} />);
     expect(botao('Tentar de novo')).toBeNull();
     expect(botao('Paguei por fora')).toBeNull();
+    abrir.mockRestore();
   });
 
   test('[AUT-246] desistência com o recebimento do por fora negado avisa que o aluguel não segue e o locador vê "Tentar de novo" e "Paguei por fora"; o locatário não vê ações', async () => {

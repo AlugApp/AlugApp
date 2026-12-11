@@ -34,6 +34,12 @@ export const ROTULO_MOMENTO: Record<MomentoProva, string> = {
 };
 
 const MENSAGEM_ERRO_ABRIR = 'Não foi possível abrir o arquivo. Tente novamente.';
+/**
+ * A URL assinada do arquivo vale 5 min (Edge Function evidencia-url): o link
+ * mostrado quando o navegador bloqueia a aba sai da tela antes disso, e o
+ * "Abrir" pede uma URL nova.
+ */
+export const LINK_ARQUIVO_VALE_MS = 4 * 60 * 1000;
 
 const dataHora = (iso: string) => new Date(iso).toLocaleString('pt-BR');
 
@@ -46,6 +52,8 @@ export default function ListaProvas({ idsolicitacao, onFechar, autores = {} }: L
   const [erroAbrir, setErroAbrir] = useState<string | null>(null);
   // Arquivo cuja aba o navegador bloqueou: o link aparece na prova.
   const [linkBloqueado, setLinkBloqueado] = useState<{ id: string; url: string } | null>(null);
+  const prazoDoLink = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(prazoDoLink.current), []);
 
   useDialogoAcessivel(painelRef, { aoFechar: onFechar, focoInicial: fecharRef });
 
@@ -79,7 +87,13 @@ export default function ListaProvas({ idsolicitacao, onFechar, autores = {} }: L
       setErroAbrir(MENSAGEM_ERRO_ABRIR);
       return;
     }
-    if (!janela.navegar(url)) setLinkBloqueado({ id, url });
+    if (janela.navegar(url)) return;
+    setLinkBloqueado({ id, url });
+    window.clearTimeout(prazoDoLink.current);
+    prazoDoLink.current = window.setTimeout(
+      () => setLinkBloqueado((atual) => (atual?.url === url ? null : atual)),
+      LINK_ARQUIVO_VALE_MS
+    );
   };
 
   return (
