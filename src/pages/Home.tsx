@@ -8,7 +8,8 @@ import {
   MapPin, LocateFixed, Loader2, Heart,
 } from "lucide-react";
 import Cabecalho from "../components/Cabecalho";
-import { LIMITES_TEXTO, lerValor, sanitizarValor, validarFaixaPreco } from "../lib/limites";
+import { ErroCarregar } from "../components/HistoricoPecas";
+import { LIMITES_TEXTO, lerValor, sanitizarValor, validarFaixaPreco, valorEntendido } from "../lib/limites";
 import { ehErroColunaAusente, limitesFiltroDataAnuncio, validarFiltroDataAnuncio } from "../lib/anuncios";
 import { limparTermoBusca } from "../lib/validacoes";
 import BotaoFavorito from "../components/BotaoFavorito";
@@ -74,6 +75,8 @@ export default function Home({ onGoToAnnounce, onGoToPerfil, onGoToMyAnnouncemen
   const [items, setItems] = useState<Item[]>([]);
   const [categorias, setCategorias] = useState<Categoria[]>([]);
   const [loading, setLoading] = useState(true);
+  // Falha de rede na busca: mostra o erro com "Tentar novamente", nunca "Nenhum item encontrado" (A13).
+  const [erroCarregar, setErroCarregar] = useState(false);
   const scrollRestoredRef = useRef(false);
 
   const { latitude: userLat, longitude: userLon, loading: locLoading, error: locError, requestLocation, clearLocation } = useGeolocation();
@@ -100,6 +103,7 @@ export default function Home({ onGoToAnnounce, onGoToPerfil, onGoToMyAnnouncemen
 
   const loadItems = async () => {
     setLoading(true);
+    setErroCarregar(false);
 
     // Anúncio vale 1 ano (#198): o expirado sai do Início. Sem a coluna (app
     // publicado antes da migration), a busca segue sem esse filtro.
@@ -137,7 +141,11 @@ export default function Home({ onGoToAnnounce, onGoToPerfil, onGoToMyAnnouncemen
 
     let { data: itemsData, error } = await montarConsulta(true);
     if (ehErroColunaAusente(error)) ({ data: itemsData, error } = await montarConsulta(false));
-    if (error || !itemsData) { setLoading(false); return; }
+    if (error || !itemsData) {
+      setErroCarregar(true);
+      setLoading(false);
+      return;
+    }
 
     const { data: fotos } = await supabase
       .from("fotoitem").select("*").order("ordem_exibicao", { ascending: true });
@@ -154,6 +162,15 @@ export default function Home({ onGoToAnnounce, onGoToPerfil, onGoToMyAnnouncemen
     setItems(itemsWithPhotos);
     setLoading(false);
   };
+
+  // Faixa de preço como o app entendeu (o ponto pode ser milhar, A7), para conferir.
+  const precoMinEntendido = valorEntendido(precoMin);
+  const precoMaxEntendido = valorEntendido(precoMax);
+  const faixaEntendida =
+    precoMinEntendido && precoMaxEntendido ? `de ${precoMinEntendido} a ${precoMaxEntendido}`
+      : precoMinEntendido ? `a partir de ${precoMinEntendido}`
+      : precoMaxEntendido ? `até ${precoMaxEntendido}`
+      : null;
 
   // Filtro "Data do anúncio" (#198): de 1 ano atrás até hoje, e "de" até "até".
   const limitesDataAnuncio = limitesFiltroDataAnuncio();
@@ -340,6 +357,7 @@ export default function Home({ onGoToAnnounce, onGoToPerfil, onGoToMyAnnouncemen
                 <div className="relative flex-1">
                   <span className="absolute left-3 top-2.5 text-gray-400 text-xs">R$</span>
                   <input type="text" inputMode="decimal" aria-label="Preço mínimo" placeholder="Mín" value={precoMin}
+                    aria-describedby="faixa-preco-entendida"
                     onChange={(e) => setPrecoMin(sanitizarValor(e.target.value))}
                     className="w-full pl-8 pr-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
                 </div>
@@ -347,10 +365,16 @@ export default function Home({ onGoToAnnounce, onGoToPerfil, onGoToMyAnnouncemen
                 <div className="relative flex-1">
                   <span className="absolute left-3 top-2.5 text-gray-400 text-xs">R$</span>
                   <input type="text" inputMode="decimal" aria-label="Preço máximo" placeholder="Máx" value={precoMax}
+                    aria-describedby="faixa-preco-entendida"
                     onChange={(e) => setPrecoMax(sanitizarValor(e.target.value))}
                     className="w-full pl-8 pr-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
                 </div>
               </div>
+              {faixaEntendida && (
+                <p id="faixa-preco-entendida" className="text-xs font-semibold text-gray-700 mt-1.5 tabular-nums">
+                  Valor entendido: {faixaEntendida}
+                </p>
+              )}
               {validarFaixaPreco(precoMin, precoMax) ? (
                 <p role="alert" className="text-xs text-red-500 mt-1.5">{validarFaixaPreco(precoMin, precoMax)}</p>
               ) : (
@@ -493,13 +517,13 @@ export default function Home({ onGoToAnnounce, onGoToPerfil, onGoToMyAnnouncemen
             )}
             {precoMin && (
               <span className="flex items-center gap-1 bg-blue-100 text-blue-700 text-xs font-semibold px-3 py-1.5 rounded-full">
-                Mín: R$ {precoMin}
+                Mín: {precoMinEntendido}
                 <button onClick={() => setPrecoMin("")}><X className="w-3 h-3" /></button>
               </span>
             )}
             {precoMax && (
               <span className="flex items-center gap-1 bg-blue-100 text-blue-700 text-xs font-semibold px-3 py-1.5 rounded-full">
-                Máx: R$ {precoMax}
+                Máx: {precoMaxEntendido}
                 <button onClick={() => setPrecoMax("")}><X className="w-3 h-3" /></button>
               </span>
             )}
@@ -588,6 +612,11 @@ export default function Home({ onGoToAnnounce, onGoToPerfil, onGoToMyAnnouncemen
               <div key={i} className="h-80 bg-gray-200 animate-pulse rounded-2xl" />
             ))}
           </div>
+        ) : erroCarregar ? (
+          <ErroCarregar
+            texto="Não foi possível carregar os anúncios. Verifique a conexão e tente de novo."
+            onTentar={() => loadItems()}
+          />
         ) : displayedItems.length === 0 ? (
           <div className="text-center py-20 bg-white rounded-2xl border border-gray-200">
             <Package className="w-14 h-14 text-gray-300 mx-auto mb-3" />

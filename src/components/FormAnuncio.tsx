@@ -4,7 +4,7 @@ import { calcularPrecosPeriodo } from '../lib/aluguel';
 import {
   DESCONTO_MAXIMO, VALOR_MAXIMO_TEXTO, VALOR_REPOSICAO_MAXIMO_TEXTO, VALOR_REPOSICAO_MINIMO_TEXTO, lerDesconto,
   sanitizarDesconto, sanitizarValor, validarDiariaAtraso, validarValorDiaria, validarValorReposicao,
-  verificarIndisponibilidade,
+  valorEntendido, verificarIndisponibilidade,
 } from '../lib/limites';
 import {
   calcularRecebimentoLocador, formatarCentavosBRL, TAXA_ALUGAPP_PADRAO, TaxaAlugappExibicao, textoTaxaAlugappLocador,
@@ -36,6 +36,20 @@ function centavosDoValor(numero: number): number {
   return Number.isFinite(numero) && numero > 0 ? Math.round(numero * 100) : 0;
 }
 
+/**
+ * O valor que o app entendeu do campo, logo abaixo dele: o ponto pode ser
+ * milhar ou decimal (A7), então a pessoa confere antes de publicar.
+ */
+function LinhaValorEntendido({ id, valor }: { id: string; valor: string }) {
+  const entendido = valorEntendido(valor);
+  if (!entendido) return null;
+  return (
+    <p id={id} className="text-xs mt-1 font-semibold text-gray-700 tabular-nums">
+      Valor entendido: {entendido}
+    </p>
+  );
+}
+
 export function CampoValorDiaria({
   valor, onChange, numero, taxaAlugapp = TAXA_ALUGAPP_PADRAO,
 }: {
@@ -64,11 +78,12 @@ export function CampoValorDiaria({
           onChange={(e) => onChange(sanitizarValor(e.target.value))}
           placeholder="0,00"
           aria-invalid={!!erro}
-          aria-describedby="valor-diaria-ajuda valor-diaria-taxa"
+          aria-describedby="valor-diaria-entendido valor-diaria-ajuda valor-diaria-taxa"
           className={`${classeCampo} pl-11 ${erro ? 'border-red-300 focus:ring-red-400' : ''}`}
           required
         />
       </div>
+      <LinhaValorEntendido id="valor-diaria-entendido" valor={valor} />
       <p id="valor-diaria-ajuda" className={`text-xs mt-1 ${erro ? 'text-red-500' : 'text-gray-400'}`}>
         {erro ?? `De R$ 0,01 a ${VALOR_MAXIMO_TEXTO}. Quem aluga paga este valor mais a tarifa do Pix ou do cartão.`}
       </p>
@@ -116,11 +131,12 @@ function CampoValorReais({
           onChange={(e) => onChange(sanitizarValor(e.target.value, digitosInteiros))}
           placeholder="0,00"
           aria-invalid={!!erro}
-          aria-describedby={`${id}-ajuda`}
+          aria-describedby={`${id}-entendido ${id}-ajuda`}
           className={`${classeCampo} pl-11 ${erro ? 'border-red-300 focus:ring-red-400' : ''}`}
           required
         />
       </div>
+      <LinhaValorEntendido id={`${id}-entendido`} valor={valor} />
       <p id={`${id}-ajuda`} className={`text-xs mt-1 ${erro ? 'text-red-500' : 'text-gray-400'}`}>
         {erro ?? ajuda}
       </p>

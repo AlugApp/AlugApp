@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { supabase } from "../lib/supabaseClient";
 import { useAuth } from "../contexts/AuthContext";
 import { useGeolocation } from "../hooks/useGeolocation";
@@ -17,7 +17,11 @@ import {
 } from "../lib/limites";
 import { validarImagem } from "../lib/validacoes";
 import { MENSAGEM_CONTA_RESTRITA, MinhaRestricao, buscarMinhaRestricao } from "../lib/restricao";
+import { descreverFotos, enviarFotoAnuncio } from "../lib/anuncios";
 import FaixaContaRestrita from "../components/FaixaContaRestrita";
+
+/** Foto escolhida; `idfoto` quando já subiu, `falhou` quando o envio não deu certo. */
+type FotoNova = { file: File; preview: string; idfoto?: number; falhou?: boolean };
 
 interface Categoria {
   idcategoria: number;
@@ -54,7 +58,15 @@ export default function AnunciarItem({ onGoBack, onAbrirAluguel }: AnunciarItemP
   const [submitting, setSubmitting] = useState(false);
   const [msg, setMsg] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const [outraCategoria, setOutraCategoria] = useState("");
-  const [fotos, setFotos] = useState<{ file: File; preview: string }[]>([]);
+  const [fotos, setFotos] = useState<FotoNova[]>([]);
+  // Anúncio já gravado: daqui em diante o botão só reenvia as fotos que falharam,
+  // nunca cria outro anúncio (A6, M1). `concluido` trava tudo até voltar.
+  const [itemCriado, setItemCriado] = useState<number | null>(null);
+  const [concluido, setConcluido] = useState(false);
+  // Trava contra dois envios no mesmo instante (toque duplo, Enter repetido).
+  const enviandoRef = useRef(false);
+  // Mensagem no topo: rola até ela, senão quem está no fim do formulário não vê (M2).
+  const avisoRef = useRef<HTMLDivElement>(null);
   const [datasIndisponiveis, setDatasIndisponiveis] = useState<string[]>([]);
   const [adicionaisSelecionados, setAdicionaisSelecionados] = useState<string[]>([]);
   const [dragIndex, setDragIndex] = useState<number | null>(null);
@@ -95,6 +107,10 @@ export default function AnunciarItem({ onGoBack, onAbrirAluguel }: AnunciarItemP
       ativo = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (msg) avisoRef.current?.scrollIntoView?.({ behavior: "smooth", block: "center" });
+  }, [msg]);
 
   const categoriaSelecionada = categorias.find((c) => String(c.idcategoria) === formData.idcategoria);
   const isOutros = categoriaSelecionada?.nome_categoria?.toLowerCase() === "outros";
@@ -145,8 +161,53 @@ export default function AnunciarItem({ onGoBack, onAbrirAluguel }: AnunciarItemP
     );
   };
 
+  /**
+   * Sobe as fotos que ainda não subiram, cada uma na sua posição. Só diz
+   * "publicado com sucesso" com todas no ar; senão avisa quais faltaram e
+   * deixa tentar de novo (A6).
+   */
+  const enviarFotos = async (iditem: number, lista: FotoNova[]) => {
+    setUploading(true);
+    const resultado = [...lista];
+    for (let i = 0; i < lista.length; i++) {
+      if (lista[i].idfoto) continue;
+      const enviada = await enviarFotoAnuncio(iditem, lista[i].file, i + 1);
+      resultado[i] = enviada ? { ...lista[i], idfoto: enviada.idfoto, falhou: false } : { ...lista[i], falhou: true };
+    }
+    setFotos(resultado);
+    setUploading(false);
+
+    const faltam = resultado.flatMap((f, i) => (f.idfoto ? [] : [i + 1]));
+    if (faltam.length === 0) {
+      setConcluido(true);
+      setMsg({ type: "success", text: "Anúncio publicado com sucesso!" });
+      setTimeout(() => onGoBack(), 1500);
+      return;
+    }
+    setMsg({
+      type: "error",
+      text: faltam.length === resultado.length
+        ? "O anúncio foi criado, mas nenhuma foto subiu. Sem foto, ele aparece no Início sem imagem. Verifique a conexão e toque em \"Tentar de novo\" (ou adicione as fotos depois, em Meus Anúncios > Editar)."
+        : `O anúncio foi publicado, mas ${faltam.length === 1 ? `a ${descreverFotos(faltam)} não subiu` : `as ${descreverFotos(faltam)} não subiram`}. Verifique a conexão e toque em "Tentar de novo".`,
+    });
+  };
+
+  /** "Tentar de novo": reenvia só as fotos que faltaram, no mesmo anúncio. */
+  const reenviarFotos = async () => {
+    if (enviandoRef.current || itemCriado == null || concluido) return;
+    enviandoRef.current = true;
+    await enviarFotos(itemCriado, fotos);
+    enviandoRef.current = false;
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (enviandoRef.current || concluido) return;
+    // Anúncio já criado: o botão reenvia só as fotos que faltaram, sem criar outro.
+    if (itemCriado != null) {
+      await reenviarFotos();
+      return;
+    }
     if (restricao?.restrito) {
       setMsg({ type: "error", text: MENSAGEM_CONTA_RESTRITA });
       return;
@@ -177,6 +238,7 @@ export default function AnunciarItem({ onGoBack, onAbrirAluguel }: AnunciarItemP
       return;
     }
 
+    enviandoRef.current = true;
     setSubmitting(true);
     setMsg(null);
 
@@ -199,6 +261,7 @@ export default function AnunciarItem({ onGoBack, onAbrirAluguel }: AnunciarItemP
     if (latitude == null || longitude == null) {
       setMsg({ type: "error", text: "Não foi possível obter a localização. Permita o acesso à localização e tente novamente." });
       setSubmitting(false);
+      enviandoRef.current = false;
       return;
     }
 
@@ -230,30 +293,22 @@ export default function AnunciarItem({ onGoBack, onAbrirAluguel }: AnunciarItemP
       .select()
       .single();
 
-    if (error) {
+    if (error || !itemCreated) {
       // 22023: regra do anúncio conferida no banco; a mensagem já é para o usuário.
-      setMsg({ type: "error", text: error.code === "22023" ? error.message : "Erro ao criar anúncio. Tente novamente." });
+      setMsg({ type: "error", text: error?.code === "22023" ? error.message : "Erro ao criar anúncio. Tente novamente." });
       setSubmitting(false);
+      enviandoRef.current = false;
       return;
     }
 
-    if (fotos.length > 0) {
-      setUploading(true);
-      for (let i = 0; i < fotos.length; i++) {
-        const fileName = `${itemCreated.iditem}-${Date.now()}-${i}`;
-        const { error: uploadError } = await supabase.storage.from("items").upload(fileName, fotos[i].file);
-        if (!uploadError) {
-          const fotoUrl = `https://${process.env.REACT_APP_SUPABASE_URL!.replace("https://", "")}/storage/v1/object/public/items/${fileName}`;
-          await supabase.from("fotoitem").insert([{ iditem: itemCreated.iditem, url_foto: fotoUrl, ordem_exibicao: i + 1 }]);
-        }
-      }
-      setUploading(false);
-    }
-
-    setMsg({ type: "success", text: "Anúncio publicado com sucesso!" });
-    setTimeout(() => onGoBack(), 1500);
+    // O anúncio vem antes das fotos: o Storage só aceita a foto de um anúncio que já existe.
+    setItemCriado(itemCreated.iditem);
+    await enviarFotos(itemCreated.iditem, fotos);
     setSubmitting(false);
+    enviandoRef.current = false;
   };
+
+  const faltamFotos = itemCriado != null && !concluido && fotos.some((f) => !f.idfoto);
 
   return (
     <div className="min-h-screen bg-gray-100 flex flex-col">
@@ -278,8 +333,26 @@ export default function AnunciarItem({ onGoBack, onAbrirAluguel }: AnunciarItemP
           <FaixaContaRestrita restricao={restricao} onAbrirAluguel={onAbrirAluguel} />
 
           {msg && (
-            <div className={`p-4 rounded-xl text-sm font-medium text-center ${msg.type === "success" ? "bg-green-50 text-green-700" : "bg-red-50 text-red-600"}`}>
+            <div ref={avisoRef} role={msg.type === "error" ? "alert" : "status"} className={`p-4 rounded-xl text-sm font-medium text-center ${msg.type === "success" ? "bg-green-50 text-green-700" : "bg-red-50 text-red-600"}`}>
               {msg.text}
+              {faltamFotos && !uploading && (
+                <div className="mt-3 flex flex-col sm:flex-row gap-2 justify-center">
+                  <button
+                    type="button"
+                    onClick={reenviarFotos}
+                    className="px-4 py-2 rounded-lg bg-red-600 text-white font-semibold hover:bg-red-700 transition"
+                  >
+                    Tentar de novo
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onGoBack}
+                    className="px-4 py-2 rounded-lg border border-red-200 bg-white text-red-700 font-semibold hover:bg-red-50 transition"
+                  >
+                    {fotos.some((f) => f.idfoto) ? "Continuar sem elas" : "Sair e enviar depois"}
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
@@ -292,28 +365,36 @@ export default function AnunciarItem({ onGoBack, onAbrirAluguel }: AnunciarItemP
                 {fotos.map((f, i) => (
                   <div
                     key={i}
-                    draggable
+                    draggable={itemCriado == null}
                     onDragStart={() => handleDragStart(i)}
                     onDragOver={(e) => e.preventDefault()}
                     onDrop={() => handleDrop(i)}
-                    className={`relative w-24 h-24 rounded-xl overflow-hidden flex-shrink-0 cursor-grab active:cursor-grabbing transition-opacity ${dragIndex === i ? "opacity-40" : "opacity-100"}`}
+                    className={`relative w-24 h-24 rounded-xl overflow-hidden flex-shrink-0 transition-opacity ${itemCriado == null ? "cursor-grab active:cursor-grabbing" : ""} ${dragIndex === i ? "opacity-40" : "opacity-100"} ${f.falhou ? "ring-2 ring-red-500" : ""}`}
                   >
                     <img src={f.preview} className="w-full h-full object-cover pointer-events-none" alt={`foto ${i + 1}`} />
-                    <button type="button" onClick={() => removerFoto(i)}
-                      className="absolute top-1 right-1 w-5 h-5 bg-red-500 rounded-full flex items-center justify-center">
-                      <X className="w-3 h-3 text-white" />
-                    </button>
+                    {/* Depois de criado o anúncio, as fotos ficam como estão: só as que falharam são reenviadas. */}
+                    {itemCriado == null && (
+                      <button type="button" onClick={() => removerFoto(i)} aria-label={`Remover foto ${i + 1}`}
+                        className="absolute top-1 right-1 w-5 h-5 bg-red-500 rounded-full flex items-center justify-center">
+                        <X className="w-3 h-3 text-white" />
+                      </button>
+                    )}
+                    {f.falhou && <span className="absolute top-1 left-1 bg-red-600 text-white text-[10px] font-bold px-1.5 rounded">Não enviada</span>}
                     {i === 0 && <span className="absolute bottom-1 left-1 bg-blue-600 text-white text-[10px] font-bold px-1.5 rounded">Principal</span>}
                   </div>
                 ))}
-                <label className="cursor-pointer w-24 h-24 rounded-xl border-2 border-dashed border-gray-200 bg-gray-50 flex flex-col items-center justify-center gap-1 hover:border-blue-400 hover:bg-blue-50 transition flex-shrink-0">
-                  <input type="file" accept="image/*" multiple className="hidden" onChange={handleImageUpload} />
-                  <Plus className="w-6 h-6 text-gray-400" />
-                  <span className="text-xs text-gray-400">Adicionar</span>
-                </label>
+                {itemCriado == null && (
+                  <label className="cursor-pointer w-24 h-24 rounded-xl border-2 border-dashed border-gray-200 bg-gray-50 flex flex-col items-center justify-center gap-1 hover:border-blue-400 hover:bg-blue-50 transition flex-shrink-0">
+                    <input type="file" accept="image/*" multiple className="hidden" onChange={handleImageUpload} />
+                    <Plus className="w-6 h-6 text-gray-400" />
+                    <span className="text-xs text-gray-400">Adicionar</span>
+                  </label>
+                )}
               </div>
               <p className="text-xs text-gray-400 mt-2">
-                {fotos.length === 0 ? "A primeira foto adicionada será a principal." : "Arraste as fotos para reordenar. A primeira será a principal."}
+                {faltamFotos
+                  ? "As fotos marcadas como \"Não enviada\" ainda não subiram."
+                  : fotos.length === 0 ? "A primeira foto adicionada será a principal." : "Arraste as fotos para reordenar. A primeira será a principal."}
               </p>
             </div>
 
@@ -500,13 +581,18 @@ export default function AnunciarItem({ onGoBack, onAbrirAluguel }: AnunciarItemP
                 type="button" onClick={onGoBack}
                 className="flex-1 h-12 border border-gray-200 rounded-xl text-gray-700 font-semibold text-sm hover:bg-gray-50 transition"
               >
-                Cancelar
+                {itemCriado != null ? "Sair" : "Cancelar"}
               </button>
+              {/* Depois do sucesso o botão fica travado até voltar: um toque a mais criaria outro anúncio (M1). */}
               <button
-                type="submit" disabled={submitting || uploading || Boolean(restricao?.restrito)}
+                type="submit" disabled={submitting || uploading || concluido || Boolean(restricao?.restrito)}
                 className="flex-1 h-12 bg-blue-600 text-white rounded-xl font-semibold text-sm hover:bg-blue-700 transition disabled:opacity-60"
               >
-                {submitting || uploading ? "Publicando..." : "Publicar Anúncio"}
+                {submitting || uploading
+                  ? "Publicando..."
+                  : concluido ? "Anúncio publicado"
+                  : faltamFotos ? "Tentar enviar as fotos de novo"
+                  : "Publicar Anúncio"}
               </button>
             </div>
 
