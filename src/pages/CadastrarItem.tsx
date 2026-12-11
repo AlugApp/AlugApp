@@ -21,6 +21,8 @@ import { descreverFotos, enviarFotoAnuncio } from "../lib/anuncios";
 import FaixaContaRestrita from "../components/FaixaContaRestrita";
 import { confirmar } from "../lib/dialogo";
 import { useTratarVoltar } from "../hooks/useTratarVoltar";
+import { useSaidaAgendada } from "../hooks/useSaidaAgendada";
+import { useAvisoSairPagina } from "../hooks/useAvisoSairPagina";
 
 /**
  * Foto escolhida; `idfoto` quando já subiu, `falhou` quando o envio não deu
@@ -142,10 +144,16 @@ export default function AnunciarItem({ onGoBack, onAbrirAluguel }: AnunciarItemP
     outraCategoria !== "" || fotos.length > 0 || datasIndisponiveis.length > 0 || adicionaisSelecionados.length > 0 ||
     descontoSemanal !== "10" || descontoMensal !== "20" || permiteParcelamento || maxParcelas !== 1 ||
     valorReposicao !== "" || diariaAtrasoTocada || avisoAceito || video.tocado;
+  // Publicando (localização, anúncio ou fotos): o envio segue mesmo fora da tela.
+  const enviando = submitting || uploading;
+  const naoPublicado = preenchido && itemCriado == null && !concluido;
   // Botão voltar (Android e navegador) com o formulário preenchido e o anúncio
   // ainda não criado: pergunta antes de sair, para não perder o que foi digitado.
+  // Durante o envio, o voltar fica segurado, como numa janela travada: sair
+  // no meio deixaria o anúncio ser criado sem a pessoa ver o resultado.
   useTratarVoltar((continuar) => {
-    void confirmar({
+    if (enviando) return undefined;
+    return confirmar({
       titulo: "Sair sem publicar?",
       mensagem: "O anúncio ainda não foi publicado. Se sair agora, o que você preencheu será perdido.",
       textoConfirmar: "Sair sem publicar",
@@ -154,7 +162,10 @@ export default function AnunciarItem({ onGoBack, onAbrirAluguel }: AnunciarItemP
     }).then((sair) => {
       if (sair) continuar();
     });
-  }, preenchido && itemCriado == null && !concluido, "tela");
+  }, naoPublicado || enviando, "tela");
+  useAvisoSairPagina(naoPublicado || enviando);
+  // "Publicado com sucesso" e, logo depois, de volta (se a tela ainda estiver aberta).
+  const agendarSaida = useSaidaAgendada(onGoBack);
 
   const handleChange = (
     e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>
@@ -217,7 +228,7 @@ export default function AnunciarItem({ onGoBack, onAbrirAluguel }: AnunciarItemP
     if (faltam.length === 0) {
       setConcluido(true);
       setMsg({ type: "success", text: "Anúncio publicado com sucesso!" });
-      setTimeout(() => onGoBack(), 1500);
+      agendarSaida(1500);
       return;
     }
     setMsg({

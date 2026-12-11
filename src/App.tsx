@@ -39,7 +39,7 @@ import { avisar } from './lib/dialogo';
 import { ErroCarregar } from './components/HistoricoPecas';
 import { LogOut } from 'lucide-react';
 import {
-  empilharTela, iniciarVoltar, lerPilha, OpcoesPilha, sincronizarHistorico, TelaPilha, voltarPilha,
+  empilharTela, iniciarVoltar, lerPilha, OpcoesPilha, sincronizarHistorico, TelaPilha, voltarParaTela, voltarPilha,
 } from './lib/voltar';
 import { useTratarVoltar } from './hooks/useTratarVoltar';
 
@@ -251,7 +251,8 @@ type Tela = TelaPilha<AppMode>;
 
 const INICIO: Tela = { modo: 'home' };
 // O detalhe do anúncio é aberto de várias telas e o voltar leva de volta à de origem.
-const OPCOES_PILHA: OpcoesPilha<AppMode> = { raiz: 'home', folhas: ['details'] };
+// Detalhe e edição só existem com o anúncio.
+const OPCOES_PILHA: OpcoesPilha<AppMode> = { raiz: 'home', folhas: ['details'], comItem: ['details', 'edit-item'] };
 
 /** Pilha guardada na aba: recarregar a página não perde a tela nem o caminho do voltar. */
 function pilhaInicial(): Tela[] {
@@ -539,6 +540,12 @@ const AppContent: React.FC = () => {
     [mudarPilha]
   );
   const navigate = useCallback((newMode: AppMode) => navegar({ modo: newMode }), [navegar]);
+  // "Voltar" das próprias telas (seta do topo, "Voltar ao perfil"...): volta para
+  // a tela indicada sem empilhar (ver voltarParaTela).
+  const voltarPara = useCallback(
+    (modo: AppMode) => mudarPilha((atual) => voltarParaTela(atual, modo, OPCOES_PILHA)),
+    [mudarPilha]
+  );
   const telaAtual = pilha[pilha.length - 1];
   const mode = telaAtual.modo;
   const selectedItemId = telaAtual.item ?? null;
@@ -607,6 +614,9 @@ const AppContent: React.FC = () => {
   // A conta aparece na tela (não o login, o código das duas etapas ou os Termos):
   // só então o voltar anda pelas telas. Atualizado a cada render (ver o fim do componente).
   const contaAbertaRef = useRef(false);
+  // Sem sessão (Login, Cadastro, "Esqueci a senha"): no app, o voltar pode levar
+  // à página anterior do WebView, a landing page. Atualizado a cada render.
+  const semSessaoRef = useRef(false);
 
   // Botão voltar do Android e do navegador (A11): janelas e estados de tela
   // registram o que fazem (useTratarVoltar); aqui fica a tela anterior.
@@ -619,6 +629,7 @@ const AppContent: React.FC = () => {
           return true;
         },
         profundidade: () => (contaAbertaRef.current ? pilhaRef.current.length - 1 : 0),
+        podeVoltarPagina: () => semSessaoRef.current,
       }),
     [mudarPilha]
   );
@@ -629,7 +640,8 @@ const AppContent: React.FC = () => {
 
   // Cadastro aberto pelo Login e "Esqueci a senha": o voltar leva ao Login, como o
   // botão da própria tela. O Cadastro aberto direto pela landing page (/?cadastro)
-  // deixa o navegador voltar para ela.
+  // volta para ela: no navegador, pelo histórico; no app, pela página anterior
+  // do WebView (podeVoltarPagina).
   const [cadastroPeloLogin, setCadastroPeloLogin] = useState(false);
   useTratarVoltar(
     () => setAuthMode('login'),
@@ -681,6 +693,7 @@ const AppContent: React.FC = () => {
   // Carregando, login, duas etapas, Termos...: o voltar não anda pelas telas da
   // conta. Só o return do fim, com a conta na tela, liga de novo.
   contaAbertaRef.current = false;
+  semSessaoRef.current = !loading && !session;
 
   // ── Loading ──
   if (loading) {
@@ -780,7 +793,7 @@ const AppContent: React.FC = () => {
     if (mode === 'announce') {
       return (
         <AnunciarItem
-          onGoBack={() => navigate('home')}
+          onGoBack={() => voltarPara('home')}
           onAbrirAluguel={(idsolicitacao) => {
             sessionStorage.setItem('open_chat_sol_id', String(idsolicitacao));
             navigate('chat');
@@ -791,7 +804,7 @@ const AppContent: React.FC = () => {
     if (mode === 'perfil') {
       return (
         <Perfil
-          onGoBack={() => navigate('home')}
+          onGoBack={() => voltarPara('home')}
           onLogout={() => navigate('home')}
           onGoToEditar={() => navigate('editar-perfil')}
           onGoToMyAnnouncements={() => navigate('my-announcements')}
@@ -805,7 +818,7 @@ const AppContent: React.FC = () => {
     if (mode === 'favoritos') {
       return (
         <Favoritos
-          onGoBack={() => navigate(origemFavoritos)}
+          onGoBack={() => voltarPara(origemFavoritos)}
           rotuloVoltar={origemFavoritos === 'home' ? 'Voltar ao Início' : 'Voltar ao perfil'}
           onOpenItem={(id) => goToDetails(id)}
           onGoHome={() => navigate('home')}
@@ -815,7 +828,7 @@ const AppContent: React.FC = () => {
     if (mode === 'historico') {
       return (
         <Historico
-          onGoBack={() => navigate('perfil')}
+          onGoBack={() => voltarPara('perfil')}
           onAbrirConversa={(idsolicitacao) => {
             sessionStorage.setItem('open_chat_sol_id', String(idsolicitacao));
             navigate('chat');
@@ -830,7 +843,7 @@ const AppContent: React.FC = () => {
     if (mode === 'pagamentos') {
       return (
         <HistoricoPagamentos
-          onGoBack={() => navigate('perfil')}
+          onGoBack={() => voltarPara('perfil')}
           onAbrirConversa={(idsolicitacao) => {
             sessionStorage.setItem('open_chat_sol_id', String(idsolicitacao));
             navigate('chat');
@@ -846,7 +859,7 @@ const AppContent: React.FC = () => {
     if (mode === 'editar-perfil') {
       return (
         <EditarPerfil
-          onGoBack={() => navigate('perfil')}
+          onGoBack={() => voltarPara('perfil')}
           onGoHome={() => navigate('home')}
           onGoToMyAnnouncements={() => navigate('my-announcements')}
         />
@@ -855,7 +868,7 @@ const AppContent: React.FC = () => {
     if (mode === 'my-announcements') {
       return (
         <MeusAnuncios
-          onGoBack={() => navigate('home')}
+          onGoBack={() => voltarPara('home')}
           onGoToPerfil={() => navigate('perfil')}
           onGoToAnnounce={() => navigate('announce')}
           onOpenItem={(id) => goToDetails(id)}
@@ -864,7 +877,7 @@ const AppContent: React.FC = () => {
       );
     }
     if (mode === 'edit-item' && selectedItemId !== null) {
-      return <EditarItem id={selectedItemId} onGoBack={() => navigate('my-announcements')} />;
+      return <EditarItem id={selectedItemId} onGoBack={() => voltarPara('my-announcements')} />;
     }
     if (mode === 'dashboard') {
       return (
@@ -884,7 +897,7 @@ const AppContent: React.FC = () => {
       return (
         <Chat
           key={chatReloadKey}
-          onGoBack={() => navigate('home')}
+          onGoBack={() => voltarPara('home')}
           onGoToPerfil={() => navigate('perfil')}
           onGoToMyAnnouncements={() => navigate('my-announcements')}
           onOpenItem={(id) => goToDetails(id)}
@@ -898,7 +911,7 @@ const AppContent: React.FC = () => {
       }
       return (
         <Admin
-          onGoBack={() => navigate('home')}
+          onGoBack={() => voltarPara('home')}
           onGoToPerfil={() => navigate('perfil')}
           onGoToChatWithUser={(targetUserId, targetUserName) => {
             sessionStorage.setItem('open_chat_user_id', String(targetUserId));

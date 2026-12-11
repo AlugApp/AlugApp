@@ -23,6 +23,8 @@ import { validarImagem } from "../lib/validacoes";
 import { ErroCarregar } from "../components/HistoricoPecas";
 import { confirmar } from "../lib/dialogo";
 import { useTratarVoltar } from "../hooks/useTratarVoltar";
+import { useSaidaAgendada } from "../hooks/useSaidaAgendada";
+import { useAvisoSairPagina } from "../hooks/useAvisoSairPagina";
 
 /**
  * Foto na tela. O X só marca `remover`: a foto sai do banco quando a pessoa
@@ -227,9 +229,13 @@ export default function EditarItem({ id, onGoBack }: EditarItemProps) {
   // Foto nova que não subiu ou marcada que não saiu (mesmo depois de salvar os campos).
   const fotosPendentes = fotos.some((f) => (f.kind === "new" && !f.remover) || (f.kind === "existing" && f.remover));
   const alterado = aberto && retratoSalvo !== null && !concluido && (retrato !== retratoSalvo || fotosPendentes);
-  // Botão voltar (Android e navegador) com alteração não salva: pergunta antes de sair.
+  // Salvando (localização, campos ou fotos): o envio segue mesmo fora da tela.
+  const enviando = saving || uploading;
+  // Botão voltar (Android e navegador) com alteração não salva: pergunta antes de
+  // sair. Durante o envio, o voltar fica segurado, como numa janela travada.
   useTratarVoltar((continuar) => {
-    void confirmar({
+    if (enviando) return undefined;
+    return confirmar({
       titulo: "Sair sem salvar?",
       mensagem: "As alterações deste anúncio ainda não foram salvas. Se sair agora, elas serão perdidas.",
       textoConfirmar: "Sair sem salvar",
@@ -238,7 +244,10 @@ export default function EditarItem({ id, onGoBack }: EditarItemProps) {
     }).then((sair) => {
       if (sair) continuar();
     });
-  }, alterado, "tela");
+  }, alterado || enviando, "tela");
+  useAvisoSairPagina(alterado || enviando);
+  // "Atualizado com sucesso" e, logo depois, de volta (se a tela ainda estiver aberta).
+  const agendarSaida = useSaidaAgendada(onGoBack);
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
     const { name, value } = e.target;
@@ -381,7 +390,7 @@ export default function EditarItem({ id, onGoBack }: EditarItemProps) {
     if (partes.length === 0) {
       setConcluido(true);
       setMsg({ type: "success", text: "Anúncio atualizado com sucesso!" });
-      setTimeout(() => onGoBack(), 1500);
+      agendarSaida(1500);
       return;
     }
     setMsg({

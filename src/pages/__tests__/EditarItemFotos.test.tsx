@@ -172,7 +172,9 @@ describe('Botão voltar no Editar Anúncio (A11)', () => {
   test('[AUT-323] sem alteração o voltar sai direto; com alteração não salva (ou foto pendente depois de salvar), pergunta; salvo, sai direto', async () => {
     // Faz o papel do App: a tela anterior.
     const saidas: string[] = [];
-    const pararTelaAnterior = registrarVoltar(() => saidas.push('tela anterior'), 'tela');
+    const pararTelaAnterior = registrarVoltar(() => {
+      saidas.push('tela anterior');
+    }, 'tela');
     render(
       <>
         <EditarItem id={7} onGoBack={jest.fn()} />
@@ -215,6 +217,52 @@ describe('Botão voltar no Editar Anúncio (A11)', () => {
     act(() => { tratarVoltar(); });
     expect(saidas).toHaveLength(3);
     expect(screen.queryByRole('alertdialog')).toBeNull();
+    pararTelaAnterior();
+  });
+});
+
+// Revisão do lote 3: voltar durante o salvar e saída automática depois dele
+describe('Voltar durante o salvar (A11)', () => {
+  test('[AUT-326] salvando, o voltar fica segurado e sair da página pede o aviso do navegador; salvo, a saída automática acontece com a tela aberta', async () => {
+    const sairDaPagina = () => {
+      const evento = new Event('beforeunload', { cancelable: true });
+      window.dispatchEvent(evento);
+      return evento.defaultPrevented;
+    };
+    let liberarUpdate: () => void = () => {};
+    mockResponder = (c) => (c.tabela === 'item' && c.op === 'update'
+      ? new Promise((resolver) => { liberarUpdate = () => resolver(respostaPadrao(c)); })
+      : respostaPadrao(c));
+    const saidas: string[] = [];
+    const pararTelaAnterior = registrarVoltar(() => {
+      saidas.push('tela anterior');
+    }, 'tela');
+    const onGoBack = jest.fn();
+    render(
+      <>
+        <EditarItem id={7} onGoBack={onGoBack} />
+        <DialogoHost />
+      </>,
+    );
+    await screen.findByRole('button', { name: 'Remover foto 1' });
+    expect(sairDaPagina()).toBe(false);
+    fireEvent.change(screen.getByDisplayValue('Furadeira'), { target: { name: 'nome', value: 'Furadeira nova' } });
+    expect(sairDaPagina()).toBe(true);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar Alterações' }));
+    await screen.findByRole('button', { name: 'Salvando...' });
+    await waitFor(() => expect(chamadas('item', 'update')).toHaveLength(1));
+    act(() => { tratarVoltar(); });
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(saidas).toEqual([]);
+    expect(sairDaPagina()).toBe(true);
+
+    await act(async () => { liberarUpdate(); });
+    expect(await screen.findByText('Anúncio atualizado com sucesso!')).toBeInTheDocument();
+    expect(sairDaPagina()).toBe(false);
+    // Com a tela ainda aberta, a saída automática acontece uma vez.
+    await waitFor(() => expect(onGoBack).toHaveBeenCalledTimes(1), { timeout: 2500 });
+    expect(saidas).toEqual([]);
     pararTelaAnterior();
   });
 });

@@ -203,7 +203,9 @@ describe('Botão voltar no Criar Anúncio (A11)', () => {
   test('[AUT-322] com o formulário em branco o voltar sai direto; preenchido, pergunta, e "Continuar editando" (ou o voltar de novo) mantém o que foi digitado', async () => {
     // Faz o papel do App: a tela anterior.
     const saidas: string[] = [];
-    const pararTelaAnterior = registrarVoltar(() => saidas.push('tela anterior'), 'tela');
+    const pararTelaAnterior = registrarVoltar(() => {
+      saidas.push('tela anterior');
+    }, 'tela');
     const { container } = render(
       <>
         <CadastrarItem onGoBack={jest.fn()} />
@@ -237,6 +239,68 @@ describe('Botão voltar no Criar Anúncio (A11)', () => {
     act(() => { tratarVoltar(); });
     fireEvent.click(await screen.findByRole('button', { name: 'Sair sem publicar' }));
     await waitFor(() => expect(saidas).toEqual(['tela anterior', 'tela anterior']));
+    pararTelaAnterior();
+  });
+});
+
+/** Sair da página (fechar a aba, recarregar): true quando o site pede o aviso do navegador. */
+const sairDaPagina = () => {
+  const evento = new Event('beforeunload', { cancelable: true });
+  window.dispatchEvent(evento);
+  return evento.defaultPrevented;
+};
+
+// Revisão do lote 3: voltar durante a publicação e saída automática depois dela
+describe('Voltar durante a publicação (A11)', () => {
+  test('[AUT-325] publicando, o voltar fica segurado e sair da página pede o aviso do navegador; quem saiu antes da saída automática não é puxado de volta', async () => {
+    let liberarGps: (posicao: any) => void = () => {};
+    let liberarFoto: (resposta: any) => void = () => {};
+    mockPosicao = () => new Promise((resolver) => { liberarGps = resolver; });
+    mockUpload = () => new Promise((resolver) => { liberarFoto = resolver; });
+    const saidas: string[] = [];
+    const pararTelaAnterior = registrarVoltar(() => {
+      saidas.push('tela anterior');
+    }, 'tela');
+    const onGoBack = jest.fn();
+    const { container, unmount } = render(
+      <>
+        <CadastrarItem onGoBack={onGoBack} />
+        <DialogoHost />
+      </>,
+    );
+    await screen.findByRole('option', { name: 'Ferramentas' });
+    expect(sairDaPagina()).toBe(false);
+    await preencher(container);
+    // Formulário preenchido e não publicado: o navegador avisa antes de sair da página.
+    expect(sairDaPagina()).toBe(true);
+    adicionarFotos(container, foto('a.jpg'));
+    fireEvent.click(screen.getByRole('button', { name: 'Publicar Anúncio' }));
+
+    // Esperando a localização: o voltar não pergunta nem sai.
+    await screen.findByRole('button', { name: 'Publicando...' });
+    act(() => { tratarVoltar(); });
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(saidas).toEqual([]);
+    expect(sairDaPagina()).toBe(true);
+
+    // Anúncio criado, foto subindo: continua segurado.
+    await act(async () => { liberarGps({ latitude: -15.8, longitude: -47.9 }); });
+    await waitFor(() => expect(mockUploads).toHaveLength(1));
+    act(() => { tratarVoltar(); });
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(saidas).toEqual([]);
+    expect(sairDaPagina()).toBe(true);
+
+    await act(async () => { liberarFoto({ error: null }); });
+    expect(await screen.findByText('Anúncio publicado com sucesso!')).toBeInTheDocument();
+    expect(sairDaPagina()).toBe(false);
+    // Publicado: o voltar sai direto, e a tela fecha antes da saída automática (1,5 s).
+    act(() => { tratarVoltar(); });
+    expect(saidas).toEqual(['tela anterior']);
+    unmount();
+    await act(async () => { await new Promise((r) => setTimeout(r, 1700)); });
+    expect(onGoBack).not.toHaveBeenCalled();
+    expect(chamadas('item', 'insert')).toHaveLength(1);
     pararTelaAnterior();
   });
 });

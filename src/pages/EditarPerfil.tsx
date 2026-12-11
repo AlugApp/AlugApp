@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import Cabecalho from "../components/Cabecalho";
 import { LIMITES_TEXTO } from "../lib/limites";
+import { useSaidaAgendada } from "../hooks/useSaidaAgendada";
 
 interface EditarPerfilProps {
   onGoBack: () => void;
@@ -30,6 +31,8 @@ const inputClass =
 export default function EditarPerfil({ onGoBack, onGoHome, onGoToMyAnnouncements }: EditarPerfilProps) {
   const { user, profile, refreshProfile } = useAuth();
   const [saving, setSaving] = useState(false);
+  // "Perfil atualizado" e, logo depois, de volta (se a tela ainda estiver aberta).
+  const agendarSaida = useSaidaAgendada(onGoBack);
   const [cepLoading, setCepLoading] = useState(false);
   const [avatarUploading, setAvatarUploading] = useState(false);
   const [avatarPreview, setAvatarPreview] = useState<string | null>(null);
@@ -184,7 +187,7 @@ const [form, setForm] = useState({
     } else {
       await refreshProfile();
       setMsg({ type: "success", text: "Perfil atualizado com sucesso!" });
-      setTimeout(() => onGoBack(), 1200);
+      agendarSaida(1200);
     }
 
     setSaving(false);

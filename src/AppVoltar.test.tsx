@@ -46,6 +46,7 @@ jest.mock('./pages/Home', () => (p: any) => (
     <p>Tela Início</p>
     <button onClick={p.onGoToPerfil}>Abrir perfil</button>
     <button onClick={() => p.onOpenItem(5)}>Abrir anúncio 5</button>
+    <button onClick={p.onGoToPagamentos}>Pagamentos</button>
   </div>
 ));
 jest.mock('./pages/Perfil', () => (p: any) => (
@@ -58,6 +59,13 @@ jest.mock('./pages/Historico', () => (p: any) => (
   <div>
     <p>Tela Histórico</p>
     <button onClick={() => p.onOpenItem(8)}>Abrir anúncio 8</button>
+    <button onClick={p.onGoBack}>Voltar ao perfil</button>
+  </div>
+));
+jest.mock('./pages/HistoricoPagamentos', () => (p: any) => (
+  <div>
+    <p>Tela Pagamentos</p>
+    <button onClick={p.onGoBack}>Voltar ao perfil</button>
   </div>
 ));
 jest.mock('./pages/DetalhesItem', () => (p: any) => (
@@ -80,12 +88,17 @@ import { tratarVoltar } from './lib/voltar';
 
 /**
  * O voltar do navegador: o jsdom anda no histórico e dispara o popstate depois,
- * numa tarefa à parte. Quem chama espera a tela que deve aparecer.
+ * numa tarefa à parte. Quem chama espera a tela que deve aparecer. Antes, o
+ * site termina de ajustar o histórico depois do último toque (a pessoa não
+ * volta no mesmo instante; o jsdom calcula o destino antes de o avanço pendente chegar).
  */
+const assentarHistorico = () => new Promise((r) => setTimeout(r, 30));
 const voltarNoNavegador = () => act(async () => {
+  await assentarHistorico();
   window.history.back();
 });
 const voltarPelaPosicao = () => act(async () => {
+  await assentarHistorico();
   window.history.go(-1);
 });
 
@@ -157,4 +170,31 @@ test('[AUT-319] o voltar do navegador refaz o caminho das telas, no Início sai 
   });
   expect(screen.getByText('Tela Cadastro')).toBeInTheDocument();
   window.history.replaceState(null, '', '/');
+});
+
+// Revisão do lote 3: o "Voltar" da tela empilhava a tela de destino
+test('[AUT-328] o "Voltar" da tela vai para onde diz sem empilhar: Pagamentos aberto pelo Início volta ao Perfil, e o voltar do sistema leva ao Início, não a Pagamentos', async () => {
+  mockComSessao = true;
+  sessionStorage.clear();
+  const pilha = () => JSON.parse(sessionStorage.getItem('app_pilha')!);
+  render(<App />);
+  await screen.findByText('Tela Início');
+
+  // Início → Pagamentos (como pelo sino) → "Voltar ao perfil": o Perfil toma o lugar de Pagamentos.
+  fireEvent.click(screen.getByRole('button', { name: 'Pagamentos' }));
+  expect(await screen.findByText('Tela Pagamentos')).toBeInTheDocument();
+  expect(pilha()).toEqual([{ modo: 'home' }, { modo: 'pagamentos' }]);
+  fireEvent.click(screen.getByRole('button', { name: 'Voltar ao perfil' }));
+  expect(await screen.findByText('Tela Perfil')).toBeInTheDocument();
+  expect(pilha()).toEqual([{ modo: 'home' }, { modo: 'perfil' }]);
+  await voltarNoNavegador();
+  expect(await screen.findByText('Tela Início')).toBeInTheDocument();
+  expect(pilha()).toEqual([{ modo: 'home' }]);
+
+  // Perfil → Histórico → "Voltar ao perfil": a pilha fica como antes do Histórico.
+  fireEvent.click(screen.getByRole('button', { name: 'Abrir perfil' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Histórico' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Voltar ao perfil' }));
+  expect(await screen.findByText('Tela Perfil')).toBeInTheDocument();
+  expect(pilha()).toEqual([{ modo: 'home' }, { modo: 'perfil' }]);
 });
