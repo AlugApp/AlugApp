@@ -8,6 +8,7 @@ import {
   TEXTO_O_QUE_AS_PROVAS_PROVAM,
   urlProva,
 } from '../lib/evidencias';
+import { reservarJanela } from '../lib/janelaExterna';
 import { useDialogoAcessivel } from '../hooks/useDialogoAcessivel';
 
 /**
@@ -43,6 +44,8 @@ export default function ListaProvas({ idsolicitacao, onFechar, autores = {} }: L
   const [erro, setErro] = useState<string | null>(null);
   const [abrindo, setAbrindo] = useState<string | null>(null);
   const [erroAbrir, setErroAbrir] = useState<string | null>(null);
+  // Arquivo cuja aba o navegador bloqueou: o link aparece na prova.
+  const [linkBloqueado, setLinkBloqueado] = useState<{ id: string; url: string } | null>(null);
 
   useDialogoAcessivel(painelRef, { aoFechar: onFechar, focoInicial: fecharRef });
 
@@ -59,17 +62,24 @@ export default function ListaProvas({ idsolicitacao, onFechar, autores = {} }: L
     carregar();
   }, [carregar]);
 
+  // A URL assinada só chega depois do await: na web a aba abre no próprio
+  // toque e vai para o arquivo depois (o Safari do iPhone bloqueia em silêncio
+  // a aba aberta fora do toque; lib/janelaExterna). Se o navegador bloquear
+  // mesmo assim, o link do arquivo aparece para a pessoa tocar.
   const abrir = async (id: string) => {
     if (abrindo) return;
+    const janela = reservarJanela('Abrindo o arquivo da prova...');
     setAbrindo(id);
     setErroAbrir(null);
+    setLinkBloqueado(null);
     const url = await urlProva(id);
     setAbrindo(null);
     if (!url) {
+      janela.fechar();
       setErroAbrir(MENSAGEM_ERRO_ABRIR);
       return;
     }
-    window.open(url, '_blank', 'noopener,noreferrer');
+    if (!janela.navegar(url)) setLinkBloqueado({ id, url });
   };
 
   return (
@@ -151,6 +161,17 @@ export default function ListaProvas({ idsolicitacao, onFechar, autores = {} }: L
                         </button>
                       )}
                     </div>
+                    {linkBloqueado?.id === p.id && (
+                      <a
+                        href={linkBloqueado.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="w-full py-2 rounded-lg text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 transition flex items-center justify-center gap-1.5"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                        {`O navegador não abriu sozinho: toque para abrir ${titulo}`}
+                      </a>
+                    )}
                     <p className="text-xs text-gray-600">
                       {nome
                         ? `Enviada pela conta de ${nome} (id AlugApp ${p.autor})`

@@ -7,7 +7,9 @@ export const ROTULO_MODALIDADE: Record<Modalidade, string> = {
   entrega: 'Entrega',
 };
 
-export const STATUS_COM_LOCAL = ['aprovado', 'aguardando_entrega', 'em_andamento', 'aguardando_devolucao'];
+// Os mesmos status em que local_do_aluguel() devolve o local. Em reclamação
+// ele continua aparecendo: o item ainda pode voltar ao locador.
+export const STATUS_COM_LOCAL = ['aprovado', 'aguardando_entrega', 'em_andamento', 'aguardando_devolucao', 'em_reclamacao'];
 
 export interface LocalDoAluguel {
   modalidade: Modalidade;

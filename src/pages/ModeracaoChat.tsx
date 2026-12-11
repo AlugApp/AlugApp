@@ -47,6 +47,8 @@ export default function ModeracaoChat({ canal, onVoltar }: ModeracaoChatProps) {
   const [texto, setTexto] = useState('');
   const [enviando, setEnviando] = useState(false);
   const fimRef = useRef<HTMLDivElement>(null);
+  const campoRef = useRef<HTMLInputElement>(null);
+  const botaoEnviarRef = useRef<HTMLButtonElement>(null);
 
   // Quem está do "outro lado": para o admin é o usuário; para o usuário é a moderação.
   const souAdminNoCanalDeOutro = isAdmin && canal.idusuario !== profile?.id;
@@ -109,12 +111,17 @@ export default function ModeracaoChat({ canal, onVoltar }: ModeracaoChatProps) {
 
     if (error) {
       setErro('Não foi possível enviar a mensagem. Tente novamente.');
-      setTexto(conteudo);
+      // O texto volta, antes do que a pessoa já digitou durante o envio.
+      setTexto((atual) => (atual.trim() ? `${conteudo} ${atual}` : conteudo));
     } else if (data) {
       const nova = data as MensagemModeracao;
       setMensagens((prev) => ordenarMensagensCronologicamente([...prev, nova]));
     }
     setEnviando(false);
+    // O campo não fica desabilitado durante o envio (no celular o teclado
+    // fecharia a cada mensagem); se o foco saiu dele por causa do envio, volta.
+    const focado = document.activeElement;
+    if (!focado || focado === document.body || focado === botaoEnviarRef.current) campoRef.current?.focus();
   };
 
   return (
@@ -187,10 +194,11 @@ export default function ModeracaoChat({ canal, onVoltar }: ModeracaoChatProps) {
       {erro && <p className="flex-shrink-0 text-xs text-red-600 text-center bg-red-50 py-1.5">{erro}</p>}
 
       <div className="flex-shrink-0 bg-white border-t border-gray-200 px-3 py-2.5 flex gap-2 items-center">
+        {/* Durante o envio só o botão trava: o campo desabilitado perderia o foco e o teclado do celular fecharia. */}
         <input
+          ref={campoRef}
           type="text"
           placeholder={souAdminNoCanalDeOutro ? 'Mensagem como administrador...' : 'Escreva para a moderação...'}
-          disabled={enviando}
           maxLength={2000}
           value={texto}
           onChange={(e) => setTexto(e.target.value)}
@@ -203,7 +211,10 @@ export default function ModeracaoChat({ canal, onVoltar }: ModeracaoChatProps) {
           className="flex-1 bg-gray-100 rounded-full px-4 py-2 text-sm focus:outline-none disabled:opacity-40 focus:ring-2 focus:ring-blue-400"
         />
         <button
+          ref={botaoEnviarRef}
           onClick={enviar}
+          // Tocar no botão não tira o foco do campo (o teclado continua aberto).
+          onMouseDown={(e) => e.preventDefault()}
           disabled={!texto.trim() || enviando}
           aria-label="Enviar"
           className="w-10 h-10 bg-blue-600 rounded-full flex items-center justify-center text-white disabled:opacity-40 transition hover:bg-blue-700 flex-shrink-0"
