@@ -20,8 +20,12 @@ import { MENSAGEM_CONTA_RESTRITA, MinhaRestricao, buscarMinhaRestricao } from ".
 import { descreverFotos, enviarFotoAnuncio } from "../lib/anuncios";
 import FaixaContaRestrita from "../components/FaixaContaRestrita";
 
-/** Foto escolhida; `idfoto` quando já subiu, `falhou` quando o envio não deu certo. */
-type FotoNova = { file: File; preview: string; idfoto?: number; falhou?: boolean };
+/**
+ * Foto escolhida; `idfoto` quando já subiu, `falhou` quando o envio não deu
+ * certo. `url`: o arquivo já está no Storage (a linha em fotoitem pode não
+ * ter sido confirmada); a nova tentativa reaproveita, sem duplicar a foto.
+ */
+type FotoNova = { file: File; preview: string; idfoto?: number; url?: string; falhou?: boolean };
 
 interface Categoria {
   idcategoria: number;
@@ -112,6 +116,11 @@ export default function AnunciarItem({ onGoBack, onAbrirAluguel }: AnunciarItemP
     if (msg) avisoRef.current?.scrollIntoView?.({ behavior: "smooth", block: "center" });
   }, [msg]);
 
+  // Do toque em "Publicar" em diante, campos e fotos ficam como estão: o anúncio
+  // é gravado com os valores daquele momento, e o que mudasse depois (uma foto
+  // a mais, um preço corrigido) não iria para ele sem aviso. Ajustes, só pelo Editar.
+  const travado = submitting || uploading || itemCriado != null;
+
   const categoriaSelecionada = categorias.find((c) => String(c.idcategoria) === formData.idcategoria);
   const isOutros = categoriaSelecionada?.nome_categoria?.toLowerCase() === "outros";
   const sugereVideo = Boolean(categoriaSelecionada?.sugere_video);
@@ -133,6 +142,7 @@ export default function AnunciarItem({ onGoBack, onAbrirAluguel }: AnunciarItemP
   };
 
   const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (travado) return;
     const files = Array.from(e.target.files || []);
     const erro = files.map(validarImagem).find(Boolean);
     const validas = files.filter((file) => !validarImagem(file));
@@ -143,11 +153,13 @@ export default function AnunciarItem({ onGoBack, onAbrirAluguel }: AnunciarItemP
     e.target.value = "";
   };
 
-  const removerFoto = (index: number) => setFotos((prev) => prev.filter((_, i) => i !== index));
+  const removerFoto = (index: number) => {
+    if (!travado) setFotos((prev) => prev.filter((_, i) => i !== index));
+  };
 
   const handleDragStart = (index: number) => setDragIndex(index);
   const handleDrop = (index: number) => {
-    if (dragIndex === null || dragIndex === index) return;
+    if (travado || dragIndex === null || dragIndex === index) return;
     const updated = [...fotos];
     const [moved] = updated.splice(dragIndex, 1);
     updated.splice(index, 0, moved);
@@ -171,10 +183,12 @@ export default function AnunciarItem({ onGoBack, onAbrirAluguel }: AnunciarItemP
     const resultado = [...lista];
     for (let i = 0; i < lista.length; i++) {
       if (lista[i].idfoto) continue;
-      const enviada = await enviarFotoAnuncio(iditem, lista[i].file, i + 1);
-      resultado[i] = enviada ? { ...lista[i], idfoto: enviada.idfoto, falhou: false } : { ...lista[i], falhou: true };
+      const envio = await enviarFotoAnuncio(iditem, lista[i].file, i + 1, lista[i].url);
+      resultado[i] = { ...lista[i], idfoto: envio.idfoto, url: envio.url, falhou: !envio.idfoto };
     }
-    setFotos(resultado);
+    // Atualiza só as fotos enviadas, pelo arquivo: a lista na tela fica travada
+    // durante o envio, mas trocá-la inteira apagaria o que tivesse mudado nela.
+    setFotos((atuais) => atuais.map((f) => resultado.find((r) => r.file === f.file) ?? f));
     setUploading(false);
 
     const faltam = resultado.flatMap((f, i) => (f.idfoto ? [] : [i + 1]));
@@ -356,7 +370,15 @@ export default function AnunciarItem({ onGoBack, onAbrirAluguel }: AnunciarItemP
             </div>
           )}
 
+          {itemCriado != null && !concluido && (
+            <p className="text-xs text-gray-500 text-center">
+              O anúncio já foi criado com as informações abaixo, que ficam travadas aqui. Para mudar alguma delas, use Meus Anúncios &gt; Editar.
+            </p>
+          )}
+
           <form onSubmit={handleSubmit} className="space-y-4">
+            {/* Travado durante a publicação e depois dela (ver `travado`); os botões ficam de fora. */}
+            <fieldset disabled={travado} className="space-y-4 min-w-0">
 
             {/* FOTOS */}
             <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-5">
@@ -365,15 +387,15 @@ export default function AnunciarItem({ onGoBack, onAbrirAluguel }: AnunciarItemP
                 {fotos.map((f, i) => (
                   <div
                     key={i}
-                    draggable={itemCriado == null}
+                    draggable={!travado}
                     onDragStart={() => handleDragStart(i)}
                     onDragOver={(e) => e.preventDefault()}
                     onDrop={() => handleDrop(i)}
-                    className={`relative w-24 h-24 rounded-xl overflow-hidden flex-shrink-0 transition-opacity ${itemCriado == null ? "cursor-grab active:cursor-grabbing" : ""} ${dragIndex === i ? "opacity-40" : "opacity-100"} ${f.falhou ? "ring-2 ring-red-500" : ""}`}
+                    className={`relative w-24 h-24 rounded-xl overflow-hidden flex-shrink-0 transition-opacity ${!travado ? "cursor-grab active:cursor-grabbing" : ""} ${dragIndex === i ? "opacity-40" : "opacity-100"} ${f.falhou ? "ring-2 ring-red-500" : ""}`}
                   >
                     <img src={f.preview} className="w-full h-full object-cover pointer-events-none" alt={`foto ${i + 1}`} />
-                    {/* Depois de criado o anúncio, as fotos ficam como estão: só as que falharam são reenviadas. */}
-                    {itemCriado == null && (
+                    {/* Da publicação em diante, as fotos ficam como estão: só as que falharam são reenviadas. */}
+                    {!travado && (
                       <button type="button" onClick={() => removerFoto(i)} aria-label={`Remover foto ${i + 1}`}
                         className="absolute top-1 right-1 w-5 h-5 bg-red-500 rounded-full flex items-center justify-center">
                         <X className="w-3 h-3 text-white" />
@@ -383,7 +405,7 @@ export default function AnunciarItem({ onGoBack, onAbrirAluguel }: AnunciarItemP
                     {i === 0 && <span className="absolute bottom-1 left-1 bg-blue-600 text-white text-[10px] font-bold px-1.5 rounded">Principal</span>}
                   </div>
                 ))}
-                {itemCriado == null && (
+                {!travado && (
                   <label className="cursor-pointer w-24 h-24 rounded-xl border-2 border-dashed border-gray-200 bg-gray-50 flex flex-col items-center justify-center gap-1 hover:border-blue-400 hover:bg-blue-50 transition flex-shrink-0">
                     <input type="file" accept="image/*" multiple className="hidden" onChange={handleImageUpload} />
                     <Plus className="w-6 h-6 text-gray-400" />
@@ -575,6 +597,8 @@ export default function AnunciarItem({ onGoBack, onAbrirAluguel }: AnunciarItemP
               </ul>
             </div>
 
+            </fieldset>
+
             {/* BOTÕES */}
             <div className="flex gap-3 pb-16">
               <button
@@ -583,9 +607,13 @@ export default function AnunciarItem({ onGoBack, onAbrirAluguel }: AnunciarItemP
               >
                 {itemCriado != null ? "Sair" : "Cancelar"}
               </button>
-              {/* Depois do sucesso o botão fica travado até voltar: um toque a mais criaria outro anúncio (M1). */}
+              {/* Depois do sucesso o botão fica travado até voltar: um toque a mais criaria outro anúncio (M1).
+                  Com o anúncio criado, ele só reenvia as fotos e não é "submit": a validação do
+                  navegador sobre os campos não tem por que barrar o reenvio. */}
               <button
-                type="submit" disabled={submitting || uploading || concluido || Boolean(restricao?.restrito)}
+                type={itemCriado != null ? "button" : "submit"}
+                onClick={itemCriado != null ? reenviarFotos : undefined}
+                disabled={submitting || uploading || concluido || Boolean(restricao?.restrito)}
                 className="flex-1 h-12 bg-blue-600 text-white rounded-xl font-semibold text-sm hover:bg-blue-700 transition disabled:opacity-60"
               >
                 {submitting || uploading

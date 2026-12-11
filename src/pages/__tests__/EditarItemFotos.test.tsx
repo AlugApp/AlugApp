@@ -122,7 +122,7 @@ describe('Fotos no Editar Anúncio (A5, A6)', () => {
     expect(chamadas('fotoitem', 'delete')).toHaveLength(0);
   });
 
-  test('[AUT-281] ao salvar, foto que não sobe ou não sai é avisada pelo número, "Tentar de novo" refaz só as fotos e, no sucesso, o botão fica travado', async () => {
+  test('[AUT-281] ao salvar, foto que não sobe ou não sai é avisada pelo número, "Tentar de novo" salva de novo sem repetir o que já foi e, no sucesso, o botão fica travado', async () => {
     const { container } = render(<EditarItem id={7} onGoBack={jest.fn()} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Remover foto 1' }));
     const arquivo = new File(['x'], 'nova.jpg', { type: 'image/jpeg' });
@@ -145,13 +145,13 @@ describe('Fotos no Editar Anúncio (A5, A6)', () => {
     expect(chamadas('fotoitem', 'update').map((c) => c.valores.ordem_exibicao)).toEqual([1011, 1012, 1]);
     expect(chamadas('fotoitem', 'delete')[0].filtros).toEqual([['idfoto', 11]]);
 
-    // Conexão de volta: refaz só as fotos.
+    // Conexão de volta: salva de novo (o anúncio e as fotos que faltaram).
     mockUpload = () => ({ error: null });
     mockFalhaDelete = false;
     fireEvent.click(screen.getByRole('button', { name: 'Tentar de novo' }));
 
     expect(await screen.findByText('Anúncio atualizado com sucesso!')).toBeInTheDocument();
-    expect(chamadas('item', 'update')).toHaveLength(1);
+    expect(chamadas('item', 'update')).toHaveLength(2);
     expect(chamadas('fotoitem', 'insert')).toHaveLength(1);
     expect(chamadas('fotoitem', 'insert')[0].valores).toEqual([expect.objectContaining({ iditem: 7, ordem_exibicao: 2 })]);
     expect(chamadas('fotoitem', 'delete').map((c) => c.filtros)).toEqual([[['idfoto', 11]], [['idfoto', 11]]]);
@@ -161,6 +161,6 @@ describe('Fotos no Editar Anúncio (A5, A6)', () => {
     const botao = screen.getByRole('button', { name: 'Alterações salvas' });
     expect(botao).toBeDisabled();
     fireEvent.click(botao);
-    await waitFor(() => expect(chamadas('item', 'update')).toHaveLength(1));
+    await waitFor(() => expect(chamadas('item', 'update')).toHaveLength(2));
   });
 });

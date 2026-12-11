@@ -1,11 +1,14 @@
 import React from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 // Cada consulta ao banco vira uma "chamada" (tabela, operação, valores, filtros);
 // mockResponder decide a resposta. Os uploads do Storage ficam em mockUploads.
 const mockChamadas: any[] = [];
 const mockUploads: string[] = [];
 let mockUpload: (nome: string) => any = () => ({ error: null });
+// Posição do GPS; um teste a segura para ver a tela no meio da publicação.
+const posicaoNaHora = () => Promise.resolve({ latitude: -15.8, longitude: -47.9 });
+let mockPosicao: () => Promise<any> = posicaoNaHora;
 
 jest.mock('../../lib/supabaseClient', () => ({
   supabase: {
@@ -40,7 +43,7 @@ jest.mock('../../contexts/AuthContext', () => ({
 jest.mock('../../hooks/useGeolocation', () => ({
   useGeolocation: () => ({
     latitude: null, loading: false, error: null, requestLocation: jest.fn(),
-    getPosition: () => Promise.resolve({ latitude: -15.8, longitude: -47.9 }),
+    getPosition: () => mockPosicao(),
   }),
 }));
 jest.mock('../../hooks/useTaxaAlugapp', () => ({ useTaxaAlugapp: () => ({ bps: 1000, variaPorMeio: false }) }));
@@ -80,6 +83,7 @@ beforeEach(() => {
   mockChamadas.length = 0;
   mockUploads.length = 0;
   mockUpload = () => ({ error: null });
+  mockPosicao = posicaoNaHora;
   scrollIntoView.mockClear();
 });
 
@@ -143,5 +147,51 @@ describe('Fotos e envio no Criar Anúncio (A6, M1, M2)', () => {
     await waitFor(() => expect(mockUploads).toHaveLength(2));
     expect(chamadas('item', 'insert')).toHaveLength(1);
     expect(await screen.findByText(/nenhuma foto subiu/)).toBeInTheDocument();
+  });
+});
+
+// Revisão do lote 2: mudança feita durante ou depois da publicação era ignorada ou desfeita
+describe('Criar Anúncio travado da publicação em diante', () => {
+  test('[AUT-304] campos e fotos ficam travados durante a publicação e com o anúncio criado; o reenvio das fotos não passa pela validação dos campos', async () => {
+    let liberarGps: (posicao: any) => void = () => {};
+    mockPosicao = () => new Promise((resolver) => { liberarGps = resolver; });
+    mockUpload = () => ({ error: { message: 'Failed to fetch' } });
+    const { container } = render(<CadastrarItem onGoBack={jest.fn()} />);
+    await preencher(container);
+    adicionarFotos(container, foto('a.jpg'));
+    fireEvent.click(screen.getByRole('button', { name: 'Publicar Anúncio' }));
+
+    // Esperando o GPS: não dá para acrescentar, tirar ou trocar nada.
+    expect(await screen.findByRole('button', { name: 'Publicando...' })).toBeDisabled();
+    expect(screen.queryByText('Adicionar')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Remover foto 1' })).toBeNull();
+    expect(screen.getByPlaceholderText('Ex: Furadeira elétrica 800W')).toBeDisabled();
+    expect(screen.getByLabelText(/Valor da diária/)).toBeDisabled();
+    expect(screen.getByRole('checkbox', { name: AVISO_SEM_CAUCAO })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Entrega incluída' })).toBeDisabled();
+
+    await act(async () => { liberarGps({ latitude: -15.8, longitude: -47.9 }); });
+    expect(await screen.findByText(/O anúncio foi criado, mas nenhuma foto subiu/)).toBeInTheDocument();
+
+    // Anúncio criado com a foto pendente: tudo continua travado, e a tela diz onde mudar.
+    expect(screen.getByText(/O anúncio já foi criado com as informações abaixo, que ficam travadas aqui\. Para mudar alguma delas, use Meus Anúncios > Editar\./)).toBeInTheDocument();
+    expect(screen.getByPlaceholderText('Ex: Furadeira elétrica 800W')).toBeDisabled();
+    expect(screen.getByPlaceholderText(/Descreva o item, estado de conservação/)).toBeDisabled();
+    expect(screen.getByLabelText(/Valor de reposição do item/)).toBeDisabled();
+    expect(screen.queryByText('Adicionar')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Remover foto 1' })).toBeNull();
+
+    // O botão de baixo só reenvia as fotos: não é "submit", então a validação
+    // do navegador sobre os campos não o barra.
+    const reenviar = screen.getByRole('button', { name: 'Tentar enviar as fotos de novo' });
+    expect(reenviar).toHaveAttribute('type', 'button');
+    mockUpload = () => ({ error: null });
+    fireEvent.click(reenviar);
+
+    expect(await screen.findByText('Anúncio publicado com sucesso!')).toBeInTheDocument();
+    expect(chamadas('item', 'insert')).toHaveLength(1);
+    expect(chamadas('item', 'insert')[0].valores[0]).toEqual(expect.objectContaining({ nome: 'Furadeira 800W', valor_reposicao: 2000 }));
+    expect(mockUploads).toHaveLength(2);
+    expect(chamadas('fotoitem', 'insert')).toHaveLength(1);
   });
 });

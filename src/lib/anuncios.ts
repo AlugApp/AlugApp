@@ -145,30 +145,80 @@ export async function renovarAnuncio(iditem: number, idlocador: string): Promise
 
 // ── Fotos do anúncio ──────────────────────────────────────────────────────────
 
-export type FotoEnviada = { idfoto: number; url: string };
+/**
+ * Resultado do envio de uma foto: `url` quando o arquivo já está no Storage,
+ * `idfoto` quando a linha em fotoitem também foi confirmada. Sem `idfoto`, a
+ * foto conta como não enviada; a tela guarda a `url` e a devolve na nova
+ * tentativa, para não subir o arquivo de novo nem gravar a linha duas vezes.
+ */
+export type EnvioFoto = { idfoto?: number; url?: string };
 
 /**
- * Sobe uma foto do anúncio e grava em fotoitem na posição `ordem`. Devolve
- * null se o envio ou o registro falhar, para a tela contar e avisar quais
- * fotos não subiram (A6 da varredura). O nome do arquivo começa pelo id do
- * anúncio porque o Storage só aceita foto de anúncio do próprio dono
- * (20261213_varredura_seguranca.sql): por isso o anúncio é criado antes.
+ * idfoto da linha de fotoitem com esta url no anúncio: null se não há,
+ * undefined se a leitura falhou (aí não dá para saber se ela foi gravada).
  */
-export async function enviarFotoAnuncio(iditem: number, arquivo: File, ordem: number): Promise<FotoEnviada | null> {
+export async function buscarFotoRegistrada(iditem: number, url: string): Promise<number | null | undefined> {
+  try {
+    const { data, error } = await supabase
+      .from('fotoitem')
+      .select('idfoto')
+      .eq('iditem', iditem)
+      .eq('url_foto', url)
+      .limit(1);
+    if (error || !Array.isArray(data)) return undefined;
+    return data.length > 0 ? Number((data[0] as { idfoto: number }).idfoto) : null;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Sobe uma foto do anúncio e grava em fotoitem na posição `ordem`, para a
+ * tela contar e avisar quais fotos não subiram (A6 da varredura). O nome do
+ * arquivo começa pelo id do anúncio porque o Storage só aceita foto de
+ * anúncio do próprio dono (20261213_varredura_seguranca.sql): por isso o
+ * anúncio é criado antes.
+ *
+ * Com `urlJaEnviada` (o arquivo subiu numa tentativa anterior, mas a linha
+ * não foi confirmada), não sobe de novo: a linha pode ter sido gravada com a
+ * resposta perdida no caminho, então primeiro procura por ela; só grava se
+ * não achar. Se nem a procura responder, não grava, para não duplicar a foto.
+ */
+export async function enviarFotoAnuncio(
+  iditem: number, arquivo: File, ordem: number, urlJaEnviada?: string,
+): Promise<EnvioFoto> {
+  if (urlJaEnviada) {
+    const existente = await buscarFotoRegistrada(iditem, urlJaEnviada);
+    if (existente === undefined) return { url: urlJaEnviada };
+    if (existente !== null) return { idfoto: existente, url: urlJaEnviada };
+    return registrarFotoAnuncio(iditem, urlJaEnviada, ordem);
+  }
   try {
     const nome = `${iditem}-${Date.now()}-${ordem}`;
     const { error: erroEnvio } = await supabase.storage.from('items').upload(nome, arquivo);
-    if (erroEnvio) return null;
+    if (erroEnvio) return {};
     const url = `https://${String(process.env.REACT_APP_SUPABASE_URL).replace('https://', '')}/storage/v1/object/public/items/${nome}`;
+    return registrarFotoAnuncio(iditem, url, ordem);
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Grava em fotoitem a foto cujo arquivo já está no Storage. Para quem já
+ * procurou a linha (buscarFotoRegistrada) e não achou; senão, use enviarFotoAnuncio.
+ */
+export async function registrarFotoAnuncio(iditem: number, url: string, ordem: number): Promise<EnvioFoto> {
+  try {
     const { data, error } = await supabase
       .from('fotoitem')
       .insert([{ iditem, url_foto: url, ordem_exibicao: ordem }])
       .select('idfoto')
       .single();
-    if (error || !data) return null;
+    if (error || !data) return { url };
     return { idfoto: Number((data as { idfoto: number }).idfoto), url };
   } catch {
-    return null;
+    return { url };
   }
 }
 
