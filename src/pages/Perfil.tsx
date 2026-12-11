@@ -8,9 +8,10 @@ import {
   Star, Edit2, Package, HelpCircle, LogOut,
   ShieldCheck, Bell, Shield, CreditCard,
   User, ChevronRight,
-  Eye, EyeOff, X, Trash2, Receipt, Heart, FileText,
+  Eye, EyeOff, Trash2, Receipt, Heart, FileText,
 } from "lucide-react";
 import Cabecalho from "../components/Cabecalho";
+import JanelaSobreposta from "../components/JanelaSobreposta";
 import ConfigNotificacoes from "../components/ConfigNotificacoes";
 import { useFavoritos } from "../contexts/FavoritosContext";
 import { usePreferenciasNotificacao } from "../contexts/PreferenciasNotificacaoContext";
@@ -240,8 +241,10 @@ export default function Perfil({ onGoBack, onLogout, onGoToEditar, onGoToMyAnnou
 
   // ─── MFA: Cancelar enrollment pendente ────────────────────────────────────
   const cancelMfaEnroll = async () => {
-    // Remove o fator não verificado para que o usuário possa tentar novamente
-    if (mfaEnrollData?.id) {
+    // Remove o fator não verificado para que o usuário possa tentar novamente.
+    // Já ativado (a janela ainda mostra o sucesso), fechar com Esc ou com o X não desfaz a ativação.
+    const jaAtivado = mfaFactors.some((f) => f.id === mfaEnrollData?.id);
+    if (mfaEnrollData?.id && !jaAtivado) {
       await supabase.auth.mfa.unenroll({ factorId: mfaEnrollData.id });
     }
     setShowMfa(false);
@@ -725,218 +728,215 @@ export default function Perfil({ onGoBack, onLogout, onGoToEditar, onGoToMyAnnou
 
       {/* ─── MODAL DELETAR CONTA ─────────────────────────────────────────────── */}
       {showDeleteModal && (
-        <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50">
-          <div className="bg-white rounded-2xl w-full max-w-sm shadow-xl">
-            <div className="flex items-center justify-between px-6 py-4 border-b">
-              <h2 className="text-lg font-bold text-red-600">Deletar Conta</h2>
-              <button onClick={() => setShowDeleteModal(false)} className="text-gray-400 hover:text-gray-600">
-                <X className="w-5 h-5" />
+        <JanelaSobreposta
+          titulo={<span className="text-red-600">Deletar Conta</span>}
+          aoFechar={() => setShowDeleteModal(false)}
+          podeFechar={!deleteLoading}
+          largura="sm"
+          rodape={
+            <div className="flex gap-3">
+              <button type="button" onClick={() => setShowDeleteModal(false)} disabled={deleteLoading}
+                className="flex-1 border rounded-xl py-2.5 text-sm text-gray-700 font-medium hover:bg-gray-50 transition disabled:opacity-60">
+                Cancelar
+              </button>
+              <button type="button" onClick={confirmDeleteAccount} disabled={deleteLoading}
+                className="flex-1 bg-red-600 text-white rounded-xl py-2.5 text-sm font-semibold hover:bg-red-700 transition disabled:opacity-60">
+                {deleteLoading ? 'Verificando...' : 'Deletar'}
               </button>
             </div>
-            <div className="px-6 py-5 space-y-4">
-              <p className="text-sm text-gray-600">Esta ação é <strong>irreversível</strong>. Sem aluguéis com contrato, todos os seus dados são apagados.</p>
-              <p className="text-xs text-gray-500">Se você tiver aluguéis com contrato, a conta é anonimizada: seus dados pessoais saem do perfil, e o contrato, os pagamentos e as mensagens desses aluguéis ficam guardados por 5 anos depois do fim do aluguel, como dizem os Termos de Uso. Com um aluguel em andamento, conclua ou cancele antes de excluir.</p>
-              {isOAuthUser
-                ? <p className="text-xs text-gray-400 mt-1">Você entrou via Google — nenhuma senha é necessária. Clique em <strong>Deletar</strong> para confirmar.</p>
-                : <p className="text-sm text-gray-600 mt-1">Digite sua senha para confirmar.</p>
-              }
-              {deleteError && (
-                <div className="p-3 rounded-xl bg-red-50 text-red-600 text-sm text-center font-medium">{deleteError}</div>
-              )}
-              {user?.app_metadata?.provider === 'email' && (
-                <input
-                  type="password"
-                  placeholder="Digite sua senha"
-                  value={deletePassword}
-                  onChange={(e) => setDeletePassword(e.target.value)}
-                  disabled={deleteLoading}
-                  className="w-full bg-gray-100 rounded-xl px-4 py-3 text-sm text-gray-800 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-red-400"
-                />
-              )}
-              <div className="flex gap-3">
-                <button onClick={() => setShowDeleteModal(false)}
-                  className="flex-1 border rounded-xl py-2.5 text-sm text-gray-700 font-medium hover:bg-gray-50 transition">
-                  Cancelar
-                </button>
-                <button onClick={confirmDeleteAccount} disabled={deleteLoading}
-                  className="flex-1 bg-red-600 text-white rounded-xl py-2.5 text-sm font-semibold hover:bg-red-700 transition disabled:opacity-60">
-                  {deleteLoading ? 'Verificando...' : 'Deletar'}
-                </button>
-              </div>
-            </div>
+          }
+        >
+          <div className="space-y-4">
+            <p className="text-sm text-gray-600">Esta ação é <strong>irreversível</strong>. Sem aluguéis com contrato, todos os seus dados são apagados.</p>
+            <p className="text-xs text-gray-500">Se você tiver aluguéis com contrato, a conta é anonimizada: seus dados pessoais saem do perfil, e o contrato, os pagamentos e as mensagens desses aluguéis ficam guardados por 5 anos depois do fim do aluguel, como dizem os Termos de Uso. Com um aluguel em andamento, conclua ou cancele antes de excluir.</p>
+            {isOAuthUser
+              ? <p className="text-xs text-gray-400 mt-1">Você entrou via Google — nenhuma senha é necessária. Clique em <strong>Deletar</strong> para confirmar.</p>
+              : <p className="text-sm text-gray-600 mt-1">Digite sua senha para confirmar.</p>
+            }
+            {deleteError && (
+              <div className="p-3 rounded-xl bg-red-50 text-red-600 text-sm text-center font-medium">{deleteError}</div>
+            )}
+            {user?.app_metadata?.provider === 'email' && (
+              <input
+                type="password"
+                placeholder="Digite sua senha"
+                aria-label="Senha"
+                value={deletePassword}
+                onChange={(e) => setDeletePassword(e.target.value)}
+                disabled={deleteLoading}
+                className="w-full bg-gray-100 rounded-xl px-4 py-3 text-sm text-gray-800 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-red-400"
+              />
+            )}
           </div>
-        </div>
+        </JanelaSobreposta>
       )}
 
       {/* ─── MODAL ALTERAR SENHA ─────────────────────────────────────────────── */}
       {showSenha && (
-        <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50">
-          <div className="bg-white rounded-2xl w-full max-w-sm shadow-xl">
+        <JanelaSobreposta
+          titulo="Alterar Senha"
+          aoFechar={() => setShowSenha(false)}
+          podeFechar={!senhaLoading}
+          largura="sm"
+          rodape={
+            <div className="flex gap-3">
+              <button type="button" onClick={() => setShowSenha(false)} disabled={senhaLoading}
+                className="flex-1 border rounded-xl py-2.5 text-sm text-gray-700 font-medium hover:bg-gray-50 transition disabled:opacity-60">
+                Cancelar
+              </button>
+              <button type="submit" form="form-alterar-senha" disabled={senhaLoading}
+                className="flex-1 bg-blue-600 text-white rounded-xl py-2.5 text-sm font-semibold hover:bg-blue-700 transition disabled:opacity-60">
+                {senhaLoading ? "Salvando..." : "Salvar"}
+              </button>
+            </div>
+          }
+        >
+          <form id="form-alterar-senha" onSubmit={handleAlterarSenha} className="space-y-4">
 
-            <div className="flex items-center justify-between px-6 py-4 border-b">
-              <h2 className="text-lg font-bold text-gray-900">Alterar Senha</h2>
-              <button onClick={() => setShowSenha(false)} className="text-gray-400 hover:text-gray-600">
-                <X className="w-5 h-5" />
+            {senhaMsg && (
+              <div className={`p-3 rounded-xl text-sm text-center font-medium ${
+                senhaMsg.type === "success" ? "bg-green-50 text-green-700" : "bg-red-50 text-red-600"
+              }`}>
+                {senhaMsg.text}
+              </div>
+            )}
+
+            {/* Senha atual */}
+            <div className="relative">
+              <input
+                type={showAtual ? "text" : "password"}
+                placeholder="Senha atual"
+                value={senhaForm.atual}
+                onChange={(e) => setSenhaForm({ ...senhaForm, atual: e.target.value })}
+                required
+                disabled={senhaLoading}
+                className="w-full bg-gray-100 rounded-xl px-4 py-3 pr-10 text-sm text-gray-800 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+              <button type="button" aria-label="Mostrar ou ocultar senha" onClick={() => setShowAtual(!showAtual)}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-blue-600">
+                {showAtual ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
               </button>
             </div>
 
-            <form onSubmit={handleAlterarSenha} className="px-6 py-5 space-y-4">
+            {/* Nova senha */}
+            <div className="relative">
+              <input
+                type={showNova ? "text" : "password"}
+                placeholder="Nova senha"
+                value={senhaForm.nova}
+                onChange={(e) => setSenhaForm({ ...senhaForm, nova: e.target.value })}
+                required
+                disabled={senhaLoading}
+                className="w-full bg-gray-100 rounded-xl px-4 py-3 pr-10 text-sm text-gray-800 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+              <button type="button" aria-label="Mostrar ou ocultar senha" onClick={() => setShowNova(!showNova)}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-blue-600">
+                {showNova ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+              </button>
+            </div>
 
-              {senhaMsg && (
-                <div className={`p-3 rounded-xl text-sm text-center font-medium ${
-                  senhaMsg.type === "success" ? "bg-green-50 text-green-700" : "bg-red-50 text-red-600"
-                }`}>
-                  {senhaMsg.text}
-                </div>
-              )}
+            {/* Confirmar nova senha */}
+            <div className="relative">
+              <input
+                type={showConfirmar ? "text" : "password"}
+                placeholder="Confirmar nova senha"
+                value={senhaForm.confirmar}
+                onChange={(e) => setSenhaForm({ ...senhaForm, confirmar: e.target.value })}
+                required
+                disabled={senhaLoading}
+                className="w-full bg-gray-100 rounded-xl px-4 py-3 pr-10 text-sm text-gray-800 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+              <button type="button" aria-label="Mostrar ou ocultar senha" onClick={() => setShowConfirmar(!showConfirmar)}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-blue-600">
+                {showConfirmar ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+              </button>
+            </div>
 
-              {/* Senha atual */}
-              <div className="relative">
-                <input
-                  type={showAtual ? "text" : "password"}
-                  placeholder="Senha atual"
-                  value={senhaForm.atual}
-                  onChange={(e) => setSenhaForm({ ...senhaForm, atual: e.target.value })}
-                  required
-                  disabled={senhaLoading}
-                  className="w-full bg-gray-100 rounded-xl px-4 py-3 pr-10 text-sm text-gray-800 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
-                <button type="button" aria-label="Mostrar ou ocultar senha" onClick={() => setShowAtual(!showAtual)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-blue-600">
-                  {showAtual ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
-                </button>
-              </div>
-
-              {/* Nova senha */}
-              <div className="relative">
-                <input
-                  type={showNova ? "text" : "password"}
-                  placeholder="Nova senha"
-                  value={senhaForm.nova}
-                  onChange={(e) => setSenhaForm({ ...senhaForm, nova: e.target.value })}
-                  required
-                  disabled={senhaLoading}
-                  className="w-full bg-gray-100 rounded-xl px-4 py-3 pr-10 text-sm text-gray-800 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
-                <button type="button" aria-label="Mostrar ou ocultar senha" onClick={() => setShowNova(!showNova)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-blue-600">
-                  {showNova ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
-                </button>
-              </div>
-
-              {/* Confirmar nova senha */}
-              <div className="relative">
-                <input
-                  type={showConfirmar ? "text" : "password"}
-                  placeholder="Confirmar nova senha"
-                  value={senhaForm.confirmar}
-                  onChange={(e) => setSenhaForm({ ...senhaForm, confirmar: e.target.value })}
-                  required
-                  disabled={senhaLoading}
-                  className="w-full bg-gray-100 rounded-xl px-4 py-3 pr-10 text-sm text-gray-800 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
-                <button type="button" aria-label="Mostrar ou ocultar senha" onClick={() => setShowConfirmar(!showConfirmar)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-blue-600">
-                  {showConfirmar ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
-                </button>
-              </div>
-
-              <p className="text-xs text-gray-400">Mínimo 6 caracteres, 1 maiúscula e 1 número.</p>
-
-              <div className="flex gap-3 pt-1">
-                <button type="button" onClick={() => setShowSenha(false)}
-                  className="flex-1 border rounded-xl py-2.5 text-sm text-gray-700 font-medium hover:bg-gray-50 transition">
-                  Cancelar
-                </button>
-                <button type="submit" disabled={senhaLoading}
-                  className="flex-1 bg-blue-600 text-white rounded-xl py-2.5 text-sm font-semibold hover:bg-blue-700 transition disabled:opacity-60">
-                  {senhaLoading ? "Salvando..." : "Salvar"}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+            <p className="text-xs text-gray-400">Mínimo 6 caracteres, 1 maiúscula e 1 número.</p>
+          </form>
+        </JanelaSobreposta>
       )}
 
       {/* ─── MODAL MFA ENROLLMENT ────────────────────────────────────────────── */}
       {showMfa && mfaEnrollData && (
-        <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50">
-          <div className="bg-white rounded-2xl w-full max-w-sm shadow-xl">
-
-            <div className="flex items-center justify-between px-6 py-4 border-b">
-              <h2 className="text-lg font-bold text-gray-900">Ativar Duas Etapas</h2>
-              <button onClick={cancelMfaEnroll}
-                className="text-gray-400 hover:text-gray-600">
-                <X className="w-5 h-5" />
+        <JanelaSobreposta
+          titulo="Ativar Duas Etapas"
+          aoFechar={cancelMfaEnroll}
+          podeFechar={!mfaLoading}
+          largura="sm"
+          rotuloFechar="Cancelar ativação"
+          rodape={
+            <div className="flex gap-3">
+              <button
+                type="button"
+                onClick={cancelMfaEnroll}
+                disabled={mfaLoading}
+                className="flex-1 border rounded-xl py-2.5 text-sm text-gray-700 font-medium hover:bg-gray-50 transition disabled:opacity-60"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                form="form-ativar-duas-etapas"
+                disabled={mfaLoading || mfaCode.length !== 6}
+                className="flex-1 bg-blue-600 text-white rounded-xl py-2.5 text-sm font-semibold hover:bg-blue-700 transition disabled:opacity-60"
+              >
+                {mfaLoading ? "Verificando..." : "Ativar"}
               </button>
             </div>
+          }
+        >
+          <div className="space-y-4">
+            <p className="text-sm text-gray-600 leading-relaxed">
+              Escaneie o QR Code com <strong>Google Authenticator</strong>, <strong>Authy</strong> ou qualquer app TOTP:
+            </p>
 
-            <div className="px-6 py-5 space-y-4">
-              <p className="text-sm text-gray-600 leading-relaxed">
-                Escaneie o QR Code com <strong>Google Authenticator</strong>, <strong>Authy</strong> ou qualquer app TOTP:
-              </p>
-
-              {/* QR Code — Supabase retorna data URI SVG */}
-              <div className="flex justify-center">
-                <img
-                  src={mfaEnrollData.totp.qr_code}
-                  alt="QR Code para MFA"
-                  className="w-48 h-48 border rounded-xl p-2"
-                />
-              </div>
-
-              {/* Chave manual */}
-              <div className="bg-gray-50 rounded-xl p-3">
-                <p className="text-xs text-gray-400 mb-1">Ou insira a chave manualmente:</p>
-                <code className="text-xs text-gray-700 break-all font-mono">
-                  {mfaEnrollData.totp.secret}
-                </code>
-              </div>
-
-              {mfaMsg && (
-                <div className={`p-3 rounded-xl text-sm text-center font-medium ${
-                  mfaMsg.type === "success" ? "bg-green-50 text-green-700" : "bg-red-50 text-red-600"
-                }`}>
-                  {mfaMsg.text}
-                </div>
-              )}
-
-              {/* Campo de verificação */}
-              <form onSubmit={handleMfaVerify} className="space-y-3">
-                <p className="text-sm text-gray-600">
-                  Após escanear, insira o código de 6 dígitos gerado pelo app:
-                </p>
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={6}
-                  value={mfaCode}
-                  onChange={(e) => setMfaCode(e.target.value.replace(/\D/g, ""))}
-                  placeholder="000000"
-                  className="w-full bg-gray-100 rounded-xl px-4 py-3 text-center text-2xl tracking-widest text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  required
-                  disabled={mfaLoading}
-                />
-                <div className="flex gap-3">
-                  <button
-                    type="button"
-                    onClick={cancelMfaEnroll}
-                    className="flex-1 border rounded-xl py-2.5 text-sm text-gray-700 font-medium hover:bg-gray-50 transition"
-                  >
-                    Cancelar
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={mfaLoading || mfaCode.length !== 6}
-                    className="flex-1 bg-blue-600 text-white rounded-xl py-2.5 text-sm font-semibold hover:bg-blue-700 transition disabled:opacity-60"
-                  >
-                    {mfaLoading ? "Verificando..." : "Ativar"}
-                  </button>
-                </div>
-              </form>
+            {/* QR Code — Supabase retorna data URI SVG */}
+            <div className="flex justify-center">
+              <img
+                src={mfaEnrollData.totp.qr_code}
+                alt="QR Code para MFA"
+                className="w-48 h-48 border rounded-xl p-2"
+              />
             </div>
+
+            {/* Chave manual */}
+            <div className="bg-gray-50 rounded-xl p-3">
+              <p className="text-xs text-gray-400 mb-1">Ou insira a chave manualmente:</p>
+              <code className="text-xs text-gray-700 break-all font-mono">
+                {mfaEnrollData.totp.secret}
+              </code>
+            </div>
+
+            {mfaMsg && (
+              <div className={`p-3 rounded-xl text-sm text-center font-medium ${
+                mfaMsg.type === "success" ? "bg-green-50 text-green-700" : "bg-red-50 text-red-600"
+              }`}>
+                {mfaMsg.text}
+              </div>
+            )}
+
+            {/* Campo de verificação */}
+            <form id="form-ativar-duas-etapas" onSubmit={handleMfaVerify} className="space-y-3">
+              <p className="text-sm text-gray-600">
+                Após escanear, insira o código de 6 dígitos gerado pelo app:
+              </p>
+              <input
+                type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                aria-label="Código de 6 dígitos"
+                maxLength={6}
+                value={mfaCode}
+                onChange={(e) => setMfaCode(e.target.value.replace(/\D/g, ""))}
+                placeholder="000000"
+                className="w-full bg-gray-100 rounded-xl px-4 py-3 text-center text-2xl tracking-widest text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                required
+                disabled={mfaLoading}
+              />
+            </form>
           </div>
-        </div>
+        </JanelaSobreposta>
       )}
 
     </div>

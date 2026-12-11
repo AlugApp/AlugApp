@@ -33,6 +33,11 @@ interface AuthContextType {
   user: User | null;
   profile: UserProfile | null;
   loading: boolean;
+  /**
+   * A leitura do perfil falhou (rede ou servidor) e não há perfil carregado.
+   * O App mostra "Tentar de novo" e "Sair", nunca o "Complete seu perfil".
+   */
+  erroPerfil: boolean;
   isAdmin: boolean;
   refreshProfile: () => Promise<void>;
   signOut: () => Promise<void>;
@@ -44,10 +49,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
   const [user, setUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
-  // loading só é true durante o carregamento inicial — nunca muda depois
+  // loading só é true enquanto a conta carrega (abertura do app ou login)
   const [loading, setLoading] = useState(true);
+  const [erroPerfil, setErroPerfil] = useState(false);
   const initializedRef = useRef(false);
   const hasSessionRef = useRef(false);
+  // Conta (id do auth) da sessão aberta: a resposta atrasada de outra conta é descartada.
+  const authIdRef = useRef<string | null>(null);
+  // Conta cujo perfil já foi lido com sucesso (com ou sem cadastro em users).
+  const perfilLidoDeRef = useRef<string | null>(null);
+  // Conta cujo perfil está sendo lido agora.
+  const lendoPerfilDeRef = useRef<string | null>(null);
+  // Perfil da última renderização, lido depois dos awaits.
+  const perfilRef = useRef<UserProfile | null>(null);
+  perfilRef.current = profile;
 
   // Admin promovido pelo painel fica registrado no banco (tabela admins);
   // a RLS usa a mesma função is_admin(), então carregamos junto do perfil para evitar race condition no reload.
@@ -62,11 +77,43 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
+  /** Sessão e usuário juntos, para user nunca ficar null com a sessão aberta. */
+  const definirSessao = (s: Session | null) => {
+    setSession(s);
+    setUser(s?.user ?? null);
+    authIdRef.current = s?.user?.id ?? null;
+  };
+
   const fetchProfile = async (authId: string) => {
-    const [{ data }, adminRes] = await Promise.all([
-      supabase.from('users').select('*').eq('auth_id', authId).maybeSingle(),
-      Promise.resolve(supabase.rpc('is_admin')).catch(() => ({ data: false })),
-    ]);
+    lendoPerfilDeRef.current = authId;
+    let data: any = null;
+    let falhou = false;
+    let adminRes: { data: unknown } = { data: false };
+    try {
+      const [perfilRes, admin] = await Promise.all([
+        supabase.from('users').select('*').eq('auth_id', authId).maybeSingle(),
+        Promise.resolve(supabase.rpc('is_admin')).catch(() => ({ data: false })),
+      ]);
+      data = perfilRes.data;
+      falhou = Boolean(perfilRes.error);
+      adminRes = admin;
+    } catch {
+      falhou = true;
+    } finally {
+      if (lendoPerfilDeRef.current === authId) lendoPerfilDeRef.current = null;
+    }
+
+    // A pessoa saiu (ou entrou outra conta) enquanto a leitura corria.
+    if (authIdRef.current !== authId) return;
+
+    if (falhou) {
+      // Com a rede ou o servidor fora, "sem perfil" seria falso: o "Complete seu
+      // perfil" apareceria para quem já tem cadastro e o upsert regravaria os
+      // dados. Sem perfil desta conta na memória, o App mostra o erro com
+      // "Tentar de novo"; numa releitura (depois de salvar), fica o que já está na tela.
+      if (perfilRef.current?.auth_id !== authId) setErroPerfil(true);
+      return;
+    }
 
     if (data) {
       // O CPF é cifrado no banco; só o próprio dono o recebe aberto, por meu_cpf().
@@ -82,20 +129,38 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           tom: 'erro',
         });
         await supabase.auth.signOut();
-        setSession(null);
-        setUser(null);
+        definirSessao(null);
+        perfilLidoDeRef.current = null;
+        setErroPerfil(false);
         setProfile(null);
         setIsAdminDb(false);
         return;
       }
     }
+    perfilLidoDeRef.current = authId;
+    setErroPerfil(false);
     setProfile(data ?? null);
     setIsAdminDb(adminRes?.data === true);
   };
 
+  /** Relê o perfil da conta aberta (depois de salvar, ou no "Tentar de novo"). */
   const refreshProfile = async () => {
-    const { data: { user: currentUser } } = await supabase.auth.getUser();
-    if (currentUser) await fetchProfile(currentUser.id);
+    const authId = authIdRef.current;
+    if (authId) await fetchProfile(authId);
+  };
+
+  /**
+   * Carrega a conta como num login: spinner de tela cheia até o perfil chegar.
+   */
+  const carregarConta = (s: Session) => {
+    definirSessao(s);
+    cleanOAuthUrl();
+    hasSessionRef.current = true;
+    setLoading(true);
+    fetchProfile(s.user.id).finally(() => {
+      initializedRef.current = true;
+      setLoading(false);
+    });
   };
 
   const signOut = async () => {
@@ -103,8 +168,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // Tela e ids abertos da sessão (#205): quem entrar depois no mesmo aparelho
     // não reabre a conversa ou o aluguel da pessoa anterior.
     try { sessionStorage.clear(); } catch { /* navegador sem sessionStorage */ }
-    setSession(null);
-    setUser(null);
+    definirSessao(null);
+    perfilLidoDeRef.current = null;
+    setErroPerfil(false);
     setProfile(null);
     setIsAdminDb(false);
   };
@@ -112,8 +178,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     // ── Inicialização: carrega sessão existente via getSession ─────────────────
     supabase.auth.getSession().then(({ data: { session: s } }) => {
-      setSession(s);
-      setUser(s?.user ?? null);
+      definirSessao(s);
       if (s?.user) {
         cleanOAuthUrl();
         hasSessionRef.current = true;
@@ -126,6 +191,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         initializedRef.current = true;
         setLoading(false);
       }
+    }).catch(() => {
+      // Sessão guardada ilegível: segue sem sessão (tela de login) em vez de
+      // girar para sempre; se a sessão renovar depois, o TOKEN_REFRESHED carrega a conta.
+      hasSessionRef.current = false;
+      initializedRef.current = true;
+      setLoading(false);
     });
 
     // ── Escuta mudanças de estado ──────────────────────────────────────────────
@@ -133,8 +204,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // Eventos de inicialização — já tratados pelo getSession acima, ignorar
       if (event === 'INITIAL_SESSION') return;
 
-      // Renovação de token — atualiza sessão silenciosamente, sem tocar em loading
       if (event === 'TOKEN_REFRESHED') {
+        // Conta sem perfil lido depois da abertura: app aberto sem rede (o
+        // getSession não devolveu sessão) e a rede voltou, ou a leitura do perfil
+        // falhou. Carrega como um login, em vez de deixar user = null com o
+        // "Complete seu perfil". Durante a abertura, o getSession acima cuida disso.
+        const idConta = s?.user?.id;
+        if (
+          s && idConta && initializedRef.current
+          && perfilLidoDeRef.current !== idConta && lendoPerfilDeRef.current !== idConta
+        ) {
+          carregarConta(s);
+          return;
+        }
+        // Renovação comum (~1 h): só troca o token, sem tocar na tela.
         setSession(s);
         return;
       }
@@ -142,11 +225,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // Usuário deslogou — limpa tudo
       if (event === 'SIGNED_OUT') {
         initializedRef.current = false;
-        setSession(null);
-        setUser(null);
+        definirSessao(null);
+        perfilLidoDeRef.current = null;
+        setErroPerfil(false);
         setProfile(null);
         setIsAdminDb(false);
         setLoading(false);
+        return;
+      }
+
+      // Alterar senha ou e-mail (USER_UPDATED) e confirmar o código de duas
+      // etapas (MFA_CHALLENGE_VERIFIED, no login ou ao ativar no Perfil): é a
+      // mesma conta, já carregada. Só atualiza a sessão e o usuário; o spinner de
+      // tela cheia remontaria a tela atual, e o modal e a mensagem de sucesso sumiriam.
+      if (
+        (event === 'USER_UPDATED' || event === 'MFA_CHALLENGE_VERIFIED')
+        && s?.user && s.user.id === authIdRef.current
+      ) {
+        definirSessao(s);
         return;
       }
 
@@ -154,27 +250,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // Se hasSessionRef = false, é login real e deve ser processado
       if (event === 'SIGNED_IN' && initializedRef.current && hasSessionRef.current) return;
 
-      // Login real ou USER_UPDATED
-      setSession(s);
-      setUser(s?.user ?? null);
+      // Login real (ou link de recuperação de senha)
       if (s?.user) {
-        cleanOAuthUrl();
-        hasSessionRef.current = true;
-        setLoading(true);
-        fetchProfile(s.user.id).finally(() => {
-          initializedRef.current = true;
-          setLoading(false);
-        });
+        carregarConta(s);
+      } else {
+        definirSessao(s);
       }
     });
 
     return () => subscription.unsubscribe();
-  }, []);
+    // Inscrição única: as funções usadas aqui só leem refs e chamam setters.
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const isUserAdmin = isAdminDb;
 
   return (
-    <AuthContext.Provider value={{ session, user, profile, loading, isAdmin: isUserAdmin, refreshProfile, signOut }}>
+    <AuthContext.Provider value={{ session, user, profile, loading, erroPerfil, isAdmin: isUserAdmin, refreshProfile, signOut }}>
       {children}
     </AuthContext.Provider>
   );

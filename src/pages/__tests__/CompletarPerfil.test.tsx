@@ -11,9 +11,11 @@ jest.mock('../../lib/supabaseClient', () => ({
 }));
 
 const mockRefreshProfile = jest.fn();
+const mockUsuarioAna = { id: 'uuid-ana', email: 'ana@exemplo.com', user_metadata: { full_name: 'Ana Souza' } };
+let mockUsuario: typeof mockUsuarioAna | null = mockUsuarioAna;
 jest.mock('../../contexts/AuthContext', () => ({
   useAuth: () => ({
-    user: { id: 'uuid-ana', email: 'ana@exemplo.com', user_metadata: { full_name: 'Ana Souza' } },
+    user: mockUsuario,
     refreshProfile: mockRefreshProfile,
   }),
 }));
@@ -39,6 +41,7 @@ const preencher = (container: HTMLElement) => {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockUsuario = mockUsuarioAna;
   (supabase.rpc as jest.Mock).mockResolvedValue({ data: false, error: null });
   (supabase.from as jest.Mock).mockReturnValue({ upsert: mockUpsert });
   mockRefreshProfile.mockResolvedValue(undefined);
@@ -87,5 +90,21 @@ describe('Completar perfil: CPF repetido (RF049)', () => {
     expect(mockUpsert).toHaveBeenCalledTimes(1);
     expect(supabase.rpc).not.toHaveBeenCalledWith('cadastro_existe', expect.objectContaining({ p_cpf: expect.anything() }));
     expect(mockRefreshProfile).not.toHaveBeenCalled();
+  });
+});
+
+// Varredura do front-end, lote 2 (A10): com a sessão aberta e o usuário ainda
+// não carregado, o envio travava em "SALVANDO...".
+describe('Completar perfil sem o usuário carregado (A10)', () => {
+  test('[AUT-293] avisa que a conta ainda está carregando, não grava e não trava em "SALVANDO..."', async () => {
+    mockUsuario = null;
+    const { container } = render(<CompletarPerfil />);
+    preencher(container);
+    fireEvent.click(screen.getByRole('button', { name: 'CONCLUIR CADASTRO' }));
+
+    expect(await screen.findByText('Sua conta ainda está carregando. Aguarde um instante e tente de novo.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'CONCLUIR CADASTRO' })).toBeEnabled();
+    expect(mockUpsert).not.toHaveBeenCalled();
+    expect(supabase.rpc).not.toHaveBeenCalled();
   });
 });
