@@ -36,6 +36,8 @@ import BottomNav from './components/BottomNav';
 import { NavegacaoProvider } from './contexts/NavegacaoContext';
 import { FavoritosProvider } from './contexts/FavoritosContext';
 import { avisar } from './lib/dialogo';
+import { ErroCarregar } from './components/HistoricoPecas';
+import { LogOut } from 'lucide-react';
 
 // ─── Tipos ────────────────────────────────────────────────────────────────────
 
@@ -51,32 +53,89 @@ type AuthMode = 'login' | 'register' | 'forgot-password' | 'update-password';
 
 // ─── Tela de verificação MFA (AAL2) ──────────────────────────────────────────
 
+/** Situação da verificação em duas etapas da conta aberta. */
+type EstadoMfa = 'verificando' | 'liberado' | 'pedirCodigo' | 'erro';
+
+type ErroAuth = { code?: string; name?: string; status?: number; message?: string } | null | undefined;
+
+const MSG_CODIGO_ERRADO = 'Código incorreto. Confira o código no aplicativo autenticador e tente de novo.';
+const MSG_CODIGO_EXPIRADO = 'O tempo para usar este código acabou. Digite o código que aparece agora no aplicativo.';
+const MSG_SEM_CONEXAO = 'Sem conexão para conferir o código. Verifique a internet e tente de novo.';
+
+/** Texto para cada falha ao conferir o código (antes, tudo virava "Código inválido"). */
+function mensagemErroCodigo(erro: ErroAuth): string {
+  const texto = (erro?.message ?? '').toLowerCase();
+  if (
+    erro?.name === 'AuthRetryableFetchError' || erro?.status === 0
+    || /failed to fetch|network|load failed|fetch failed/.test(texto)
+  ) {
+    return MSG_SEM_CONEXAO;
+  }
+  if (erro?.code === 'mfa_challenge_expired' || /challenge.*expired/.test(texto)) return MSG_CODIGO_EXPIRADO;
+  if (erro?.code === 'mfa_verification_failed' || texto.includes('invalid totp')) return MSG_CODIGO_ERRADO;
+  if (erro?.code === 'over_request_rate_limit' || erro?.status === 429) {
+    return 'Muitas tentativas seguidas. Aguarde um minuto e tente de novo.';
+  }
+  return 'Não foi possível conferir o código agora. Tente de novo em instantes.';
+}
+
 const MfaChallenge: React.FC<{
-  factorId: string;
-  challengeId: string;
   onSuccess: () => void;
-}> = ({ factorId, challengeId, onSuccess }) => {
+  onSair: () => void;
+}> = ({ onSuccess, onSair }) => {
   const [code, setCode] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const fatorRef = useRef<string | null>(null);
 
   const handleVerify = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (loading) return;
     setLoading(true);
     setError(null);
+    let verificado = false;
 
-    const { error: verifyError } = await supabase.auth.mfa.verify({
-      factorId,
-      challengeId,
-      code,
-    });
+    try {
+      // Autenticador da conta: lido na primeira tentativa (e de novo se a leitura falhar).
+      let factorId = fatorRef.current;
+      if (!factorId) {
+        const { data: fatores, error: fatoresError } = await supabase.auth.mfa.listFactors();
+        if (fatoresError) {
+          setError(mensagemErroCodigo(fatoresError));
+          return;
+        }
+        factorId = fatores?.totp?.[0]?.id ?? null;
+        if (!factorId) {
+          setError('Não encontramos o autenticador desta conta. Saia e entre de novo.');
+          return;
+        }
+        fatorRef.current = factorId;
+      }
 
-    if (verifyError) {
-      setError('Código inválido. Verifique e tente novamente.');
-    } else {
-      onSuccess();
+      // Desafio novo a cada tentativa: o desafio expira em poucos minutos, e
+      // quem demorou a abrir o autenticador ficava preso num desafio vencido.
+      const { data: desafio, error: desafioError } = await supabase.auth.mfa.challenge({ factorId });
+      if (desafioError || !desafio) {
+        setError(mensagemErroCodigo(desafioError));
+        return;
+      }
+
+      const { error: verifyError } = await supabase.auth.mfa.verify({
+        factorId,
+        challengeId: desafio.id,
+        code,
+      });
+      if (verifyError) {
+        setError(mensagemErroCodigo(verifyError));
+        return;
+      }
+      verificado = true;
+    } catch {
+      setError(MSG_SEM_CONEXAO);
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
+    if (verificado) onSuccess();
   };
 
   return (
@@ -87,7 +146,7 @@ const MfaChallenge: React.FC<{
           Insira o código de 6 dígitos gerado pelo seu aplicativo autenticador.
         </p>
         {error && (
-          <div className="mb-4 p-3 rounded-xl bg-red-50 text-red-600 text-sm text-center font-medium">
+          <div role="alert" className="mb-4 p-3 rounded-xl bg-red-50 text-red-600 text-sm text-center font-medium">
             {error}
           </div>
         )}
@@ -95,6 +154,8 @@ const MfaChallenge: React.FC<{
           <input
             type="text"
             inputMode="numeric"
+            autoComplete="one-time-code"
+            aria-label="Código de 6 dígitos"
             maxLength={6}
             value={code}
             onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
@@ -112,6 +173,64 @@ const MfaChallenge: React.FC<{
             {loading ? 'VERIFICANDO...' : 'VERIFICAR'}
           </button>
         </form>
+        {/* Quem perdeu o autenticador ou entrou na conta errada não fica preso aqui. */}
+        <button
+          type="button"
+          onClick={onSair}
+          disabled={loading}
+          className="mt-4 w-full flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-sm font-medium text-gray-600 hover:bg-gray-100 transition disabled:opacity-60"
+        >
+          <LogOut className="w-4 h-4" aria-hidden="true" />
+          Sair
+        </button>
+      </div>
+    </div>
+  );
+};
+
+// ─── Tela de erro ao abrir a conta ────────────────────────────────────────────
+
+/**
+ * Falha de rede ao abrir a conta (perfil ou checagem das duas etapas): nunca
+ * libera a conta nem cai no "Complete seu perfil". A pessoa tenta de novo ou sai.
+ */
+const ErroAbrirConta: React.FC<{
+  titulo: string;
+  texto: string;
+  onTentar: () => Promise<void> | void;
+  onSair: () => void;
+}> = ({ titulo, texto, onTentar, onSair }) => {
+  const [tentando, setTentando] = useState(false);
+
+  const tentar = async () => {
+    setTentando(true);
+    try {
+      await onTentar();
+    } finally {
+      setTentando(false);
+    }
+  };
+
+  return (
+    <div className="flex items-center justify-center min-h-screen bg-gray-100 p-4">
+      <div className="bg-white rounded-3xl shadow-xl p-8 w-full max-w-sm space-y-4">
+        <h2 className="text-xl font-bold text-gray-900 text-center">{titulo}</h2>
+        {tentando ? (
+          <div className="flex justify-center py-6" role="status" aria-label="Carregando">
+            <div className="w-8 h-8 border-4 border-blue-700 border-t-transparent rounded-full animate-spin" />
+          </div>
+        ) : (
+          <ErroCarregar texto={texto} onTentar={tentar} />
+        )}
+        <button
+          type="button"
+          onClick={onSair}
+          disabled={tentando}
+          className="w-full flex items-center justify-center gap-1.5 border border-gray-200 rounded-xl py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-50 transition disabled:opacity-60"
+        >
+          <LogOut className="w-4 h-4" aria-hidden="true" />
+          Sair
+        </button>
       </div>
     </div>
   );
@@ -122,7 +241,7 @@ const MfaChallenge: React.FC<{
 const VALID_MODES: AppMode[] = ['home', 'announce', 'details', 'perfil', 'editar-perfil', 'my-announcements', 'edit-item', 'dashboard', 'chat', 'admin', 'historico', 'pagamentos', 'favoritos'];
 
 const AppContent: React.FC = () => {
-  const { session, loading, signOut, profile, isAdmin, refreshProfile } = useAuth();
+  const { session, loading, erroPerfil, signOut, profile, isAdmin, refreshProfile } = useAuth();
   // A landing page (/conheca) usa /?cadastro para abrir direto a criação de conta.
   const [authMode, setAuthMode] = useState<AuthMode>(() =>
     new URLSearchParams(window.location.search).has('cadastro') ? 'register' : 'login'
@@ -408,10 +527,10 @@ const AppContent: React.FC = () => {
   // perdidos com o app em segundo plano não são reenviados).
   const [chatReloadKey, setChatReloadKey] = useState(0);
 
-  // Estado de MFA pendente
-  const [mfaRequired, setMfaRequired] = useState(false);
-  const [mfaFactorId, setMfaFactorId] = useState<string | null>(null);
-  const [mfaChallengeId, setMfaChallengeId] = useState<string | null>(null);
+  // Verificação em duas etapas, sempre ligada à conta (id do auth) que foi checada:
+  // enquanto não houver resultado para a conta aberta, nada da conta aparece.
+  const [mfa, setMfa] = useState<{ authId: string; estado: EstadoMfa } | null>(null);
+  const idSessao = session?.user?.id ?? null;
 
   // Limpa parâmetros residuais do retorno Mercado Pago na barra de endereços e escuta eventos de Auth
   useEffect(() => {
@@ -447,39 +566,81 @@ const AppContent: React.FC = () => {
     };
   }, []);
 
-  // Verifica se MFA (AAL2) é necessário — roda apenas quando o user muda (login/logout)
+  // Verifica se a conta exige o código (AAL2). O nível vem da sessão guardada,
+  // sem rede; o autenticador e o desafio ficam na tela do código, onde uma
+  // falha vira mensagem e nunca libera a conta.
+  const checarMfa = useCallback(async (authId: string) => {
+    setMfa({ authId, estado: 'verificando' });
+    let estado: EstadoMfa;
+    try {
+      const { data, error } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
+      if (error || !data) estado = 'erro';
+      else if (data.nextLevel === 'aal2' && data.currentLevel !== 'aal2') estado = 'pedirCodigo';
+      else estado = 'liberado';
+    } catch {
+      estado = 'erro';
+    }
+    // Outra conta entrou enquanto a checagem corria: o resultado não vale para ela.
+    setMfa((atual) => (atual?.authId === authId ? { authId, estado } : atual));
+  }, []);
+
+  // Roda só quando a conta muda (login/logout), não a cada renovação do token.
   useEffect(() => {
-    if (!session?.user?.id) {
-      setMfaRequired(false);
+    if (!idSessao) {
+      setMfa(null);
       return;
     }
+    void checarMfa(idSessao);
+  }, [idSessao, checarMfa]);
 
-    supabase.auth.mfa.getAuthenticatorAssuranceLevel().then(({ data }) => {
-      if (data && data.nextLevel === 'aal2' && data.nextLevel !== data.currentLevel) {
-        supabase.auth.mfa.listFactors().then(({ data: factors }) => {
-          const totp = factors?.totp?.[0];
-          if (totp) {
-            supabase.auth.mfa.challenge({ factorId: totp.id }).then(({ data: ch }) => {
-              if (ch) {
-                setMfaFactorId(totp.id);
-                setMfaChallengeId(ch.id);
-                setMfaRequired(true);
-              }
-            });
-          }
-        });
-      } else {
-        setMfaRequired(false);
-      }
-    });
-  }, [session?.user?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Código confirmado: relê o perfil já no nível aal2 (ele foi lido antes do
+  // código) e só então libera a conta.
+  const liberarDepoisDoCodigo = async (authId: string) => {
+    setMfa({ authId, estado: 'verificando' });
+    await refreshProfile();
+    setMfa((atual) => (atual?.authId === authId ? { authId, estado: 'liberado' } : atual));
+  };
+
+  const carregando = (
+    <div className="flex items-center justify-center min-h-screen bg-gray-100">
+      <div className="w-10 h-10 border-4 border-blue-700 border-t-transparent rounded-full animate-spin" />
+    </div>
+  );
 
   // ── Loading ──
   if (loading) {
+    return carregando;
+  }
+
+  // ── Duas etapas: nada da conta aparece antes de a checagem terminar ──
+  // O link de redefinir senha segue direto para a troca de senha, como antes.
+  if (idSessao && authMode !== 'update-password') {
+    const estadoMfa: EstadoMfa = mfa?.authId === idSessao ? mfa.estado : 'verificando';
+    if (estadoMfa === 'verificando') return carregando;
+    if (estadoMfa === 'pedirCodigo') {
+      return <MfaChallenge onSuccess={() => liberarDepoisDoCodigo(idSessao)} onSair={signOut} />;
+    }
+    if (estadoMfa === 'erro') {
+      return (
+        <ErroAbrirConta
+          titulo="Verificação em duas etapas"
+          texto="Não foi possível confirmar a segurança da sua conta. Verifique a internet e tente de novo."
+          onTentar={() => checarMfa(idSessao)}
+          onSair={signOut}
+        />
+      );
+    }
+  }
+
+  // ── Perfil não carregou (rede ou servidor): nunca o "Complete seu perfil" ──
+  if (session && erroPerfil) {
     return (
-      <div className="flex items-center justify-center min-h-screen bg-gray-100">
-        <div className="w-10 h-10 border-4 border-blue-700 border-t-transparent rounded-full animate-spin" />
-      </div>
+      <ErroAbrirConta
+        titulo="Não foi possível abrir sua conta"
+        texto="Seu perfil não carregou. Verifique a internet e tente de novo."
+        onTentar={refreshProfile}
+        onSair={signOut}
+      />
     );
   }
 
@@ -521,18 +682,6 @@ const AppContent: React.FC = () => {
       />
     );
   }
-
-  // ── MFA pendente ──
-  if (mfaRequired && mfaFactorId && mfaChallengeId) {
-    return (
-      <MfaChallenge
-        factorId={mfaFactorId}
-        challengeId={mfaChallengeId}
-        onSuccess={() => setMfaRequired(false)}
-      />
-    );
-  }
-
 
   const renderContent = () => {
     if (mode === 'details' && selectedItemId !== null) {
