@@ -59,6 +59,7 @@ jest.mock('../../components/Cabecalho', () => () => <header />);
 jest.mock('../../components/AdminReclamacoes', () => () => <div />);
 
 import Admin from '../Admin';
+import { confirmar } from '../../lib/dialogo';
 
 const renderizar = () => render(<Admin onGoBack={jest.fn()} onGoToPerfil={jest.fn()} />);
 
@@ -96,6 +97,29 @@ describe('Painel do Admin: leituras com erro e janelas', () => {
     expect(screen.getByRole('button', { name: 'Excluir a conta de Bruno Comum' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Excluir a conta de Ana Admin' })).toBeNull();
     expect(screen.getAllByRole('button', { name: /Tornar Admin/ })).toHaveLength(1);
+  });
+
+  test('[AUT-307] sem a lista de admins, "Desbanir" continua disponível para quem está banido', async () => {
+    mockDados.users.push({ id: 3, auth_id: 'a3', fullName: 'Carla Banida', email: 'carla@alugapp.com', is_banned: true });
+    try {
+      mockFalhas.add('admin_listar_admins');
+      renderizar();
+      await abrirAba(/Usuários \(3\)/);
+
+      expect(await screen.findByText(/Não foi possível carregar a lista de administradores/)).toBeInTheDocument();
+      expect(screen.getAllByRole('button', { name: /Desbanir/ })).toHaveLength(1);
+      expect(screen.queryByRole('button', { name: /Banir Usuário/ })).toBeNull();
+      expect(screen.queryByRole('button', { name: /Tornar Admin/ })).toBeNull();
+      expect(screen.queryByRole('button', { name: /Excluir a conta de/ })).toBeNull();
+
+      // O handler não recusa: segue para a confirmação de revogar o banimento.
+      fireEvent.click(screen.getByRole('button', { name: /Desbanir/ }));
+      await waitFor(() =>
+        expect(confirmar).toHaveBeenCalledWith(expect.objectContaining({ titulo: 'Revogar banimento?' }))
+      );
+    } finally {
+      mockDados.users.pop();
+    }
   });
 
   test('[AUT-296] cada leitura que falha avisa na sua seção, sem esconder o resto do painel', async () => {

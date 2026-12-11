@@ -518,7 +518,9 @@ export default function Admin({
   // ─── Ações de Moderação de Usuários (Ban / Unban) ────────────────────────────
 
   const handleBanToggle = async (targetUser: UserItem) => {
-    if (!adminsConfirmados) return;
+    // Sem a lista de admins, banir fica fora (poderia ser um admin); desbanir
+    // continua: o servidor não deixa banir admin, então quem está banido não é admin.
+    if (!adminsConfirmados && !targetUser.is_banned) return;
     const isTargetAdmin = isUserEmailAdmin(targetUser.email);
     if (isTargetAdmin) {
       await avisar({
@@ -1331,11 +1333,12 @@ export default function Admin({
                             </button>
                           )}
 
-                          {/* Sem a lista de admins: nada que dependa de saber quem é admin */}
-                          {adminsConfirmados && (
-                          <>
+                          {/* Sem a lista de admins, só fica o que não depende de saber quem é
+                              admin: Conversar, Remover restrição e Desbanir (o servidor não
+                              deixa banir admin, então quem está banido não é admin). */}
+
                           {/* Promoção / Revogação de Administrador */}
-                          {!isTargetAdmin ? (
+                          {!adminsConfirmados ? null : !isTargetAdmin ? (
                             <button
                               onClick={() => abrirAcaoAdmin(u, 'promover')}
                               className="px-3 py-1.5 rounded-xl bg-purple-50 hover:bg-purple-100 text-purple-700 text-xs font-semibold flex items-center gap-1.5 transition border border-purple-200"
@@ -1367,6 +1370,7 @@ export default function Admin({
                               <span>Admin Protegido</span>
                             </span>
                           ) : (
+                            (adminsConfirmados || isBanned) && (
                             <button
                               onClick={() => handleBanToggle(u)}
                               disabled={actionInProgress}
@@ -1388,10 +1392,11 @@ export default function Admin({
                                 </>
                               )}
                             </button>
+                            )
                           )}
 
                           {/* Excluir Conta Definitivamente (apenas não-admins) */}
-                          {!isTargetAdmin && (
+                          {adminsConfirmados && !isTargetAdmin && (
                             <button
                               onClick={() => abrirExcluirConta(u)}
                               className="p-1.5 rounded-xl text-red-500 hover:bg-red-50 transition border border-transparent hover:border-red-200"
@@ -1400,8 +1405,6 @@ export default function Admin({
                             >
                               <Trash2 size={16} />
                             </button>
-                          )}
-                          </>
                           )}
                         </div>
                       </div>
