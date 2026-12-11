@@ -16,7 +16,6 @@ export const LIMITES_TEXTO = {
   complemento: 60,
   bairro: 60,
   cidade: 60,
-  bio: 300,
   mensagemChat: 2000,
   comentarioAvaliacao: 300,
   observacoesPedido: 500,

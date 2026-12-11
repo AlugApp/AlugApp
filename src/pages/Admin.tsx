@@ -15,6 +15,8 @@ import {
   listarLogsAuditoriaAdmin,
   listarTarifasPagamento,
   atualizarTarifaPagamento,
+  lerRascunhoTarifa,
+  mudancasTarifa,
   sincronizarTarifasMercadoPago,
   resolverAlertaMp,
   listarCategoriasVideo,
@@ -231,9 +233,10 @@ export default function Admin({
   const [actionInProgress, setActionInProgress] = useState(false);
 
   // ─── Carregar todos os dados do painel ──────────────────────────────────────
+  // Não limpa o feedback: toda ação grava a mensagem e logo recarrega o painel,
+  // e limpar aqui apagava o aviso de sucesso ou de erro antes de aparecer.
   const loadData = useCallback(async () => {
     setLoading(true);
-    setFeedback(null);
 
     try {
       // 1. Carrega Usuários
@@ -787,7 +790,7 @@ export default function Admin({
             </div>
 
             <button
-              onClick={loadData}
+              onClick={() => { setFeedback(null); loadData(); }}
               disabled={loading}
               className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition flex items-center gap-1.5 text-xs font-medium"
             >
@@ -1457,19 +1460,32 @@ export default function Admin({
                             type="button"
                             disabled={salvandoTarifaId === t.id}
                             onClick={async () => {
-                              const gatewayBps = Math.round(Number(draft.gatewayPct.replace(',', '.')) * 100);
-                              const plataformaBps = Math.round(Number(draft.plataformaPct.replace(',', '.')) * 100);
-                              const fixaCentavos = Math.round(Number(draft.fixaReais.replace(',', '.')) * 100);
-                              if (!Number.isFinite(gatewayBps) || !Number.isFinite(plataformaBps) || !Number.isFinite(fixaCentavos)) {
-                                setFeedback({ type: 'error', text: 'Informe valores numéricos válidos para as tarifas.' });
+                              const lido = lerRascunhoTarifa(draft);
+                              if (!lido.ok) {
+                                await avisar({ titulo: 'Tarifa não salva', mensagem: lido.erro, tom: 'erro' });
                                 return;
                               }
+                              const mudancas = mudancasTarifa(t, { ...lido.tarifa, ativo: draft.ativo });
+                              if (mudancas.length === 0) {
+                                await avisar({ mensagem: 'Nenhuma alteração para salvar nesta tarifa.' });
+                                return;
+                              }
+                              // Taxa do AlugApp zerada ou meio desativado pesam em todo checkout novo.
+                              const sensivel =
+                                (lido.tarifa.plataformaBps === 0 && t.aliquota_plataforma_bps > 0) || (t.ativo && !draft.ativo);
+                              const salvar = await confirmar({
+                                titulo: `Salvar a tarifa "${t.rotulo}"?`,
+                                mensagem: `${mudancas.join('\n')}\n\nVale para os próximos pagamentos.`,
+                                textoConfirmar: 'Salvar tarifa',
+                                tom: sensivel ? 'perigo' : 'padrao',
+                              });
+                              if (!salvar) return;
                               setSalvandoTarifaId(t.id);
                               const res = await atualizarTarifaPagamento({
                                 id: t.id,
-                                aliquotaGatewayBps: gatewayBps,
-                                aliquotaPlataformaBps: plataformaBps,
-                                tarifaFixaCentavos: fixaCentavos,
+                                aliquotaGatewayBps: lido.tarifa.gatewayBps,
+                                aliquotaPlataformaBps: lido.tarifa.plataformaBps,
+                                tarifaFixaCentavos: lido.tarifa.fixaCentavos,
                                 ativo: draft.ativo,
                               });
                               setSalvandoTarifaId(null);

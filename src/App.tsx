@@ -10,7 +10,7 @@ import {
 } from './lib/preferenciasNotificacao';
 import { PreferenciasNotificacaoContext, usePreferenciasNotificacaoEstado } from './contexts/PreferenciasNotificacaoContext';
 import { limparUrlRetornoMP } from './lib/pagamentos';
-import { ouvirSolicitacoes } from './lib/realtime';
+import { nomeCanalUnico, ouvirSolicitacoes } from './lib/realtime';
 import Home from './pages/Home';
 import Login from './pages/Login';
 import Cadastro from './pages/Cadastro';
@@ -155,8 +155,12 @@ const AppContent: React.FC = () => {
     [showToast]
   );
 
+  // Só importa se há sessão: o objeto muda a cada renovação do token (~1 h) e
+  // não pode refazer os canais abaixo por isso.
+  const temSessao = Boolean(session);
+
   useEffect(() => {
-    if (!profile?.id || !session) return;
+    if (!profile?.id || !temSessao) return;
 
     const markToastSent = (key: string) => {
       recentNotifRef.current.set(key, Date.now());
@@ -167,7 +171,7 @@ const AppContent: React.FC = () => {
       return Boolean(ts && Date.now() - ts < 5000);
     };
 
-    const notifChannel = supabase.channel(`app-notificacoes-app-${profile.id}`)
+    const notifChannel = supabase.channel(nomeCanalUnico(`app-notificacoes-app-${profile.id}`))
       .on(
         'postgres_changes',
         { event: 'INSERT', schema: 'public', table: 'notificacoes_app' },
@@ -198,7 +202,7 @@ const AppContent: React.FC = () => {
       .subscribe();
 
     // Subscription para mudanças em solicitacao_aluguel (fallback em tempo real)
-    const solChannel = supabase.channel(`app-sol-notifs-${profile.id}`);
+    const solChannel = supabase.channel(nomeCanalUnico(`app-sol-notifs-${profile.id}`));
 
     // Pedido novo: só interessa a quem anunciou
     ouvirSolicitacoes(solChannel, profile.id,
@@ -298,7 +302,7 @@ const AppContent: React.FC = () => {
       });
 
     // Subscription separada para mensagens (evita conflito de múltiplas tabelas no mesmo canal)
-    const msgChannel = supabase.channel(`app-msg-notifs-${profile.id}`)
+    const msgChannel = supabase.channel(nomeCanalUnico(`app-msg-notifs-${profile.id}`))
       .on('postgres_changes',
         { event: 'INSERT', schema: 'public', table: 'mensagem' },
         async (payload) => {
@@ -325,7 +329,7 @@ const AppContent: React.FC = () => {
 
     // Conversa antes do aluguel (#184/#202): mensagem nova avisa a outra pessoa.
     // A primeira pergunta do interessado já chega pelo sino (conversa_nova).
-    const convChannel = supabase.channel(`app-conversa-notifs-${profile.id}`)
+    const convChannel = supabase.channel(nomeCanalUnico(`app-conversa-notifs-${profile.id}`))
       .on('postgres_changes',
         { event: 'INSERT', schema: 'public', table: 'mensagem_conversa' },
         async (payload) => {
@@ -373,7 +377,7 @@ const AppContent: React.FC = () => {
       supabase.removeChannel(msgChannel);
       supabase.removeChannel(convChannel);
     };
-  }, [profile?.id, session, notificar]);
+  }, [profile?.id, temSessao, notificar]);
   const [mode, setMode] = useState<AppMode>(() => {
     const saved = sessionStorage.getItem('app_mode') as AppMode | null;
     return saved && VALID_MODES.includes(saved) ? saved : 'home';

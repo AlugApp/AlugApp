@@ -47,7 +47,6 @@ const [form, setForm] = useState({
     birthDate: "",
     phone: "",
     gender: "",
-    bio: "",
     cep: "",
     rua: "",
     numero: "",
@@ -95,7 +94,6 @@ const [form, setForm] = useState({
         birthDate: profile.birthDate || "",
         phone: profile.phone || "",
         gender: profile.gender || "",
-        bio: (profile as any).bio || "",
         cep: profile.cep || "",
         rua: profile.rua || "",
         numero: profile.numero || "",
@@ -520,18 +518,6 @@ return (
                     </div>
                   </div>
                 </div>
-              </div>
-
-              {/* Biografia */}
-              <div>
-                <label className="text-xs font-semibold text-gray-700 mb-1 block">Biografia</label>
-                <textarea maxLength={LIMITES_TEXTO.bio}
-                  name="bio"
-                  value={form.bio}
-                  onChange={handleChange}
-                  placeholder="Conte um pouco sobre você..."
-                  className={`${inputClass} min-h-[100px] resize-none`}
-                />
               </div>
 
               {msg && (

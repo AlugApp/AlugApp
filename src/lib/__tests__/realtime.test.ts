@@ -1,4 +1,4 @@
-import { ouvirSolicitacoes } from '../realtime';
+import { nomeCanalUnico, ouvirSolicitacoes } from '../realtime';
 
 function canalFalso() {
   const assinaturas: any[] = [];
@@ -36,5 +36,15 @@ describe('Assinaturas Realtime de solicitação (RNF006)', () => {
     ouvirSolicitacoes(canal, 3, jest.fn(), { eventos: ['INSERT'], papeis: ['idlocador'] });
     expect(assinaturas).toHaveLength(1);
     expect(assinaturas[0].config).toMatchObject({ event: 'INSERT', filter: 'idlocador=eq.3' });
+  });
+});
+
+describe('Canais Realtime que fecham e reabrem (varredura do front-end)', () => {
+  test('[AUT-259] cada assinatura usa um nome novo, para não cair no canal que ainda está saindo', () => {
+    const a = nomeCanalUnico('app-sol-notifs-7');
+    const b = nomeCanalUnico('app-sol-notifs-7');
+    expect(a).not.toBe(b);
+    expect(a.startsWith('app-sol-notifs-7-')).toBe(true);
+    expect(b.startsWith('app-sol-notifs-7-')).toBe(true);
   });
 });

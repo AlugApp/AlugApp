@@ -20,10 +20,12 @@ import {
   forceDeleteItem,
   isAdmin,
   isUserBanned,
+  lerRascunhoTarifa,
   listarAdminsServidor,
   listarDenunciasAbertas,
   listarLogsAuditoriaAdmin,
   listarTarifasPagamento,
+  mudancasTarifa,
   promoteToAdmin,
   removerRestricao,
   resolverAlertaMp,
@@ -411,5 +413,52 @@ describe('Remoção da restrição pelo Admin (RF052)', () => {
       success: false,
       message: 'Esta conta não está restrita.',
     });
+  });
+});
+
+// Varredura do front-end: campo apagado para redigitar zerava a taxa do AlugApp.
+describe('Tarifas editadas pelo Admin', () => {
+  const rascunho = (campos: Partial<{ gatewayPct: string; plataformaPct: string; fixaReais: string }>) => ({
+    gatewayPct: '4.99',
+    plataformaPct: '10.00',
+    fixaReais: '0.49',
+    ativo: true,
+    ...campos,
+  });
+
+  test('[AUT-260] campo vazio, negativo, com 3 casas ou acima do limite do servidor não é salvo', () => {
+    expect(lerRascunhoTarifa(rascunho({}))).toEqual({
+      ok: true,
+      tarifa: { gatewayBps: 499, plataformaBps: 1000, fixaCentavos: 49 },
+    });
+    expect(lerRascunhoTarifa(rascunho({ gatewayPct: '4,99', plataformaPct: ' 0 ' }))).toEqual({
+      ok: true,
+      tarifa: { gatewayBps: 499, plataformaBps: 0, fixaCentavos: 49 },
+    });
+
+    expect(lerRascunhoTarifa(rascunho({ plataformaPct: '' }))).toMatchObject({ ok: false, erro: expect.stringMatching(/^AlugApp/) });
+    expect(lerRascunhoTarifa(rascunho({ gatewayPct: '' }))).toMatchObject({ ok: false, erro: expect.stringMatching(/^Mercado Pago/) });
+    expect(lerRascunhoTarifa(rascunho({ fixaReais: '' }))).toMatchObject({ ok: false, erro: expect.stringMatching(/^Fixa/) });
+    expect(lerRascunhoTarifa(rascunho({ plataformaPct: '-1' })).ok).toBe(false);
+    expect(lerRascunhoTarifa(rascunho({ plataformaPct: '9.999' })).ok).toBe(false);
+    expect(lerRascunhoTarifa(rascunho({ plataformaPct: '1e2' })).ok).toBe(false);
+    expect(lerRascunhoTarifa(rascunho({ plataformaPct: '50.01' })).ok).toBe(false);
+    expect(lerRascunhoTarifa(rascunho({ gatewayPct: '30.01' })).ok).toBe(false);
+    expect(lerRascunhoTarifa(rascunho({ fixaReais: '500.01' })).ok).toBe(false);
+    expect(lerRascunhoTarifa(rascunho({ plataformaPct: '50', gatewayPct: '30', fixaReais: '500' })).ok).toBe(true);
+  });
+
+  test('[AUT-260] a confirmação lista só o que muda, com o valor antigo e o novo', () => {
+    const atual = { aliquota_gateway_bps: 499, aliquota_plataforma_bps: 1000, tarifa_fixa_centavos: 49, ativo: true };
+
+    expect(mudancasTarifa(atual, { gatewayBps: 499, plataformaBps: 1000, fixaCentavos: 49, ativo: true })).toEqual([]);
+    expect(mudancasTarifa(atual, { gatewayBps: 499, plataformaBps: 0, fixaCentavos: 49, ativo: true })).toEqual([
+      'AlugApp: 10% → 0%',
+    ]);
+    expect(mudancasTarifa(atual, { gatewayBps: 399, plataformaBps: 1000, fixaCentavos: 100, ativo: false })).toEqual([
+      'Mercado Pago: 4,99% → 3,99%',
+      'Fixa: R$ 0,49 → R$ 1,00',
+      'Deixa de ser oferecida no pagamento',
+    ]);
   });
 });
